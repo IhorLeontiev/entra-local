@@ -5,6 +5,7 @@ import {
   extensionName,
   flowForApp,
   parseExtensionName,
+  InvalidEmailError,
   UserAlreadyExistsError,
   UserFlowAttributesError,
   validateAttributes,
@@ -175,6 +176,59 @@ describe('directory file - CIAM fields', () => {
     expect(issues(d).map((i) => i.path)).toEqual(['users[1].identities[0]']);
   });
 
+  it('rejects an identity that duplicates another one through the default issuer', () => {
+    const twoUsers = (tenant: Doc, first: Doc, second: Doc): Doc => {
+      const d = doc({ tenant });
+      d.users.push({ id: U2, userPrincipalName: 'b@x.dev', displayName: 'B' });
+      d.users[0].identities = [{ signInType: 'userName', ...first }];
+      d.users[1].identities = [{ signInType: 'userName', ...second }];
+      return d;
+    };
+    // Default issuer (tenant.domain) versus the same domain written out, in another case.
+    expect(
+      issues(
+        twoUsers(
+          { domain: 'x.onmicrosoft.com' },
+          { issuerAssignedId: 'ada' },
+          { issuer: 'X.OnMicrosoft.com', issuerAssignedId: 'ADA' },
+        ),
+      ).map((i) => i.path),
+    ).toEqual(['users[1].identities[0]']);
+    // No domain, but a tenant id: the default is <tenant id>.onmicrosoft.com.
+    expect(
+      issues(
+        twoUsers(
+          { id: '11111111-1111-1111-1111-111111111111' },
+          { issuerAssignedId: 'ada' },
+          {
+            issuer: '11111111-1111-1111-1111-111111111111.onmicrosoft.com',
+            issuerAssignedId: 'ada',
+          },
+        ),
+      ).map((i) => i.path),
+    ).toEqual(['users[1].identities[0]']);
+    // Different explicit issuers stay distinct.
+    expect(() =>
+      parseDirectory(
+        twoUsers(
+          { domain: 'x.dev' },
+          { issuer: 'a.dev', issuerAssignedId: 'ada' },
+          { issuer: 'b.dev', issuerAssignedId: 'ada' },
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("rejects an identity equal to another user's UPN, but allows the user's own", () => {
+    const d = doc();
+    d.users.push({ id: U2, userPrincipalName: 'b@x.dev', displayName: 'B' });
+    d.users[0].identities = [
+      { signInType: 'emailAddress', issuerAssignedId: 'A@X.dev' }, // own UPN: fine
+      { signInType: 'userName', issuerAssignedId: 'B@x.DEV' }, // another user's UPN
+    ];
+    expect(issues(d).map((i) => i.path)).toEqual(['users[0].identities[1].issuerAssignedId']);
+  });
+
   it('rejects unknown keys and a bad signInType in identities', () => {
     const d = doc();
     d.users[0].identities = [{ signInType: 'federated', issuerAssignedId: 'a' }];
@@ -199,6 +253,14 @@ describe('userFlows helpers', () => {
     const wire = extensionName(config, 'Company');
     expect(wire).toBe('extension_dddddddd111100000000000000000001_Company');
     expect(parseExtensionName(config, wire!)).toBe('Company');
+    // Matched case-insensitively; the declared spelling is returned.
+    expect(parseExtensionName(config, 'EXTENSION_DDDDDDDD111100000000000000000001_company')).toBe(
+      'Company',
+    );
+    // Undeclared attributes and foreign prefixes are not recognised.
+    expect(
+      parseExtensionName(config, 'extension_dddddddd111100000000000000000001_Nope'),
+    ).toBeUndefined();
     expect(parseExtensionName(config, 'extension_other_Company')).toBeUndefined();
     expect(
       parseExtensionName(config, 'extension_dddddddd111100000000000000000001_'),
@@ -277,6 +339,68 @@ describe('createUserFromFlow', () => {
       expect(ctx.store.users.listIdentities(user.id)[0]!.issuer).toBe(
         `${TEST_TENANT_ID}.onmicrosoft.com`,
       );
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('finds existing users by UPN or mail in any case and rejects bad addresses', () => {
+    open();
+    try {
+      ctx.store.users.create({
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'Ann@Example.dev',
+        displayName: 'Mixed',
+      });
+      ctx.store.users.create({
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'someone-else@example.dev',
+        mail: 'Contact@Example.Dev',
+        displayName: 'Mail only',
+      });
+      const before = ctx.store.users.count();
+      for (const email of ['ann@example.dev', 'ANN@EXAMPLE.DEV', 'contact@example.dev']) {
+        expect(() =>
+          createUserFromFlow(ctx.store, config, flow, { email, attributes: attrs }),
+        ).toThrow(UserAlreadyExistsError);
+      }
+      expect(ctx.store.users.count()).toBe(before);
+      for (const email of ['', '   ', 'no-at-sign', 'a@b', 'a b@c.dev']) {
+        expect(() =>
+          createUserFromFlow(ctx.store, config, flow, { email, attributes: attrs }),
+        ).toThrow(InvalidEmailError);
+      }
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('maps a UNIQUE violation that gets past the precheck (SQLITE_CONSTRAINT_UNIQUE)', () => {
+    open();
+    try {
+      ctx.store.users.create({
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'race@example.dev',
+        displayName: 'Existing',
+      });
+      const before = ctx.store.users.count();
+      // Simulate a concurrent sign-up: the precheck sees nothing, the insert hits the constraint.
+      const blind = {
+        ...ctx.store,
+        users: {
+          ...ctx.store.users,
+          findByEmail: () => undefined,
+          findBySignInName: () => undefined,
+        },
+      };
+      let caught: unknown;
+      try {
+        createUserFromFlow(blind, config, flow, { email: 'race@example.dev', attributes: attrs });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(UserAlreadyExistsError);
+      expect(ctx.store.users.count()).toBe(before);
     } finally {
       ctx.close();
     }
@@ -388,6 +512,33 @@ describe('users repository: identities, attributes, deletion', () => {
       expect(ctx.store.users.findBySignInName('bob')?.id).toBe(upnUser.id);
       expect(ctx.store.users.findBySignInName('carol.alt@E.DEV')?.id).toBe(idUser.id);
       expect(ctx.store.users.findBySignInName('nobody')).toBeUndefined();
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('resolves the UPN case-insensitively, preferring an exact-case match, before identities', () => {
+    setup();
+    try {
+      const lower = mk('bob@x.com');
+      expect(ctx.store.users.findBySignInName('BOB@X.com')?.id).toBe(lower.id);
+      const upper = mk('BOB@x.COM2'); // different UPN: must not interfere
+      expect(ctx.store.users.findBySignInName('bob@x.com2')?.id).toBe(upper.id);
+      // An identity never beats a UPN match, in any case.
+      const idUser = mk('carol@x.com');
+      ctx.store.users.replaceIdentities(idUser.id, [
+        { signInType: 'userName', issuer: 'i', issuerAssignedId: 'bob@x.com' },
+      ]);
+      expect(ctx.store.users.findBySignInName('Bob@X.com')?.id).toBe(lower.id);
+      // findByEmail covers mail as well.
+      const m = ctx.store.users.create({
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'dave',
+        mail: 'Dave@X.com',
+        displayName: 'D',
+      });
+      expect(ctx.store.users.findByEmail('dave@x.COM')?.id).toBe(m.id);
+      expect(ctx.store.users.findByEmail('nobody@x.com')).toBeUndefined();
     } finally {
       ctx.close();
     }
