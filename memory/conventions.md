@@ -170,3 +170,6 @@ lockfile; `package-lock.json` is not used. Build scripts that invoke sub-scripts
 <script>`. The `pnpm-workspace.yaml` at the repo root holds pnpm-level config (currently:
 `allowBuilds` for esbuild). Sample apps under `samples/` are standalone npm projects and are
 explicitly excluded from the pnpm workspace — they keep their own `package-lock.json` and use npm.
+
+### Integrations live under integrations/
+Packages that integrate the emulator with other ecosystems live under `integrations/<name>/` with their **own toolchain** (e.g. `integrations/aspire` is a .NET solution with its own `.slnx`, CI workflow and README). They are excluded from the root build: `integrations/**` is ignored by eslint, prettier and the Docker build context, is not in `tsconfig`, and their build output is gitignored, the same way `samples/` is treated. Integration CI is path-filtered to its folder.

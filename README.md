@@ -259,6 +259,23 @@ directory:
   boots over HTTPS, serves `/health` (with the embedded version), the portal at `/`, and OIDC
   discovery. The same test also runs (gated on the binary existing) in `pnpm test`.
 
+### 5. .NET Aspire
+
+A .NET Aspire AppHost can run the emulator container, serve it with the ASP.NET Core developer
+certificate, and pass the authority, tenant id and client id to your projects. The integration lives in
+[`integrations/aspire`](integrations/aspire/README.md) (NuGet package
+`Dvigunity.EntraLocal.Aspire.Hosting`, prerelease) with its own .NET toolchain; it is not part of the
+root build.
+
+```csharp
+var entra = builder.AddEntraLocal("entra").WithDataVolume();
+builder.AddProject<Projects.MyApi>("api")
+    .WithEntraLocalIdentityWeb(entra, clientId: "cccccccc-0000-0000-0000-000000000005");
+```
+
+Run `dotnet dev-certs https --trust` once. Projects can validate tokens; consumers running as containers
+cannot reach `https://localhost:<port>` for metadata (see the integration README for limits).
+
 ### Published releases
 
 Publishing a GitHub Release runs the [`Release` workflow](.github/workflows/release.yml), which

@@ -43,3 +43,6 @@ coverage/
 .DS_Store
 .vscode/
 .idea/
+
+# Standalone .NET integrations (own toolchain) - never part of the image.
+integrations/
