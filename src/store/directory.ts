@@ -35,6 +35,15 @@ export interface DirectoryKindCounts {
   pruned: number;
 }
 
+/** A non-file row removed because a declared entity claims the same natural key. */
+export interface DirectoryReplacement {
+  kind: 'user' | 'app';
+  /** The natural key: user principal name or app `appIdUri`. */
+  key: string;
+  oldId: string;
+  newId: string;
+}
+
 export interface DirectoryApplyResult {
   users: DirectoryKindCounts;
   groups: DirectoryKindCounts;
@@ -42,6 +51,8 @@ export interface DirectoryApplyResult {
   /** Rows created across all kinds (used as `SeedResult.inserted`). */
   created: number;
   warnings: string[];
+  /** Non-file rows replaced by declared entities with the same natural key. */
+  replaced: DirectoryReplacement[];
 }
 
 export interface ApplyDirectoryOptions {
@@ -96,15 +107,21 @@ function run(
     apps: emptyCounts(),
     created: 0,
     warnings: [...directory.warnings],
+    replaced: [],
   };
 
   // --- tenant ----------------------------------------------------------------------------------
   assertTenantMatches(db, options.tenantId, src);
-  const tenant = repos.tenants.get(options.tenantId);
+  // Tenant ids compare case-insensitively; keep an existing row's spelling for FKs.
+  const tenantRow = db
+    .prepare('SELECT id FROM tenants WHERE lower(id) = lower(?)')
+    .get(options.tenantId) as Row | undefined;
+  const tenantId = tenantRow ? reqStr(tenantRow, 'id') : options.tenantId;
+  const tenant = repos.tenants.get(tenantId);
   if (!tenant) {
     db.prepare(
       'INSERT INTO tenants (id, display_name, issuer, created_at) VALUES (?, ?, ?, ?)',
-    ).run(options.tenantId, directory.tenant.displayName ?? 'Entra Local', options.issuer, now);
+    ).run(tenantId, directory.tenant.displayName ?? 'Entra Local', options.issuer, now);
   } else if (
     directory.tenant.displayName !== undefined &&
     directory.tenant.displayName !== tenant.displayName
@@ -129,6 +146,21 @@ function run(
   // --- prune (before upsert so a changed id for the same UPN / appIdUri can be re-created) ------
   const untrack = db.prepare('DELETE FROM directory_applied WHERE kind = ? AND id = ?');
 
+  // authorization_codes / refresh_tokens / device_codes reference users and apps without
+  // ON DELETE CASCADE; sessions, memberships and app children cascade.
+  const deleteUserRow = (id: string): boolean => {
+    db.prepare('DELETE FROM authorization_codes WHERE user_id = ?').run(id);
+    db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
+    db.prepare('DELETE FROM device_codes WHERE user_id = ?').run(id);
+    return repos.users.delete(id);
+  };
+  const deleteAppRow = (id: string): boolean => {
+    db.prepare('DELETE FROM authorization_codes WHERE app_id = ?').run(id);
+    db.prepare('DELETE FROM refresh_tokens WHERE app_id = ?').run(id);
+    db.prepare('DELETE FROM device_codes WHERE app_id = ?').run(id);
+    return repos.apps.delete(id);
+  };
+
   const declaredGroups = new Set(directory.groups.map((g) => g.id));
   for (const id of trackedGroups) {
     if (declaredGroups.has(id)) continue;
@@ -138,20 +170,13 @@ function run(
   const declaredUsers = new Set(directory.users.map((u) => u.id));
   for (const id of trackedUsers) {
     if (declaredUsers.has(id)) continue;
-    // authorization_codes / refresh_tokens reference users without ON DELETE CASCADE.
-    db.prepare('DELETE FROM authorization_codes WHERE user_id = ?').run(id);
-    db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
-    db.prepare('DELETE FROM device_codes WHERE user_id = ?').run(id);
-    if (repos.users.delete(id)) result.users.pruned++; // sessions + memberships cascade
+    if (deleteUserRow(id)) result.users.pruned++;
     untrack.run('user', id);
   }
   const declaredApps = new Set(directory.apps.map((a) => a.appId));
   for (const id of trackedApps) {
     if (declaredApps.has(id)) continue;
-    db.prepare('DELETE FROM authorization_codes WHERE app_id = ?').run(id);
-    db.prepare('DELETE FROM refresh_tokens WHERE app_id = ?').run(id);
-    db.prepare('DELETE FROM device_codes WHERE app_id = ?').run(id);
-    if (repos.apps.delete(id)) result.apps.pruned++; // redirect URIs, secrets, scopes, roles cascade
+    if (deleteAppRow(id)) result.apps.pruned++;
     untrack.run('app', id);
   }
 
@@ -163,29 +188,93 @@ function run(
     throw new DirectoryConflictError(`Cannot apply directory file ${src}: ${message}`);
   };
 
+  /**
+   * Natural-key clash lookup (user UPN, app appIdUri): a non-file row of another id holding a
+   * declared entity's key is REPLACED (deleted with its dependents, then the declared entity is
+   * created). Rows whose id the file also declares are not clashes: they are reconciled by their own
+   * entry in this same apply (a key may move between two declared entities).
+   */
+  const userClash = (upn: string, id: string): string | undefined =>
+    (
+      db
+        .prepare('SELECT id FROM users WHERE lower(user_principal_name) = lower(?) AND id != ?')
+        .all(upn, id) as Row[]
+    )
+      .map((r) => reqStr(r, 'id'))
+      .find((other) => !declaredUsers.has(other));
+  const appClash = (appIdUri: string, appId: string): string | undefined =>
+    (
+      db
+        .prepare(
+          'SELECT app_id FROM app_registrations WHERE lower(app_id_uri) = lower(?) AND app_id != ?',
+        )
+        .all(appIdUri, appId) as Row[]
+    )
+      .map((r) => reqStr(r, 'app_id'))
+      .find((other) => !declaredApps.has(other));
+  /** A child id (scope/role/secret PK) held by another app cannot be claimed. */
+  const childClash = (table: string, id: string, appId: string, what: string): void => {
+    const other = db
+      .prepare(`SELECT app_id FROM ${table} WHERE id = ? AND app_id != ?`)
+      .get(id, appId) as Row | undefined;
+    if (other) {
+      conflict(
+        `${what} id ${id} (app ${appId}) is already used by app ${reqStr(other, 'app_id')} in the ` +
+          `database, and child ids are globally unique. Fix: give it a different id in the file (or ` +
+          `omit the id), delete the other app, or reset the database (POST /admin/api/reset).`,
+      );
+    }
+  };
+
+  // --- free keys before claiming them (an UPN / child id may move between declared entities) ----
+  for (const u of directory.users) {
+    const cur = repos.users.getById(u.id);
+    if (cur && cur.userPrincipalName !== u.userPrincipalName) {
+      db.prepare('UPDATE users SET user_principal_name = ? WHERE id = ?').run(
+        `directory-apply-tmp:${u.id}`,
+        u.id,
+      );
+    }
+  }
+  const staleChildren = new Set<string>(); // appIds whose children were dropped here
+  for (const a of directory.apps) {
+    if (!repos.apps.getByAppId(a.appId)) continue;
+    const drop = (removed: boolean): void => {
+      if (removed) staleChildren.add(a.appId);
+    };
+    const key = (id: string, value: string): string => `${id}\u0000${value}`;
+    const scopes = new Set(a.scopes.map((x) => key(x.id, x.value)));
+    for (const cur of repos.apps.listScopes(a.appId)) {
+      if (!scopes.has(key(cur.id, cur.value))) drop(repos.apps.removeScope(a.appId, cur.id));
+    }
+    const roles = new Set(a.appRoles.map((x) => key(x.id, x.value)));
+    for (const cur of repos.apps.listRoles(a.appId)) {
+      if (!roles.has(key(cur.id, cur.value))) drop(repos.apps.removeRole(a.appId, cur.id));
+    }
+    const secrets = new Set(a.secrets.map((x) => x.id));
+    for (const cur of repos.apps.listSecrets(a.appId)) {
+      if (!secrets.has(cur.id)) drop(repos.apps.removeSecret(a.appId, cur.id));
+    }
+  }
+
   // --- users -----------------------------------------------------------------------------------
   for (const u of directory.users) {
-    const otherWithUpn = db
-      .prepare(
-        'SELECT id FROM users WHERE lower(user_principal_name) = lower(?) AND id != ? LIMIT 1',
-      )
-      .get(u.userPrincipalName, u.id) as Row | undefined;
-    if (otherWithUpn) {
-      const existingId = reqStr(otherWithUpn, 'id');
-      conflict(
-        `user '${u.userPrincipalName}' is declared with id ${u.id}, but the database already has a ` +
-          `user with that userPrincipalName and id ${existingId} (not applied from the file). ` +
-          `User ids are token 'oid' values and cannot be changed. Fix: set the file's id to ` +
-          `${existingId}, delete that user (portal, or DELETE /admin/api/users/${existingId}), or ` +
-          `reset the database (POST /admin/api/reset).`,
-      );
+    const clashingUser = userClash(u.userPrincipalName, u.id);
+    if (clashingUser !== undefined) {
+      deleteUserRow(clashingUser);
+      result.replaced.push({
+        kind: 'user',
+        key: u.userPrincipalName,
+        oldId: clashingUser,
+        newId: u.id,
+      });
     }
 
     const existing = repos.users.getById(u.id);
     if (!existing) {
       repos.users.create({
         id: u.id,
-        tenantId: options.tenantId,
+        tenantId,
         userPrincipalName: u.userPrincipalName,
         displayName: u.displayName,
         givenName: u.givenName,
@@ -229,7 +318,7 @@ function run(
     if (!existing) {
       repos.groups.create({
         id: g.id,
-        tenantId: options.tenantId,
+        tenantId,
         displayName: g.displayName,
         description: g.description,
       });
@@ -264,30 +353,23 @@ function run(
 
   // --- apps ------------------------------------------------------------------------------------
   for (const a of directory.apps) {
-    if (a.appIdUri !== null) {
-      const otherWithUri = db
-        .prepare(
-          'SELECT app_id FROM app_registrations WHERE lower(app_id_uri) = lower(?) AND app_id != ? LIMIT 1',
-        )
-        .get(a.appIdUri, a.appId) as Row | undefined;
-      if (otherWithUri) {
-        const existingId = reqStr(otherWithUri, 'app_id');
-        conflict(
-          `app '${a.displayName}' is declared with appId ${a.appId} and appIdUri '${a.appIdUri}', ` +
-            `but the database already has an app with that appIdUri and appId ${existingId} (not ` +
-            `applied from the file). App ids cannot be changed. Fix: set the file's appId to ` +
-            `${existingId}, delete that app (portal, or DELETE /admin/api/apps/${existingId}), or ` +
-            `reset the database (POST /admin/api/reset).`,
-        );
-      }
+    const clashingApp = a.appIdUri === null ? undefined : appClash(a.appIdUri, a.appId);
+    if (clashingApp !== undefined) {
+      deleteAppRow(clashingApp);
+      result.replaced.push({
+        kind: 'app',
+        key: a.appIdUri as string,
+        oldId: clashingApp,
+        newId: a.appId,
+      });
     }
 
     const existing = repos.apps.getByAppId(a.appId);
-    let changed = false;
+    let changed = staleChildren.has(a.appId);
     if (!existing) {
       repos.apps.create({
         appId: a.appId,
-        tenantId: options.tenantId,
+        tenantId,
         displayName: a.displayName,
         isConfidential: a.isConfidential,
         appIdUri: a.appIdUri,
@@ -340,19 +422,12 @@ function run(
       }
     }
 
-    // Scopes: keep rows whose (id, value) match, drop the rest, then add/update declared ones.
-    const scopeKey = (id: string, value: string): string => `${id}\u0000${value}`;
-    const wantedScopes = new Map(a.scopes.map((s) => [scopeKey(s.id, s.value), s]));
-    for (const cur of repos.apps.listScopes(a.appId)) {
-      if (!wantedScopes.has(scopeKey(cur.id, cur.value))) {
-        repos.apps.removeScope(a.appId, cur.id);
-        changed = true;
-      }
-    }
+    // Scopes: stale rows were dropped above; add or update the declared ones.
     const haveScopes = new Map(repos.apps.listScopes(a.appId).map((s) => [s.id, s]));
     for (const s of a.scopes) {
       const cur = haveScopes.get(s.id);
       if (!cur) {
+        childClash('app_scopes', s.id, a.appId, 'scope');
         repos.apps.addScope(a.appId, {
           id: s.id,
           value: s.value,
@@ -372,18 +447,12 @@ function run(
       }
     }
 
-    // App roles: same strategy as scopes.
-    const wantedRoles = new Map(a.appRoles.map((r) => [scopeKey(r.id, r.value), r]));
-    for (const cur of repos.apps.listRoles(a.appId)) {
-      if (!wantedRoles.has(scopeKey(cur.id, cur.value))) {
-        repos.apps.removeRole(a.appId, cur.id);
-        changed = true;
-      }
-    }
+    // App roles: same as scopes.
     const haveRoles = new Map(repos.apps.listRoles(a.appId).map((r) => [r.id, r]));
     for (const r of a.appRoles) {
       const cur = haveRoles.get(r.id);
       if (!cur) {
+        childClash('app_roles', r.id, a.appId, 'app role');
         repos.apps.addRole(a.appId, {
           id: r.id,
           value: r.value,
@@ -407,13 +476,6 @@ function run(
     }
 
     // Secrets: exactly the file; an omitted value keeps the stored hash.
-    const wantedSecrets = new Map(a.secrets.map((s) => [s.id, s]));
-    for (const cur of repos.apps.listSecrets(a.appId)) {
-      if (!wantedSecrets.has(cur.id)) {
-        repos.apps.removeSecret(a.appId, cur.id);
-        changed = true;
-      }
-    }
     const haveSecrets = new Map(repos.apps.listSecrets(a.appId).map((s) => [s.id, s]));
     for (const s of a.secrets) {
       const cur = haveSecrets.get(s.id);
@@ -424,6 +486,7 @@ function run(
           );
           continue;
         }
+        childClash('app_secrets', s.id, a.appId, 'secret');
         repos.apps.addSecret(a.appId, {
           id: s.id,
           displayName: s.displayName,

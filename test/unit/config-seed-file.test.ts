@@ -119,6 +119,16 @@ describe('loadConfig - SEED_FILE', () => {
     }
   });
 
+  it('normalises tenant ids to lower-case (env, config file and directory file)', () => {
+    expect(loadConfig(env({ TENANT_ID: TENANT.toUpperCase() })).tenantId).toBe(TENANT);
+    const cfg = write('config.json', { tenantId: TENANT.toUpperCase() });
+    expect(loadConfig(env({ CONFIG_FILE: cfg })).tenantId).toBe(TENANT);
+    const path = write('t.json', validDir({ tenant: { id: TENANT.toUpperCase() } }));
+    const config = loadConfig(env({ SEED_FILE: path }));
+    expect(config.tenantId).toBe(TENANT);
+    expect(config.issuer).toContain(`/${TENANT}/v2.0`);
+  });
+
   it('keeps the default tenant when the file has no tenant.id', () => {
     const path = write('t.json', validDir());
     expect(loadConfig(env({ SEED_FILE: path })).tenantId).toBe(DEFAULTS.tenantId);

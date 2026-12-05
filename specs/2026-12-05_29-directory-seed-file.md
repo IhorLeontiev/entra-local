@@ -94,7 +94,7 @@ The secret **value is never an input**. Hash bytes 0–15 are formatted as a GUI
 
 Unique: user ids, UPNs (case-insensitive), group ids, appIds, `appIdUri` (case-insensitive), per app: scope
 values, role values, secret display names, redirect URIs, child ids. Group members must reference users in the
-file. `appIdUri` is required when scopes are declared. Unknown properties anywhere are errors.
+file. `appIdUri` is required when scopes are declared. Explicit child ids are unique across all apps (per kind). Unknown properties anywhere are errors.
 
 ---
 
@@ -124,10 +124,20 @@ Migration `003` adds `directory_applied (kind, id, applied_at)`, primary key `(k
   so a changed id for the same UPN / `appIdUri` can be re-created.
 - **Adopt:** an existing row that was not applied from the file but has the declared id is updated to the file's
   values and recorded.
-- **Impossible adoption:** a row that matches only on the natural key (user UPN, app `appIdUri`) but has a
-  different id cannot be adopted (ids are token `oid`/`aud` values). Start-up fails with a message naming the row
-  and the fix (change the id in the file to the existing one, remove the row, or reset the database). The admin
-  seed/reset routes return **409** (`conflict`) with the same message.
+- **Replace on natural-key clash:** a declared entity that matches a row *not applied from the file* only on the
+  natural key (user UPN, case-insensitive; app `appIdUri`) but has a different id **replaces** that row: the
+  row is deleted with its dependents (authorization codes, refresh tokens, device codes, sessions, group
+  memberships; for apps also redirect URIs, secrets, scopes, roles) in the same transaction, then the declared
+  entity is created and tracked. One info line per replacement is logged (kind, key, old id, new id; no
+  credentials). A row whose id the file also declares is never a clash: it is reconciled by its own entry, so a
+  UPN or `appIdUri` may move between two declared entities in one apply.
+- **Adopted rows are pruned later:** an adopted row (portal-created or built-in) is tracked like any other file
+  entity, so it is deleted when it later leaves the file.
+- **Remaining conflicts** (`DirectoryConflictError`: exit code 1 at start-up, **409** `conflict` from the admin
+  routes, naming the row and the fix): an explicit scope / role / secret id already held by another app in the
+  database (child ids are global primary keys), and a tenant mismatch (below). Seed/reset with a file are atomic:
+  built-in seed, clearing tracking and applying the file run in one transaction, so a 409 leaves the database as
+  it was.
 - A persisted database whose tenant row differs from the configured tenant fails start-up with a clear message
   (only checked when a file is configured; without one behaviour is unchanged).
 
@@ -155,10 +165,11 @@ Migration `003` adds `directory_applied (kind, id, applied_at)`, primary key `(k
 - **Unit:** schema (strictness, GUIDs, URIs, uniqueness, members, `appIdUri` rule, version, warnings),
   deterministic ids (stable, value-independent), `loadConfig` (`SEED_FILE`, `tenant.id`, mismatch, JSON path in
   errors), JSON Schema agrees with zod on the example file and on invalid variants, apply (create, idempotent
-  second run, child reconciliation, password/secret keep vs overwrite, prune with dependents, adopt, impossible
-  adoption, portal entities untouched, tenant mismatch).
+  second run, child reconciliation, password/secret keep vs overwrite, prune with dependents, adopt, replace,
+  natural keys moving between declared entities, child-id clashes, device-code deletion on prune, portal entities
+  untouched, tenant mismatch and case).
 - **Integration:** boot with a file (no built-in seed, tenant from file), restart with edits including removal
-  (pruned) while a signed-up/portal entity survives, reset and admin seed re-apply, 409 on impossible adoption,
+  (pruned) while a signed-up/portal entity survives, reset and admin seed re-apply (atomic), replacement of a clashing row, exit code 1 and 409 on a child-id clash,
   auth code flow for a file-declared native app with `myapp://auth`, access token for a file-declared API carries
   `email`/`given_name`/`family_name`, client-credentials with a file-declared secret and app role.
 - Existing tests are untouched and stay green.
@@ -173,6 +184,6 @@ Migration `003` adds `directory_applied (kind, id, applied_at)`, primary key `(k
 4. Re-applying the same file changes nothing (ids, hashes of unchanged credentials, row counts).
 5. Editing the file updates declared entities and their child collections; removing an entity prunes it and its dependents; entities not applied from the file survive.
 6. `tenant.id` is used as the tenant id when no explicit tenant is configured; a mismatch fails.
-7. Reset and admin seed re-apply the file; an impossible adoption returns 409 from the routes and exit code 1 at start-up.
+7. Reset and admin seed re-apply the file atomically; a row matching a declared entity only on its natural key is replaced; the remaining conflicts return 409 from the routes and exit code 1 at start-up.
 8. Authorization code (native custom-scheme redirect), access-token optional claims and client credentials work against file-declared apps.
 9. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` are green.

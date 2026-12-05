@@ -206,6 +206,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 
   const issues: { key: string; message: string }[] = [];
+  // Tenant ids are compared and stored lower-case everywhere.
+  const lowerTenant = (v: unknown): unknown => (typeof v === 'string' ? v.toLowerCase() : v);
+  merged.tenantId = lowerTenant(merged.tenantId);
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
   // fails fast with the JSON path of each problem. An empty value counts as unset.
@@ -233,7 +236,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   // when both are set they must agree.
   const fileTenantId = directory?.tenant.id;
   if (fileTenantId !== undefined) {
-    const explicit = envValues.tenantId ?? fileValues.tenantId;
+    const explicit = lowerTenant(envValues.tenantId ?? fileValues.tenantId);
     if (explicit === undefined) {
       merged.tenantId = fileTenantId;
     } else if (String(explicit).toLowerCase() !== fileTenantId) {

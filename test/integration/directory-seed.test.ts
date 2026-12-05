@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
@@ -8,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/app.js';
 import { parseDirectory } from '../../src/config/directoryFile.js';
 import type { Config } from '../../src/config/schema.js';
-import { DirectoryConflictError } from '../../src/store/directory.js';
 import { SEED } from '../../src/store/seed.js';
 import { TEST_TENANT_ID, TMP_DIR, makeTestConfig } from '../helpers/constants.js';
 import { testSigningKey } from '../helpers/signingKeyFixture.js';
@@ -288,7 +288,7 @@ describe('start-up failures', () => {
     ).rejects.toThrow(/belongs to tenant 11111111-1111-1111-1111-111111111111/);
   });
 
-  it('fails with a message naming the row when adoption is impossible', async () => {
+  it('replaces a non-file row that only matches the natural key', async () => {
     const dbPath = newDbPath();
     const plain = await boot(dbPath); // built-in seed owns alice
     const alice = plain.store.users.getByUpn('alice@entralocal.dev')!;
@@ -296,15 +296,84 @@ describe('start-up failures', () => {
     const dir = {
       version: 1,
       users: [
-        { id: ADA, userPrincipalName: 'alice@entralocal.dev', displayName: 'Alice from the file' },
+        { id: ADA, userPrincipalName: 'ALICE@entralocal.dev', displayName: 'Alice from the file' },
       ],
     };
-    const err = await boot(dbPath, dir).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(DirectoryConflictError);
-    expect((err as Error).message).toContain(alice.id);
-    expect((err as Error).message).toContain('alice@entralocal.dev');
+    const app = await boot(dbPath, dir);
+    expect(app.store.users.getById(alice.id)).toBeUndefined();
+    expect(app.store.users.getById(ADA)!.displayName).toBe('Alice from the file');
+  });
+
+  it('keeps working when TENANT_ID differs only in case on restart', async () => {
+    const dbPath = newDbPath();
+    const upper = TEST_TENANT_ID.toUpperCase();
+    await stop(await boot(dbPath, example(), { tenantId: upper.toLowerCase() }));
+    const again = await boot(dbPath, example(), { tenantId: upper.toLowerCase() });
+    expect(again.store.tenants.count()).toBe(1);
+    expect(again.store.users.count()).toBe(2);
+  });
+
+  it('exits with code 1 and the conflict message when the file cannot be applied', async () => {
+    const dbPath = newDbPath();
+    const plain = await boot(dbPath);
+    const other = plain.store.apps.create({ tenantId: T, displayName: 'Portal app' });
+    const sid = 'dddddddd-0000-0000-0000-0000000000ee';
+    plain.store.apps.addScope(other.appId, { id: sid, value: 'taken' });
+    await stop(plain);
+
+    const dir = example() as { apps: { appId: string; scopes?: object[] }[] };
+    dir.apps[0]!.scopes = [{ id: sid, value: 'access_as_user' }];
+    const filePath = join(TMP_DIR, randomUUID() + '.directory.json');
+    writeFileSync(filePath, JSON.stringify(dir));
+    dbPaths.push(filePath);
+
+    const root = fileURLToPath(new URL('../../', import.meta.url));
+    const child = spawnSync(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        DB_PATH: dbPath,
+        SEED_FILE: filePath,
+        TENANT_ID: T,
+        TLS_ENABLED: 'false',
+        PORT: '48123',
+        LOG_LEVEL: 'silent',
+        CONFIG_FILE: join(TMP_DIR, 'no-such-config.json'),
+      },
+    });
+    expect(child.status).toBe(1);
+    expect(child.stderr).toContain(other.appId);
+    expect(child.stderr).toContain('globally unique');
   });
 });
+
+/** Seed through an app whose directory file claims scope id `sid` for the example API. */
+async function bootSeedWith(
+  first: FastifyInstance,
+  dir: { apps: { appId: string; scopes?: object[] }[] },
+  sid: string,
+) {
+  const dbPath = first.config.dbPath;
+  const edited = JSON.parse(JSON.stringify(dir)) as typeof dir;
+  edited.apps[0]!.scopes = [{ id: sid, value: 'access_as_user' }];
+  const config = {
+    ...first.config,
+    seedFile: 'edited.json',
+    directory: parseDirectory(edited, 'edited.json'),
+    seedOnStart: false,
+  } as Config;
+  expect(config.dbPath).toBe(dbPath);
+  const second = await buildApp(config);
+  running.push(second);
+  return second.inject({
+    method: 'POST',
+    url: '/admin/api/seed',
+    headers: JSON_HEADERS,
+    payload: {},
+  });
+}
 
 describe('admin seed / reset', () => {
   it('reset with reseed re-applies the file (and not the built-in seed)', async () => {
@@ -365,10 +434,10 @@ describe('admin seed / reset', () => {
     expect(app.store.apps.getByAppId(DAEMON)).toBeDefined();
   });
 
-  it('returns 409 conflict when the file cannot be adopted', async () => {
+  it('replaces a portal-created user with the same UPN on seed', async () => {
     const app = await boot(newDbPath(), example());
     app.store.users.delete(ADA);
-    const clash = app.store.users.create({
+    const portal = app.store.users.create({
       tenantId: T,
       userPrincipalName: 'ada@example.dev',
       displayName: 'Portal Ada',
@@ -379,10 +448,26 @@ describe('admin seed / reset', () => {
       headers: JSON_HEADERS,
       payload: {},
     });
+    expect(res.statusCode).toBe(200);
+    expect(app.store.users.getById(portal.id)).toBeUndefined();
+    expect(app.store.users.getById(ADA)!.displayName).toBe('Ada Lovelace');
+  });
+
+  it('returns 409 and leaves the database unchanged when the file cannot be applied', async () => {
+    const dir = example() as { apps: { appId: string; scopes?: object[] }[] };
+    const app = await boot(newDbPath(), dir);
+    const other = app.store.apps.create({ tenantId: T, displayName: 'Portal app' });
+    const sid = 'dddddddd-0000-0000-0000-0000000000ff';
+    app.store.apps.addScope(other.appId, { id: sid, value: 'taken' });
+    // Next apply (re-seed): a declared app now claims the taken scope id; a pre-existing declared
+    // user is removed first, so a non-atomic apply would have re-created it before failing.
+    app.store.users.delete(GRACE);
+    const res = await bootSeedWith(app, dir, sid);
     expect(res.statusCode).toBe(409);
     const body = res.json() as { error: { code: string; message: string } };
     expect(body.error.code).toBe('conflict');
-    expect(body.error.message).toContain(clash.id);
+    expect(body.error.message).toContain(other.appId);
+    expect(app.store.users.getById(GRACE)).toBeUndefined();
   });
 
   it('without a file the seed route keeps its original semantics', async () => {
