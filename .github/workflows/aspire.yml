@@ -44,13 +44,13 @@ jobs:
         run: docker build -t entra-local:aspire-test .
 
       # The tests talk to the emulator over TLS and Aspire health-checks it, so the ASP.NET dev cert must be
-      # trusted. On Linux .NET reads SSL_CERT_FILE, so export the cert and point it there.
+      # trusted. On Linux `dev-certs https --trust` writes the cert to ~/.aspnet/dev-certs/trust, and .NET's
+      # OpenSSL chain building reads it from there once SSL_CERT_DIR lists it next to the system store.
       - name: Create and trust the ASP.NET dev certificate
         run: |
-          dotnet dev-certs https
-          dotnet dev-certs https --export-path "$RUNNER_TEMP/devcert.pem" --format Pem --no-password
-          cat "$RUNNER_TEMP/devcert.pem" /etc/ssl/certs/ca-certificates.crt > "$RUNNER_TEMP/ca-bundle.pem"
-          echo "SSL_CERT_FILE=$RUNNER_TEMP/ca-bundle.pem" >> "$GITHUB_ENV"
+          dotnet dev-certs https --trust || true
+          ls -l "$HOME/.aspnet/dev-certs/trust"
+          echo "SSL_CERT_DIR=$HOME/.aspnet/dev-certs/trust:/usr/lib/ssl/certs" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: integrations/aspire
