@@ -207,6 +207,31 @@ describe('applyDirectory - identity uniqueness with the default issuer', () => {
     expect(t.store.users.count()).toBe(0);
   });
 
+  it('fails with DirectoryConflictError when one user declares the same identity twice', () => {
+    t = buildTestStore();
+    const dir = parseDirectory({
+      version: 1,
+      users: [
+        {
+          id: U1,
+          userPrincipalName: 'ada@x.dev',
+          displayName: 'Ada',
+          identities: [
+            { signInType: 'userName', issuerAssignedId: 'ada' },
+            {
+              signInType: 'userName',
+              issuer: `${TEST_TENANT_ID}.onmicrosoft.com`,
+              issuerAssignedId: 'ADA',
+            },
+          ],
+        },
+      ],
+    });
+    expect(() => applyDirectory(t.db, () => 1, t.store, dir, opts)).toThrow(DirectoryConflictError);
+    expect(t.store.users.count()).toBe(0);
+    expect(t.store.users.listIdentities(U1)).toEqual([]);
+  });
+
   it('applies when the issuers really differ', () => {
     t = buildTestStore();
     const dir = two({ issuerAssignedId: 'ada' }, { issuer: 'other.dev', issuerAssignedId: 'ada' });

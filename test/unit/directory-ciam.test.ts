@@ -524,6 +524,23 @@ describe('users repository: identities, attributes, deletion', () => {
       expect(ctx.store.users.findBySignInName('BOB@X.com')?.id).toBe(lower.id);
       const upper = mk('BOB@x.COM2'); // different UPN: must not interfere
       expect(ctx.store.users.findBySignInName('bob@x.com2')?.id).toBe(upper.id);
+      // Two UPNs that differ only in case (allowed by the case-sensitive UNIQUE): each exact
+      // spelling resolves to its own user, any other case to the oldest one.
+      const older = ctx.store.users.create({
+        id: '00000000-0000-0000-0000-00000000000a',
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'bob@x.dev',
+        displayName: 'older',
+      });
+      const newer = ctx.store.users.create({
+        id: '00000000-0000-0000-0000-00000000000b',
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'Bob@x.dev',
+        displayName: 'newer',
+      });
+      expect(ctx.store.users.findBySignInName('bob@x.dev')?.id).toBe(older.id);
+      expect(ctx.store.users.findBySignInName('Bob@x.dev')?.id).toBe(newer.id);
+      expect(ctx.store.users.findBySignInName('BOB@x.dev')?.id).toBe(older.id);
       // An identity never beats a UPN match, in any case.
       const idUser = mk('carol@x.com');
       ctx.store.users.replaceIdentities(idUser.id, [
