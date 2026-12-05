@@ -28,8 +28,12 @@ opt-in flag so the emulator redirects like Entra does, without changing the defa
   - when **no client is identified** (no `client_id`, and no `id_token_hint` resolving to a known app),
     the URI is accepted if it **exactly** matches a registered redirect URI of **any app in the tenant**
     (`apps.findRedirectUriAnyApp`). Rationale: `msal-browser` `logoutRedirect` sends neither `client_id`
-    nor `id_token_hint` (at most `logout_hint`, `client-request-id`), and Entra redirects to a URI
-    registered in the tenant;
+    nor `id_token_hint` (at most `logout_hint`, `client-request-id`). This approximates Entra, which
+    validates against the apps the session signed into; the emulator has no per-session app record, so
+    it accepts any URI registered on an app in the tenant (still exact-match, admin-registered only, so
+    not an open redirect);
+  - an empty `client_id=` counts as **no client** with the flag on (hint / tenant-wide rule applies);
+    with the flag off it is treated as given, exactly as in #9;
   - the scheme must be `http` or `https`.
 - Anything that does not validate keeps today's signed-out page (`200`, no link).
 

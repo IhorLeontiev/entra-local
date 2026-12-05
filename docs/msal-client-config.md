@@ -54,7 +54,7 @@ passes when the authority uses the GUID.
 ### Sign-out and `post_logout_redirect_uri`
 
 `logoutRedirect` / `pca.logout` send the browser to `<origin>/<tenantId>/oauth2/v2.0/logout` with
-`post_logout_redirect_uri` (and `client_id` / `id_token_hint`). The emulator always clears its SSO session
+`post_logout_redirect_uri` (`id_token_hint` only when the caller passes `idTokenHint`; never `client_id`). The emulator always clears its SSO session
 first. By default it then shows a "signed out" page with a "Return to application" link when the URI
 exactly matches one of the client's registered redirect URIs. Set **`LOGOUT_REDIRECT=true`** (or
 `"logoutRedirect": true` in the config file) to make it answer `302` to that URI instead, like Entra
