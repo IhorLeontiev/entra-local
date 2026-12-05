@@ -5,14 +5,22 @@ import { tenantGuard } from '../http/tenant.js';
 import type { Store } from '../store/store.js';
 import type { AppRegistration, User } from '../store/types.js';
 import type { TokenService } from '../tokens/service.js';
-import { createAuthStateSigner, type AuthorizeState, type AuthStateSigner } from './authState.js';
+import {
+  createAuthStateSigner,
+  createSignedStateSigner,
+  type AuthorizeState,
+  type AuthStateSigner,
+  type SignedStateSigner,
+} from './authState.js';
 import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
+import { runSelfServiceStep, type SelfServiceBase, type SelfServiceState } from './selfService.js';
 import {
   renderAccountPicker,
   renderErrorPage,
   renderPasswordForm,
   SIGNIN_FIELDS,
+  SS_FIELDS,
 } from './signinPage.js';
 
 /**
@@ -329,6 +337,8 @@ interface AuthorizeContext {
   config: Config;
   tokenService: TokenService;
   signer: AuthStateSigner;
+  /** Signer for the self-service flow's second state (`__el_ss`). */
+  ssSigner: SignedStateSigner<SelfServiceState>;
   issuer: string;
 }
 
@@ -410,6 +420,7 @@ function renderSignIn(
     continueTo: v.redirectUri,
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
+    ...(ctx.config.selfServiceSignUp ? { selfServiceSignUp: true } : {}),
   };
   if (ctx.config.requirePassword) {
     sendHtml(
@@ -488,6 +499,15 @@ function handleInitialAuthorize(
     return;
   }
 
+  // `prompt=create` goes straight to self-service sign-up (skipping SSO) when it is enabled;
+  // otherwise it is ignored like any other unknown prompt value.
+  if (prompt === 'create' && ctx.config.selfServiceSignUp) {
+    handleSelfService(request, reply, ctx, tenant, v, ctx.signer.sign(validatedToState(v)), {
+      [SS_FIELDS.flow]: 'signup',
+    });
+    return;
+  }
+
   const forceInteractive = prompt === 'select_account' || prompt === 'login';
   if (sessionUser && !forceInteractive) {
     issueCodeAndRedirect(reply, ctx, v, sessionUser);
@@ -541,6 +561,14 @@ function handleSignInSubmit(
 
   const v = stateToValidated(state, app);
 
+  // Self-service steps (sign-up) carry a flow marker; a marker for a disabled flow is ignored and
+  // sign-in is simply re-rendered (no state change).
+  const flow = getParam(body, SS_FIELDS.flow);
+  if (flow !== undefined) {
+    handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
+    return;
+  }
+
   let user: User | undefined;
   if (ctx.config.requirePassword) {
     const username = getParam(body, SIGNIN_FIELDS.username) ?? '';
@@ -577,7 +605,21 @@ function handleSignInSubmit(
     user = candidate;
   }
 
-  // Create the SSO session + cookie, then issue the code.
+  completeSignIn(request, reply, ctx, v, user);
+}
+
+/**
+ * Complete an interactive sign-in for `user`: create the SSO session + cookie, remember the account
+ * on this device and issue the authorization code to the validated redirect URI. Shared by the
+ * normal sign-in and the self-service flows.
+ */
+function completeSignIn(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AuthorizeContext,
+  v: ValidatedAuthorize,
+  user: User,
+): void {
   const now = Math.floor(Date.now() / 1000);
   const session = ctx.store.sessions.create({
     userId: user.id,
@@ -598,6 +640,60 @@ function handleSignInSubmit(
   issueCodeAndRedirect(reply, ctx, v, user);
 }
 
+/** Run one self-service step (sign-up) and turn its outcome into a response. */
+function handleSelfService(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AuthorizeContext,
+  tenant: string,
+  v: ValidatedAuthorize,
+  signedState: string,
+  body: Record<string, unknown>,
+): void {
+  if (getParam(body, SS_FIELDS.flow) !== 'signup' || !ctx.config.selfServiceSignUp) {
+    renderSignIn(request, reply, ctx, tenant, v);
+    return;
+  }
+  const base: SelfServiceBase = {
+    actionPath: `/${tenant}/${TENANT_ENDPOINTS.authorize}`,
+    signedState,
+    appName: v.app.displayName,
+    continueTo: v.redirectUri,
+    tenantId: ctx.config.tenantId,
+    issuer: ctx.issuer,
+  };
+  const outcome = runSelfServiceStep(
+    {
+      store: ctx.store,
+      config: ctx.config,
+      signer: ctx.ssSigner,
+      now: Date.now,
+      log: (message) => request.log.info(message),
+    },
+    base,
+    body,
+    v.loginHint ?? '',
+  );
+  switch (outcome.kind) {
+    case 'html':
+      sendHtml(reply, outcome.status, outcome.html);
+      return;
+    case 'signedIn':
+      completeSignIn(request, reply, ctx, v, outcome.user);
+      return;
+    case 'signIn':
+      renderSignIn(
+        request,
+        reply,
+        ctx,
+        tenant,
+        { ...v, loginHint: outcome.hint },
+        { username: outcome.hint },
+      );
+      return;
+  }
+}
+
 /**
  * Register the real `/authorize` GET + POST handlers (replacing the reserved `501` stubs). The
  * tenant guard keeps an unknown tenant as a JSON `400 invalid_request` (locked routing contract).
@@ -608,6 +704,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     config: app.config,
     tokenService: app.tokenService,
     signer: createAuthStateSigner(),
+    ssSigner: createSignedStateSigner<SelfServiceState>(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };
