@@ -82,6 +82,8 @@ export const RawConfigSchema = z
     tlsKeyPath: z.string().min(1).optional(),
     tlsCertDir: z.string().min(1),
     requirePassword: zBool,
+    selfServiceSignUp: zBool,
+    passwordReset: zBool,
     seedOnStart: zBool.optional(),
     seedFile: z.string().min(1).optional(),
     tokenLifetimeAuthCode: zInt(1),
@@ -149,6 +151,10 @@ export interface Config {
     readonly certDir: string;
   };
   readonly requirePassword: boolean;
+  /** Offer self-service sign-up (`prompt=create`, "No account? Create one") on the sign-in page. */
+  readonly selfServiceSignUp: boolean;
+  /** Offer "Forgot password?" (simulated e-mail code + new password); needs `requirePassword`. */
+  readonly passwordReset: boolean;
   readonly seedOnStart?: boolean;
   /** Absolute path of the declarative directory file (`SEED_FILE`), when configured. */
   readonly seedFile?: string;
@@ -208,6 +214,8 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
       certDir: raw.tlsCertDir,
     }),
     requirePassword: raw.requirePassword,
+    selfServiceSignUp: raw.selfServiceSignUp,
+    passwordReset: raw.passwordReset,
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
     ...(raw.seedFile !== undefined ? { seedFile: raw.seedFile } : {}),
     ...(directory !== undefined ? { directory } : {}),
