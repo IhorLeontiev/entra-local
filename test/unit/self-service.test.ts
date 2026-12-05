@@ -113,11 +113,28 @@ describe('sign-in renderers: create link', () => {
     );
   });
 
-  it('is byte-identical to the previous output when the flag is off', () => {
-    const off = renderPasswordForm({ ...base, selfServiceSignUp: false });
-    expect(off).toBe(renderPasswordForm(base));
-    expect(off).not.toContain('linkbtn');
-    expect(off).not.toContain('altform');
+  it('with the flag off, emits none of the new markup, fields or styles', () => {
+    const markers = [
+      '__el_flow',
+      '__el_ss',
+      'el-create-account',
+      'No account?',
+      'Create one',
+      'linkbtn',
+      'altform',
+      'simmail',
+      'button.secondary',
+    ];
+    const pages = [
+      renderPasswordForm({ ...base, selfServiceSignUp: false }),
+      renderPasswordForm(base),
+      renderAccountPicker({ ...base, users: [user], selfServiceSignUp: false }),
+      renderAccountPicker({ ...base, users: [user] }),
+    ];
+    for (const html of pages) {
+      expect(html).toContain('Sign in');
+      for (const marker of markers) expect(html, marker).not.toContain(marker);
+    }
   });
 
   it('escapes the e-mail hint carried by the link', () => {

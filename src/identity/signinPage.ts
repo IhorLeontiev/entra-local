@@ -32,11 +32,11 @@ export const SIGNIN_FIELDS = {
  * to `/authorize` carrying the original signed `__el_state` plus the flow marker.
  */
 export const SS_FIELDS = {
-  /** Flow marker (`signup`); its presence routes the POST to the self-service state machine. */
+  /** Flow marker (a self-service flow name); its presence routes the POST to the state machine. */
   flow: '__el_flow',
-  /** Second signed state: flow, e-mail, expiry, code hash and the verification step marker. */
+  /** Second signed state: flow, e-mail, expiry, code hash (not secret) and the step marker. */
   ss: '__el_ss',
-  /** Which step is being submitted (`email`, `code`, `resend`, `profile`, `signin`). */
+  /** Which self-service step is being submitted (e.g. `email`, `code`, `resend`, `signin`). */
   step: '__el_ss_step',
   /** E-mail address typed on the first step (also the prefill hint carried by the entry links). */
   email: '__el_ss_email',
@@ -366,13 +366,13 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
 /** Extra styles for the self-service links and pages; only emitted when the feature is on. */
 const SS_STYLE = `
   .linkbtn{background:none;border:none;padding:0;margin:0;font:inherit;font-size:14px;
-        color:var(--primary-60);cursor:pointer;text-decoration:underline;}
+        color:var(--primary-50);cursor:pointer;text-decoration:underline;}
   .linkbtn:hover{color:var(--primary-40);}
   .linkbtn:focus-visible{outline:2px solid var(--primary-60);outline-offset:2px;}
   .altform{margin:16px 0 0;font-size:14px;color:var(--neutral-40);}
   .altform p{margin:0;}
-  button.secondary{height:32px;padding:0 20px;border:1px solid var(--neutral-60);
-        border-radius:var(--r-md);background:var(--surface);color:var(--neutral-10);font-size:14px;
+  button.secondary{height:32px;padding:0 20px;border:1px solid var(--neutral-80);
+        border-radius:var(--r-md);background:var(--surface);color:var(--neutral-20);font-size:14px;
         font-weight:600;font-family:inherit;cursor:pointer;margin-left:8px;}
   button.secondary:hover{background:var(--neutral-95);}
   .simmail{border:1px dashed var(--caution-50);background:var(--caution-90);

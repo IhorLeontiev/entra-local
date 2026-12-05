@@ -635,3 +635,118 @@ describe('escaping', () => {
     expect(bad.body).toContain('&lt;b&gt;x&lt;/b&gt;');
   });
 });
+
+describe('flag off: nothing new is rendered or honoured', () => {
+  /** Every marker introduced by self-service (links, flow fields, styles, copy). */
+  const NEW_MARKERS = [
+    '__el_flow',
+    '__el_ss',
+    'el-create-account',
+    'No account?',
+    'Create one',
+    'linkbtn',
+    'altform',
+    'simmail',
+    'button.secondary',
+    'Forgot password',
+  ];
+
+  it('the picker (both views) and password form contain none of the new markers', async () => {
+    const pages: string[] = [];
+    ctx = await buildTestApp();
+    pages.push((await ctx.inject({ method: 'GET', url: authorizeUrl() })).body);
+    for (const n of ['c', 'd', 'e']) {
+      ctx.app.store.users.create({ tenantId: T, userPrincipalName: `${n}@x.test`, displayName: n });
+    }
+    pages.push((await ctx.inject({ method: 'GET', url: authorizeUrl() })).body);
+    await ctx.close();
+    ctx = await buildTestApp({ requirePassword: true });
+    pages.push((await ctx.inject({ method: 'GET', url: authorizeUrl() })).body);
+    for (const html of pages) {
+      expect(html).toContain('Sign in');
+      for (const marker of NEW_MARKERS) expect(html, marker).not.toContain(marker);
+    }
+  });
+
+  it('prompt=create with an existing SSO session auto-completes like any unknown prompt', async () => {
+    ctx = await buildTestApp();
+    const page = await ctx.inject({ method: 'GET', url: authorizeUrl() });
+    const signIn = await post({
+      __el_state: inputValue(page.body, '__el_state'),
+      __el_user: SEED.userAliceId,
+    });
+    const cookie = (signIn.headers['set-cookie'] as string[])
+      .map((c) => c.split(';')[0])
+      .join('; ');
+    const res = await ctx.inject({
+      method: 'GET',
+      url: authorizeUrl({ prompt: 'create' }),
+      headers: { cookie },
+    });
+    expect(res.statusCode).toBe(302);
+    const loc = new URL(res.headers.location as string);
+    expect(loc.searchParams.get('code')).toMatch(/.+/);
+    expect(loc.searchParams.get('state')).toBe('st1');
+  });
+});
+
+describe('"Sign in instead" prefills the matched account\'s stored UPN', () => {
+  async function signInInstead(email: string): Promise<string> {
+    const { flow } = await startViaPrompt();
+    const exists = await submitEmail(flow, email);
+    expect(exists.body).toContain('already exists');
+    const back = await post({
+      __el_state: flow.state,
+      __el_flow: 'signup',
+      __el_ss_step: 'signin',
+      __el_ss_email: inputValue(exists.body, '__el_ss_email'),
+    });
+    expect(back.statusCode).toBe(200);
+    return back.body;
+  }
+
+  it('mixed-case UPN: the password form is prefilled with the stored case', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true, requirePassword: true });
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: 'Alice@Contoso.com',
+      displayName: 'Mixed Case',
+      password: 'Old-password1',
+    });
+    const body = await signInInstead('alice@contoso.com');
+    expect(inputValue(body, '__el_username')).toBe('Alice@Contoso.com');
+  });
+
+  it('mixed-case UPN: the picker highlights the stored account', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: 'Alice@Contoso.com',
+      displayName: 'Mixed Case',
+    });
+    const body = await signInInstead('ALICE@CONTOSO.COM');
+    expect(body).toContain('autofocus aria-current="true"');
+    expect(body).toContain('Alice@Contoso.com');
+  });
+
+  it('mail differing from the UPN: the stored UPN, not the mail, is the hint', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true, requirePassword: true });
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: 'jdoe@corp.test',
+      mail: 'John.Doe@Contoso.test',
+      displayName: 'John Doe',
+      password: 'Old-password1',
+    });
+    const body = await signInInstead('john.doe@contoso.test');
+    expect(inputValue(body, '__el_username')).toBe('jdoe@corp.test');
+    // The hinted username really signs in (exact UPN match).
+    const page = await ctx.inject({ method: 'GET', url: authorizeUrl() });
+    const ok = await post({
+      __el_state: inputValue(page.body, '__el_state'),
+      __el_username: 'jdoe@corp.test',
+      __el_password: 'Old-password1',
+    });
+    expect(ok.statusCode).toBe(302);
+  });
+});
