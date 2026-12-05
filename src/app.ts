@@ -94,7 +94,7 @@ export async function buildApp(
     createCodeDelivery({
       log: (message) => app.log.info(message),
       warn: (message) => app.log.warn(message),
-      ...(options.codeSender ? { sender: options.codeSender } : {}),
+      sender: options.codeSender,
     }),
   );
 

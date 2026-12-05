@@ -11,6 +11,6 @@ export function registerOutboxRoutes(app: FastifyInstance): void {
 
   app.get('/api/outbox', (request: FastifyRequest) => {
     const { to } = outboxQuerySchema.parse(request.query);
-    return { value: codeDelivery.outbox(to !== undefined ? { to } : undefined) };
+    return { value: codeDelivery.outbox({ to }) };
   });
 }

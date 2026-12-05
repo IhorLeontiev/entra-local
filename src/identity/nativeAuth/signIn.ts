@@ -99,6 +99,28 @@ function bodyOf(request: FastifyRequest): Body {
   return (request.body ?? {}) as Body;
 }
 
+/**
+ * The request's `challenge_type` list, or send the matching error: the list is required and must
+ * include `redirect`.
+ */
+function readOfferedChallengeTypes(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  body: Body,
+): Set<string> | undefined {
+  const challengeTypes = field(body, 'challenge_type');
+  if (!challengeTypes) {
+    fail(request, reply, missingParam('challenge_type'));
+    return undefined;
+  }
+  const offered = parseChallengeTypes(challengeTypes);
+  if (!offered.has('redirect')) {
+    fail(request, reply, missingRedirect());
+    return undefined;
+  }
+  return offered;
+}
+
 /** The user an `/initiate` request names: sign-in name (UPN or identity), then e-mail. */
 function findUser(ctx: NativeAuthContext, name: string): User | undefined {
   return ctx.store.users.findBySignInName(name) ?? ctx.store.users.findByEmail(name);
@@ -113,10 +135,8 @@ export async function handleInitiate(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const challengeTypes = field(body, 'challenge_type');
-  if (!challengeTypes) return fail(request, reply, missingParam('challenge_type'));
-  const offered = parseChallengeTypes(challengeTypes);
-  if (!offered.has('redirect')) return fail(request, reply, missingRedirect());
+  const offered = readOfferedChallengeTypes(request, reply, body);
+  if (!offered) return;
 
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
@@ -173,13 +193,12 @@ export async function handleChallenge(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const challengeTypes = field(body, 'challenge_type');
-  if (!challengeTypes) return fail(request, reply, missingParam('challenge_type'));
-  const offered = parseChallengeTypes(challengeTypes);
-  if (!offered.has('redirect')) return fail(request, reply, missingRedirect());
+  const offered = readOfferedChallengeTypes(request, reply, body);
+  if (!offered) return;
 
   // Any sign-in step is accepted, so calling `/challenge` again with the newest token is a resend.
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const clientId = client.app.appId;
+  const state = openToken(ctx, request, reply, body, clientId);
   if (!state) return;
 
   const user = ctx.store.users.getById(state.userId);
@@ -187,7 +206,6 @@ export async function handleChallenge(
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   const method = chooseSignInMethod(user, address, offered);
-  const clientId = client.app.appId;
 
   if (method === 'password') {
     return sendJson(reply, {
