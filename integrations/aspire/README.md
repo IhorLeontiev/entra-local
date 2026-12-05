@@ -73,9 +73,12 @@ The default image is `ghcr.io/ihorleontiev/entra-local:<tag>` where the tag is f
 - **Container-hosted consumers cannot validate tokens (v1).** The issuer and metadata live at
   `https://localhost:<port>`, and inside a container `localhost` is the container itself. Project and executable
   resources are fine. Containers that only need to send users to the emulator in a browser are fine too.
-- The certificate is the host's developer certificate. On Linux the key mounted by Aspire (or the file you pass to
-  `WithTlsCertificate`) must be readable by the container user `node` (uid 1000). It worked on Docker Desktop for
-  Windows; if the emulator cannot read the key on your host, use `WithTlsCertificate` with a world-readable key
-  copy (it is a dev key).
+- The certificate is the host's developer certificate. The container user `node` (uid 1000) must be able to read the
+  mounted key. It worked on Docker Desktop for Windows. On Linux hosts the files you pass to `WithTlsCertificate`
+  must be world-readable (`chmod 644 tls.key`; `dotnet dev-certs https --export-path` writes 0600 files), otherwise
+  the emulator fails to start. This is a development key, so the relaxed mode is acceptable. If Aspire's own mounted
+  key is unreadable on your host, switch to `WithTlsCertificate`.
+- The consumer helpers (`WithEntraLocalIdentityWeb`, `WithEntraLocalEnvironment`) do nothing in publish mode, so
+  `localhost` values never reach deployment output (the emulator itself is excluded from the manifest too).
 - Health checking runs from the AppHost over https, so the developer certificate must be trusted on the host.
 - Fixed host port: two AppHosts using the same port conflict. Pick another `port` (the issuer changes with it).

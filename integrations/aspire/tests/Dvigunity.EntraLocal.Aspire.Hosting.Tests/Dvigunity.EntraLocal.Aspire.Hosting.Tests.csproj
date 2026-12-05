@@ -5,7 +5,7 @@
     <IsTestProject>true</IsTestProject>
     <!-- Microsoft.Identity.Web version used by the smoke test: dotnet test -p:MiwVersion=4.14.2 -->
     <MiwVersion Condition="'$(MiwVersion)' == ''">4.3.0</MiwVersion>
-    <NoWarn>$(NoWarn);ASPIRECERTIFICATES001;xUnit1051</NoWarn>
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

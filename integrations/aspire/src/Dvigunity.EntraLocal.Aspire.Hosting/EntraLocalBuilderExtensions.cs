@@ -27,8 +27,7 @@ public static class EntraLocalBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
-        if (tenantId is not null && !Guid.TryParse(tenantId, out _))
-            throw new ArgumentException("The tenant id must be a GUID.", nameof(tenantId));
+        if (tenantId is not null) tenantId = EntraLocalResource.NormalizeTenantId(tenantId, nameof(tenantId));
 
         var resource = new EntraLocalResource(name, port, tenantId);
 
@@ -82,17 +81,17 @@ public static class EntraLocalBuilderExtensions
 
         var fileTenantId = ReadTenantId(full);
         var resource = builder.Resource;
-        if (fileTenantId is not null)
+        if (fileTenantId is not null
+            && resource.ExplicitTenantId is not null
+            && !Guid.Parse(resource.ExplicitTenantId).Equals(Guid.Parse(fileTenantId)))
         {
-            if (resource.ExplicitTenantId is not null
-                && !string.Equals(resource.ExplicitTenantId, fileTenantId, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"Entra Local resource '{resource.Name}' was given tenant id '{resource.ExplicitTenantId}' but the seed file '{full}' " +
-                    $"declares tenant.id '{fileTenantId}'. Remove one of them: the seed file is the single source of the tenant id.");
-            }
-            resource.TenantId = fileTenantId;
+            throw new InvalidOperationException(
+                $"Entra Local resource '{resource.Name}' was given tenant id '{resource.ExplicitTenantId}' but the seed file '{full}' " +
+                $"declares tenant.id '{fileTenantId}'. Remove one of them: the seed file is the single source of the tenant id.");
         }
+        // Calling WithSeedFile again replaces the previous file (and its tenant id).
+        resource.TenantId = fileTenantId ?? resource.ExplicitTenantId ?? EntraLocalResource.DefaultTenantId;
+        RemoveMounts(resource, SeedContainerPath);
 
         return builder
             .WithBindMount(full, SeedContainerPath, isReadOnly: true)
@@ -120,6 +119,8 @@ public static class EntraLocalBuilderExtensions
         builder.WithoutHttpsCertificate();
         foreach (var callback in builder.Resource.Annotations.OfType<HttpsCertificateConfigurationCallbackAnnotation>().ToList())
             builder.Resource.Annotations.Remove(callback);
+        // Calling WithTlsCertificate again replaces the previous files.
+        RemoveMounts(builder.Resource, $"{TlsContainerDir}/tls.crt", $"{TlsContainerDir}/tls.key");
         return builder
             .WithBindMount(cert, $"{TlsContainerDir}/tls.crt", isReadOnly: true)
             .WithBindMount(key, $"{TlsContainerDir}/tls.key", isReadOnly: true)
@@ -159,6 +160,9 @@ public static class EntraLocalBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentException.ThrowIfNullOrWhiteSpace(section);
 
+        // localhost values must never reach deployment output.
+        if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode) return builder;
+
         var entra = entraLocal.Resource;
         return builder.WithEnvironment(ctx =>
         {
@@ -181,6 +185,8 @@ public static class EntraLocalBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(entraLocal);
 
+        if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode) return builder;
+
         var entra = entraLocal.Resource;
         return builder.WithEnvironment(ctx =>
         {
@@ -193,19 +199,48 @@ public static class EntraLocalBuilderExtensions
 
     private static string Flag(bool value) => value ? "true" : "false";
 
+    private static void RemoveMounts(EntraLocalResource resource, params string[] targets)
+    {
+        foreach (var mount in resource.Annotations.OfType<ContainerMountAnnotation>()
+                     .Where(m => targets.Contains(m.Target)).ToList())
+            resource.Annotations.Remove(mount);
+    }
+
     private static string? ReadTenantId(string file)
     {
-        using var doc = JsonDocument.Parse(File.ReadAllText(file),
-            new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-        if (doc.RootElement.ValueKind == JsonValueKind.Object
-            && doc.RootElement.TryGetProperty("tenant", out var tenant)
+        JsonDocument doc;
+        try
+        {
+            // Strict JSON, like the emulator: no comments, no trailing commas.
+            doc = JsonDocument.Parse(File.ReadAllText(file));
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"Seed file '{file}' is not valid JSON: {e.Message}", e);
+        }
+
+        using (doc)
+        {
+            return ReadTenantId(doc.RootElement, file);
+        }
+    }
+
+    private static string? ReadTenantId(JsonElement root, string file)
+    {
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("tenant", out var tenant)
             && tenant.ValueKind == JsonValueKind.Object
             && tenant.TryGetProperty("id", out var id))
         {
             var value = id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-            if (value is null || !Guid.TryParse(value, out _))
-                throw new InvalidOperationException($"Seed file '{file}': tenant.id must be a GUID string.");
-            return value;
+            try
+            {
+                return EntraLocalResource.NormalizeTenantId(value ?? "", "tenant.id");
+            }
+            catch (ArgumentException e)
+            {
+                throw new InvalidOperationException($"Seed file '{file}': {e.Message}", e);
+            }
         }
         return null;
     }
