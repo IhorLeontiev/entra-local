@@ -61,9 +61,21 @@ flag off nothing changes.
 
 ### Security notes
 
+The state-handling caveats of [#30](2026-12-05_30-self-service-signup.md) apply unchanged: the code hash only
+binds code, flow and e-mail (it is not secret — the code is displayed), and `__el_ss` is not single-use or
+bound to `__el_state`. Device-code approval pages (#15) offer neither sign-up nor password reset.
+Back to sign-in ("Sign in" on the e-mail step) hints the matched account's stored UPN, because password
+sign-in matches the UPN exactly while reset matches UPN or `mail` case-insensitively.
+
 `PASSWORD_RESET=true` lets **anyone who can reach the port take over any account**: the code is shown
 on the page and no ownership proof exists. Development only; never enable it on a shared or exposed
 instance. A reset of a seeded user changes the stored hash until the database is reset.
+
+## Designer follow-up
+
+"Forgot password?" is a link-style button below "Sign in" and the new-password page reuses the sign-up
+layout; both use existing DESIGN.md tokens without a designer pass. Include them in the designer review
+requested in #30.
 
 ## Acceptance criteria
 
