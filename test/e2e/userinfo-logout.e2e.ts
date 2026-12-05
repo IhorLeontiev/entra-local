@@ -18,7 +18,9 @@ import { launchBrowserContext } from '../helpers/msalDrivers.js';
  * headlessly by Playwright signs in via Authorization Code + PKCE (requesting a Graph-audience
  * access token), calls `/graph/oidc/userinfo` with that access token and gets the user's claims,
  * then drives `pca.logoutRedirect` against `/{tenant}/oauth2/v2.0/logout` — after which a fresh load
- * requires interactive re-login (the SSO session is gone).
+ * requires interactive re-login (the SSO session is gone). The server runs with `LOGOUT_REDIRECT=true`
+ * (spec #32), so `/logout` answers `302` straight to the registered post-logout URI (the app URL)
+ * instead of rendering the signed-out page.
  */
 
 const TMP_DIR = fileURLToPath(new URL('../../data/.tmp/', import.meta.url));
@@ -112,7 +114,6 @@ const scopes = ${JSON.stringify(scopes)};
     if (resp && resp.account) {
       window.__logout = () => pca.logoutRedirect({
         account: resp.account,
-        idTokenHint: resp.idToken,
         postLogoutRedirectUri: ${JSON.stringify(redirectUri)}
       });
       window.__result = {
@@ -147,6 +148,7 @@ beforeAll(async () => {
     TENANT_ID: TENANT,
     TLS_ENABLED: 'true',
     TLS_CERT_DIR: certDir,
+    LOGOUT_REDIRECT: 'true',
     DB_PATH: join(TMP_DIR, `e2e-userinfo-${randomUUID()}.db`),
   });
   server = await createServer(config);
@@ -256,12 +258,30 @@ describe('real-MSAL UserInfo + Logout e2e (criterion 10)', () => {
     expect(me.body.userPrincipalName).toBe('alice@entralocal.dev');
     expect(me.body.mail).toBe('alice@entralocal.dev');
 
-    // Drive MSAL logout → /logout clears the session; the post-logout redirect returns to the SPA,
-    // which (cache cleared) immediately starts a fresh interactive login → the account picker.
+    // Drive MSAL logout → /logout clears the session and (LOGOUT_REDIRECT=true) 302s to the app URL;
+    // the SPA (cache cleared) then immediately starts a fresh interactive login → the account picker.
+    const logoutResponse = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === `/${TENANT}/oauth2/v2.0/logout`,
+      { timeout: 30_000 },
+    );
+    const landedOnApp = page.waitForURL(
+      (u) => u.origin === spaOrigin && !u.pathname.includes('oauth2'),
+      { timeout: 30_000 },
+    );
     await page.evaluate(() => {
       const w = globalThis as unknown as { __logout?: () => Promise<void> };
       void w.__logout?.();
     });
+    const logoutRes = await logoutResponse;
+    // Real msal-browser sends neither client_id nor id_token_hint → the tenant-wide rule applies.
+    const logoutUrl = new URL(logoutRes.url());
+    expect(logoutUrl.searchParams.has('client_id')).toBe(false);
+    expect(logoutUrl.searchParams.has('id_token_hint')).toBe(false);
+    expect(logoutRes.status()).toBe(302);
+    expect(logoutRes.headers()['location']?.startsWith(`${spaOrigin}/`)).toBe(true);
+    await landedOnApp;
+    // Session gone → the SPA restarts login and the emulator shows the account picker again.
+    await page.waitForSelector('button[name="__el_user"]', { timeout: 30_000 });
 
     await page.close();
   }, 90_000);
