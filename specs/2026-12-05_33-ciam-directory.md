@@ -98,8 +98,13 @@ removes identities with the user (cascade).
 - An identity change that is only in letter case (`Ada` → `ada`) does not rewrite the stored value, because
   identities are compared case-insensitively; Graph shows the old casing.
 - `deleted_items` has no writer yet (Graph deletes will record into it).
-- A file identity may not equal another user's UPN (rejected at load); identities of users that are not in the
-  file are not checked against file UPNs until applied (the declared entity then replaces the clashing user).
+- A file identity may not equal another user's UPN (rejected at load). A UPN created outside the file (admin
+  API, future Graph writes, hosted sign-up) that equals a file user's identity hides that identity, because the
+  UPN is resolved first; apply does not detect UPN-versus-identity clashes for users that are not in the file.
+  (A declared identity held by another user's *identity* still replaces that non-file user.)
+- SQLite `lower()` and `COLLATE NOCASE` fold ASCII letters only, while `createUserFromFlow` lower-cases in
+  JavaScript, so non-ASCII case variants (`Ünal@x.dev` versus `ünal@x.dev`) are not recognised as the same
+  address by the duplicate check.
 
 ## Acceptance criteria
 
