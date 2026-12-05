@@ -206,9 +206,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 
   const issues: { key: string; message: string }[] = [];
-  // Tenant ids are compared and stored lower-case everywhere.
+  // The configured tenant id keeps the spelling the operator used (existing databases store it
+  // verbatim); only comparisons against the directory file are case-insensitive.
   const lowerTenant = (v: unknown): unknown => (typeof v === 'string' ? v.toLowerCase() : v);
-  merged.tenantId = lowerTenant(merged.tenantId);
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
   // fails fast with the JSON path of each problem. An empty value counts as unset.
