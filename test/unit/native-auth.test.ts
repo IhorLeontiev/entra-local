@@ -7,7 +7,22 @@ import {
   type CodeDeliveryRequest,
   type CodeSender,
 } from '../../src/identity/codeDelivery.js';
+import {
+  CONTINUATION_TTL_MS,
+  codeMatches,
+  createContinuationTokens,
+  hashNativeCode,
+} from '../../src/identity/nativeAuth/continuationToken.js';
+import {
+  chooseSignInMethod,
+  deliveryAddress,
+  maskEmailLabel,
+  parseChallengeTypes,
+} from '../../src/identity/nativeAuth/signIn.js';
+import type { FastifyInstance } from 'fastify';
+import { registerTokenRoute } from '../../src/identity/token.js';
 import { generateCode } from '../../src/identity/selfService.js';
+import type { User, UserIdentity } from '../../src/store/types.js';
 
 /** Unit tests for the native-authentication building blocks (spec 2026-12-05_36). */
 
@@ -149,5 +164,159 @@ describe('primaryLanguageTag', () => {
     expect(primaryLanguageTag(undefined)).toBeUndefined();
     expect(primaryLanguageTag('')).toBeUndefined();
     expect(primaryLanguageTag('*')).toBeUndefined();
+  });
+});
+
+describe('createContinuationTokens', () => {
+  const payload = {
+    flow: 'signin' as const,
+    step: 'initiated' as const,
+    clientId: 'c1',
+    userId: 'u1',
+  };
+
+  it('opens a token for the client it was issued to', () => {
+    const tokens = createContinuationTokens();
+    const opened = tokens.open(tokens.issue(payload), 'c1');
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.state).toMatchObject({ v: 1, ...payload });
+  });
+
+  it('rejects another client, garbage and a token from another key', () => {
+    const tokens = createContinuationTokens();
+    const token = tokens.issue(payload);
+    expect(tokens.open(token, 'c2')).toEqual({ ok: false, reason: 'invalid' });
+    expect(tokens.open('garbage', 'c1')).toEqual({ ok: false, reason: 'invalid' });
+    expect(createContinuationTokens().open(token, 'c1')).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+  });
+
+  it('expires after the lifetime and gives every issued token a fresh lifetime', () => {
+    let now = 1_000_000;
+    const tokens = createContinuationTokens({ now: () => now });
+    const first = tokens.issue(payload);
+    now += CONTINUATION_TTL_MS;
+    expect(tokens.open(first, 'c1').ok).toBe(true);
+    now += 1;
+    expect(tokens.open(first, 'c1')).toEqual({ ok: false, reason: 'expired' });
+    const second = tokens.issue(payload);
+    expect(tokens.open(second, 'c1').ok).toBe(true);
+  });
+});
+
+describe('hashNativeCode / codeMatches', () => {
+  const state = {
+    v: 1 as const,
+    flow: 'signin' as const,
+    step: 'oob' as const,
+    clientId: 'c1',
+    userId: 'u1',
+    codeHash: hashNativeCode('u1', '12345678'),
+    exp: 0,
+  };
+
+  it('hashes flow, user and code', () => {
+    expect(hashNativeCode('u1', '12345678')).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashNativeCode('u1', '12345678')).not.toBe(hashNativeCode('u2', '12345678'));
+  });
+
+  it('matches the right code, trimmed, and nothing else', () => {
+    expect(codeMatches(state, '12345678')).toBe(true);
+    expect(codeMatches(state, '  12345678\n')).toBe(true);
+    expect(codeMatches(state, '12345679')).toBe(false);
+    expect(codeMatches(state, '')).toBe(false);
+    const { codeHash: _hash, ...noHash } = state;
+    void _hash;
+    expect(codeMatches(noHash, '12345678')).toBe(false);
+  });
+});
+
+describe('maskEmailLabel', () => {
+  it('masks the middle of the local part and keeps the domain', () => {
+    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@contoso.com');
+    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@contoso.com');
+    expect(maskEmailLabel('a@contoso.com')).toBe('a***@contoso.com');
+  });
+});
+
+describe('parseChallengeTypes', () => {
+  it('splits on whitespace and ignores unknown types', () => {
+    expect([...parseChallengeTypes('password  oob\tredirect')].sort()).toEqual([
+      'oob',
+      'password',
+      'redirect',
+    ]);
+    expect([...parseChallengeTypes('password magic')]).toEqual(['password']);
+    expect(parseChallengeTypes('').size).toBe(0);
+  });
+});
+
+function user(over: Partial<User> = {}): User {
+  return {
+    id: 'u1',
+    tenantId: 't',
+    userPrincipalName: 'alice@contoso.com',
+    displayName: 'Alice',
+    givenName: null,
+    surname: null,
+    mail: null,
+    accountEnabled: true,
+    hasPassword: false,
+    customAttributes: {},
+    createdAt: 0,
+    ...over,
+  };
+}
+
+describe('deliveryAddress', () => {
+  const identity: UserIdentity = {
+    signInType: 'emailAddress',
+    issuer: 'contoso.onmicrosoft.com',
+    issuerAssignedId: 'id@contoso.com',
+  };
+  const nameIdentity: UserIdentity = {
+    ...identity,
+    signInType: 'userName',
+    issuerAssignedId: 'driver01',
+  };
+
+  it('prefers mail, then an e-mail identity, then a UPN with @', () => {
+    expect(deliveryAddress(user({ mail: 'm@contoso.com' }), [identity])).toBe('m@contoso.com');
+    expect(deliveryAddress(user(), [nameIdentity, identity])).toBe('id@contoso.com');
+    expect(deliveryAddress(user(), [nameIdentity])).toBe('alice@contoso.com');
+    expect(deliveryAddress(user({ userPrincipalName: 'driver01' }), [nameIdentity])).toBeNull();
+  });
+});
+
+describe('chooseSignInMethod', () => {
+  const all = new Set(['password', 'oob', 'redirect']);
+  const noPassword = new Set(['oob', 'redirect']);
+  const noOob = new Set(['password', 'redirect']);
+  const onlyRedirect = new Set(['redirect']);
+  const withPw = user({ hasPassword: true });
+  const noPw = user();
+
+  it('lets the account decide and the offered list only gate', () => {
+    const a = 'a@contoso.com';
+    expect(chooseSignInMethod(withPw, a, all)).toBe('password');
+    expect(chooseSignInMethod(withPw, null, all)).toBe('password');
+    expect(chooseSignInMethod(withPw, a, noPassword)).toBe('redirect');
+    expect(chooseSignInMethod(withPw, a, noOob)).toBe('password');
+    expect(chooseSignInMethod(withPw, a, onlyRedirect)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, a, all)).toBe('oob');
+    expect(chooseSignInMethod(noPw, a, noPassword)).toBe('oob');
+    expect(chooseSignInMethod(noPw, a, noOob)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, null, all)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, a, onlyRedirect)).toBe('redirect');
+  });
+});
+
+describe('registerTokenRoute extra grants', () => {
+  it('refuses to replace a built-in grant', () => {
+    expect(() =>
+      registerTokenRoute({} as FastifyInstance, { refresh_token: () => undefined }),
+    ).toThrow(/already registered/);
   });
 });

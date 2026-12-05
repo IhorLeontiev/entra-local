@@ -30,6 +30,15 @@ export const TENANT_ENDPOINTS = {
 } as const;
 
 /**
+ * Native-authentication endpoints (Entra External ID), served only with `NATIVE_AUTH=true`. Kept apart
+ * from {@link TENANT_ENDPOINTS}: discovery does not advertise them.
+ */
+export const NATIVE_AUTH_ENDPOINTS = {
+  initiate: 'oauth2/v2.0/initiate',
+  challenge: 'oauth2/v2.0/challenge',
+} as const;
+
+/**
  * Canonical single-origin UserInfo path (under `/graph`, not `/{tenant}/...`). Locked path map
  * overrides the draft global-spec `/{tenant}/openid/userinfo`. Advertised by discovery (#4),
  * implemented by #9. On a dedicated Graph host the advertised URL drops the `/graph` prefix

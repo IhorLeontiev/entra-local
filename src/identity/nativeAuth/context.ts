@@ -1,0 +1,42 @@
+import type { Config } from '../../config/schema.js';
+import type { Store } from '../../store/store.js';
+import type { AppRegistration } from '../../store/types.js';
+import type { TokenService } from '../../tokens/service.js';
+import { field, type Body } from '../clientAuth.js';
+import type { CodeDelivery } from '../codeDelivery.js';
+import type { ContinuationTokens } from './continuationToken.js';
+import {
+  confidentialClient,
+  missingParam,
+  unknownClient,
+  type NativeErrorPreset,
+} from './errors.js';
+
+/** Everything the native-authentication handlers need, built once in `registerNativeAuth`. */
+export interface NativeAuthContext {
+  store: Store;
+  config: Config;
+  tokenService: TokenService;
+  codeDelivery: CodeDelivery;
+  tokens: ContinuationTokens;
+  /** Epoch ms. */
+  now: () => number;
+}
+
+/**
+ * Resolve the calling application from the request body. Native authentication is for public
+ * clients: a confidential client is refused, and a `client_secret` sent by a public client is
+ * ignored (deliberately not `authenticateClient`, which rejects it).
+ */
+export function resolveNativeClient(
+  store: Store,
+  config: Config,
+  body: Body,
+): { app: AppRegistration } | { failure: NativeErrorPreset } {
+  const clientId = field(body, 'client_id');
+  if (!clientId) return { failure: missingParam('client_id') };
+  const app = store.apps.getByAppId(clientId);
+  if (!app) return { failure: unknownClient(clientId, config.tenantId) };
+  if (app.isConfidential) return { failure: confidentialClient() };
+  return { app };
+}
