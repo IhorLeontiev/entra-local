@@ -254,7 +254,8 @@ export function deterministicChildId(appId: string, kind: DirectoryChildKind, ke
 export function formatPath(path: readonly (string | number)[]): string {
   let out = '';
   for (const seg of path) {
-    out += typeof seg === 'number' ? `[${seg}]` : out === '' ? seg : `.${seg}`;
+    if (typeof seg === 'number') out += `[${seg}]`;
+    else out += out === '' ? seg : `.${seg}`;
   }
   return out;
 }
@@ -588,9 +589,11 @@ export function loadDirectoryFile(path: string): ResolvedDirectory {
       { path: '', message: `cannot read ${path}: ${(err as Error).message}` },
     ]);
   }
+  // Strip a UTF-8 BOM first so error positions are computed on the same text JSON.parse saw.
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   let raw: unknown;
   try {
-    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    raw = JSON.parse(text);
   } catch (err) {
     // V8's message can quote a snippet of the file (which may hold credentials): report the
     // position only.

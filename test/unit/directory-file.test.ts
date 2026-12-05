@@ -377,6 +377,31 @@ describe('directory file - validation errors name the JSON path', () => {
     }
   });
 
+  it('reports the same JSON error position for a file saved with a UTF-8 BOM', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'el-dir-'));
+    try {
+      const content = ['{', '  "version": 1,', '  "users": [ {"password": Secr3t} ]', '}'].join(
+        String.fromCharCode(10),
+      );
+      const plain = join(dir, 'plain.json');
+      const bom = join(dir, 'bom.json');
+      writeFileSync(plain, content);
+      writeFileSync(bom, String.fromCharCode(0xfeff) + content);
+      const location = (path: string): string => {
+        try {
+          loadDirectoryFile(path);
+        } catch (err) {
+          return (err as DirectoryFileError).message.replace(/^.* at /, '');
+        }
+        return '';
+      };
+      expect(location(plain)).toMatch(/^line 3, column [0-9]+/);
+      expect(location(bom)).toBe(location(plain));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('locates JSON syntax errors itself (Node versions omit the position)', () => {
     const at = (text: string): number | undefined => findJsonErrorOffset(text);
     expect(at('{"a": 1}')).toBeUndefined();
