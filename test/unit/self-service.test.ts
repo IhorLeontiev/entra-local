@@ -41,6 +41,7 @@ const user: User = {
   mail: 'a@x.test',
   accountEnabled: true,
   hasPassword: true,
+  customAttributes: {},
   createdAt: 0,
 };
 

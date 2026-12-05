@@ -21,7 +21,24 @@ export interface User {
   accountEnabled: boolean;
   /** Whether a password hash is set (the hash itself is never exposed). */
   hasPassword: boolean;
+  /**
+   * Extension attribute values keyed by short name (for example `Tier`, not
+   * `extension_<appId>_Tier`). Empty when none are set.
+   */
+  customAttributes: Record<string, CustomAttributeValue>;
   createdAt: number;
+}
+
+/** Value of a custom (extension) attribute: `string`, `boolean` or an `int64` as a JS number. */
+export type CustomAttributeValue = string | boolean | number;
+
+export type SignInType = 'emailAddress' | 'userName';
+
+/** A sign-in identity of a user (Graph `objectIdentity`). */
+export interface UserIdentity {
+  signInType: SignInType;
+  issuer: string;
+  issuerAssignedId: string;
 }
 
 export interface NewUser {
@@ -36,6 +53,7 @@ export interface NewUser {
   /** Plaintext password; hashed before storage. */
   password?: string | null;
   accountEnabled?: boolean;
+  customAttributes?: Record<string, CustomAttributeValue>;
 }
 
 export interface UserUpdate {
@@ -47,6 +65,15 @@ export interface UserUpdate {
   /** Plaintext password; hashed before storage. `null` clears the password. */
   password?: string | null;
   accountEnabled?: boolean;
+  /** Replaces all custom attribute values (an empty object clears them). */
+  customAttributes?: Record<string, CustomAttributeValue>;
+}
+
+/** Soft-deleted directory object bookkeeping (no profile data is kept). */
+export interface DeletedItem {
+  id: string;
+  kind: string;
+  deletedAt: number;
 }
 
 export interface Group {
