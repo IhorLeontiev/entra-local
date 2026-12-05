@@ -124,7 +124,7 @@ emulator grows the tooling needed to stand in for a real tenant in local develop
 
 | # | Feature | Description | UI | Dependencies | Status |
 |---|---------|-------------|----|--------------|--------|
-| 29 | Declarative directory file | `SEED_FILE` JSON file (`version: 1`, JSON Schema shipped) declaring tenant, users, groups and app registrations with fixed ids, scopes, app roles, secrets, redirect URIs and optional claims; applied on start and on admin seed/reset, with tracking so entities removed from the file are pruned. Spec number is a placeholder. | – | 2, 11 | ⬜ |
+| 29 | Declarative directory file | `SEED_FILE` JSON file (`version: 1`, JSON Schema shipped) declaring tenant, users, groups and app registrations with fixed ids, scopes, app roles, secrets, redirect URIs and optional claims; applied on start and on admin seed/reset, with tracking so entities removed from the file are pruned. Spec number is a placeholder. | – | 2, 11 | ✅ |
 
 ## Deferred
 | Feature | Rationale |
