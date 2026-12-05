@@ -657,7 +657,7 @@ function handleSelfService(
   const enabled =
     (flow === 'signup' && ctx.config.selfServiceSignUp) ||
     (flow === 'reset' && ctx.config.requirePassword && ctx.config.passwordReset);
-  if (flow === undefined || !enabled) {
+  if (!enabled) {
     renderSignIn(request, reply, ctx, tenant, v);
     return;
   }
@@ -680,7 +680,7 @@ function handleSelfService(
     base,
     body,
     v.loginHint ?? '',
-    flow as 'signup' | 'reset',
+    flow,
   );
   switch (outcome.kind) {
     case 'html':

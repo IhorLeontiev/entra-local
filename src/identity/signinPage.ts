@@ -352,13 +352,7 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
     <label for="el-password">Password</label>
     <input id="el-password" type="password" name="${SIGNIN_FIELDS.password}"
            autocomplete="current-password" />
-    <button class="primary" type="submit">Sign in</button>${
-      options.passwordReset
-        ? `
-    <p class="altform"><button class="linkbtn" type="submit" name="${SS_FIELDS.flow}" value="reset"
-       formnovalidate data-testid="el-forgot-password">Forgot password?</button></p>`
-        : ''
-    }
+    <button class="primary" type="submit">Sign in</button>${forgotPasswordLink(options)}
   </form>${signUpLink(options, options.username ?? '')}
   ${footer(options.tenantId, options.issuer)}`;
 
@@ -392,6 +386,17 @@ const SS_STYLE = `
   .simmail .note{margin:6px 0 0;font-size:12px;color:var(--caution-80);}
   .readonly{font-size:14px;margin:0 0 16px;color:var(--neutral-20);}
 `;
+
+/**
+ * "Forgot password?": a second submit button inside the password form, so the typed username comes
+ * along as the reset flow's e-mail hint.
+ */
+function forgotPasswordLink(options: SignInPageOptions): string {
+  if (!options.passwordReset) return '';
+  return `
+    <p class="altform"><button class="linkbtn" type="submit" name="${SS_FIELDS.flow}" value="reset"
+       formnovalidate data-testid="el-forgot-password">Forgot password?</button></p>`;
+}
 
 /** "No account? Create one": a small POST form resuming the same signed authorize state. */
 function signUpLink(options: SignInPageOptions, emailHint: string): string {
