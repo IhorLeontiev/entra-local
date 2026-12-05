@@ -575,7 +575,7 @@ function handleSignInSubmit(
   if (ctx.config.requirePassword) {
     const username = getParam(body, SIGNIN_FIELDS.username) ?? '';
     const password = getParam(body, SIGNIN_FIELDS.password) ?? '';
-    const candidate = ctx.store.users.getByUpn(username);
+    const candidate = ctx.store.users.findBySignInName(username);
     if (
       !candidate ||
       !candidate.accountEnabled ||

@@ -81,6 +81,51 @@ describe('Admin API — users CRUD (criterion 1)', () => {
     expect(gone.statusCode).toBe(404);
   });
 
+  it('deleting a user with a live refresh token → 204 and the token stops working', async () => {
+    ctx = await buildTestApp();
+    const scope = `openid offline_access api://${SEED.appSpaId}/${SEED.spaScopeValue}`;
+    const token = ctx.app.tokenService.issueRefreshToken({
+      appId: SEED.appSpaId,
+      userId: SEED.userBobId,
+      scopes: scope.split(' '),
+      resource: `api://${SEED.appSpaId}`,
+    });
+    const redeem = () =>
+      ctx.inject({
+        method: 'POST',
+        url: `/${TEST_TENANT_ID}/oauth2/v2.0/token`,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: token,
+          client_id: SEED.appSpaId,
+        }).toString(),
+      });
+    // Redeeming rotates the token; use a fresh one for the deletion check below.
+    const fresh = (await redeem()).json() as { refresh_token: string };
+    expect(fresh.refresh_token).toBeTruthy();
+
+    const del = await ctx.inject({
+      method: 'DELETE',
+      url: `/admin/api/users/${SEED.userBobId}`,
+    });
+    expect(del.statusCode).toBe(204);
+    expect(ctx.app.store.users.getById(SEED.userBobId)).toBeUndefined();
+
+    const after = await ctx.inject({
+      method: 'POST',
+      url: `/${TEST_TENANT_ID}/oauth2/v2.0/token`,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: fresh.refresh_token,
+        client_id: SEED.appSpaId,
+      }).toString(),
+    });
+    expect(after.statusCode).toBe(400);
+    expect((after.json() as { error: string }).error).toBe('invalid_grant');
+  });
+
   it('duplicate userPrincipalName → 409 conflict; unknown id → 404 not_found', async () => {
     ctx = await buildTestApp();
     const dup = await ctx.inject({

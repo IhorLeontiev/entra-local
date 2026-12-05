@@ -4,6 +4,7 @@ import type { Clock } from '../util.js';
 import { MIGRATION_001_INITIAL } from './migration-001-initial.js';
 import { MIGRATION_002_TOKEN_CONFIG } from './migration-002-token-config.js';
 import { MIGRATION_003_DIRECTORY_APPLIED } from './migration-003-directory-applied.js';
+import { MIGRATION_004_CIAM_DIRECTORY } from './migration-004-ciam-directory.js';
 
 /** A forward-only migration: a version number and the SQL that brings the schema to it. */
 export interface Migration {
@@ -17,6 +18,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial', sql: MIGRATION_001_INITIAL },
   { version: 2, name: 'token-config', sql: MIGRATION_002_TOKEN_CONFIG },
   { version: 3, name: 'directory-applied', sql: MIGRATION_003_DIRECTORY_APPLIED },
+  { version: 4, name: 'ciam-directory', sql: MIGRATION_004_CIAM_DIRECTORY },
 ];
 
 /** Ensure the migration-tracking table exists. */

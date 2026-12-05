@@ -29,8 +29,33 @@
         "displayName": {
           "type": "string",
           "minLength": 1
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tenant domain (for example contoso.onmicrosoft.com). Default issuer of user identities. Without it identities use '<tenant id>.onmicrosoft.com'."
         }
       }
+    },
+    "extensionAppId": {
+      "$ref": "#/definitions/guid",
+      "description": "App id that owns the custom attributes; their wire names are extension_<appId without dashes>_<Name>. Required when customAttributes is not empty."
+    },
+    "customAttributes": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/customAttribute"
+      },
+      "description": "Custom (extension) user attributes the tenant declares."
+    },
+    "userFlows": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/userFlow"
+      },
+      "description": "Sign-up user flows: which attributes an app collects. An app is in at most one flow."
     },
     "users": {
       "type": "array",
@@ -94,6 +119,22 @@
         "accountEnabled": {
           "type": "boolean",
           "default": true
+        },
+        "identities": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/identity"
+          },
+          "description": "Sign-in identities; the file is authoritative for a declared user."
+        },
+        "customAttributes": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": ["string", "boolean", "number"]
+          },
+          "description": "Values of declared custom attributes, keyed by short name."
         }
       }
     },
@@ -331,6 +372,87 @@
       "then": {
         "required": ["appIdUri"]
       }
+    },
+    "customAttribute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "dataType"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+          "description": "Short name (the wire name is extension_<appId>_<name>). Not a built-in attribute."
+        },
+        "dataType": {
+          "enum": ["string", "boolean", "int64"]
+        }
+      }
+    },
+    "userFlow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["displayName"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Defaults to displayName."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "applications": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/guid"
+          },
+          "description": "App ids declared in this file."
+        },
+        "attributes": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "givenName, surname, displayName or a declared custom attribute name. All are required; the e-mail address is implicit."
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["signInType", "issuerAssignedId"],
+      "properties": {
+        "signInType": {
+          "enum": ["emailAddress", "userName"]
+        },
+        "issuer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Defaults to tenant.domain."
+        },
+        "issuerAssignedId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The sign-in name or e-mail address; compared case-insensitively."
+        }
+      }
     }
+  },
+  "if": {
+    "required": ["customAttributes"],
+    "properties": {
+      "customAttributes": {
+        "minItems": 1
+      }
+    }
+  },
+  "then": {
+    "required": ["extensionAppId"]
   }
 }

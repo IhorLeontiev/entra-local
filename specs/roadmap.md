@@ -129,6 +129,7 @@ Feature numbers in this iteration are placeholders until upstream issues exist.
 | 29 | Declarative directory file | `SEED_FILE` JSON file (`version: 1`, JSON Schema shipped) declaring tenant, users, groups and app registrations with fixed ids, scopes, app roles, secrets, redirect URIs and optional claims; applied on start and on admin seed/reset, with tracking so entities removed from the file are pruned. Spec number is a placeholder. | – | 2, 11 | ✅ |
 | 30 | Self-service sign-up | `SELF_SERVICE_SIGNUP`: "No account? Create one" + `prompt=create`; e-mail → simulated 6-digit code → profile (+ password) → signed in; default off | ✓ | 6, 16 | ✅ |
 | 31 | Password reset | `PASSWORD_RESET` (with `REQUIRE_PASSWORD`): "Forgot password?" → e-mail → simulated code → new password → signed in; default off; dev-only account-takeover warning | ✓ | 16, 30 | ✅ |
+| 33 | CIAM directory model | Directory file fields for `tenant.domain`, custom (extension) attributes, user flows and user identities; migration 004 (`custom_attributes`, `user_identities`, `deleted_items`); sign-in by identity; Graph `$select` of `identities` / `extension_*`; shared create-user-from-flow helper. Foundation for native auth. Spec number is a placeholder. | – | 29, 30 | ✅ |
 
 ## Deferred
 | Feature | Rationale |

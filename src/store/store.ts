@@ -4,6 +4,7 @@ import { transaction } from './db.js';
 import { applyDirectory, assertTenantMatches, type DirectoryApplyResult } from './directory.js';
 import type { Repositories } from './repositories/index.js';
 import { createRepositories } from './repositories/index.js';
+import { deleteUserCascade } from './userDeletion.js';
 import { reset, type ResetOptions } from './reset.js';
 import { seed, type SeedResult } from './seed.js';
 import type { Clock } from './util.js';
@@ -27,6 +28,12 @@ export interface Store extends Repositories {
   assertDirectoryTenant(): void;
   /** Empty runtime data and (by default) re-seed; preserves the active signing key. */
   reset(options?: Pick<ResetOptions, 'reseed' | 'resetKeys'>): void;
+  /**
+   * Delete a user together with the rows that reference it without `ON DELETE CASCADE`
+   * (authorization codes, refresh tokens, device codes); sessions, memberships and identities
+   * cascade. Returns whether the user existed. Records nothing in `deletedItems`.
+   */
+  deleteUserCascade(id: string): boolean;
   /** Close the underlying connection. */
   close(): void;
 }
@@ -84,6 +91,7 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
       });
     },
     assertDirectoryTenant,
+    deleteUserCascade: (id) => deleteUserCascade(db, repositories, id),
     reset: (opts) => {
       if (!directory) {
         reset(db, clock, { ...opts, ...seedOptions });
