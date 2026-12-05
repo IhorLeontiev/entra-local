@@ -14,7 +14,7 @@ const DEFAULT_SUFFIX = '/.default';
 
 /** A successfully resolved `.default` resource: the token `aud` and the resource app (if any). */
 export interface ResolvedResource {
-  /** The access-token `aud` (verbatim resource per #8's resolution order). */
+  /** The access-token `aud`: Graph resource id, or the resource app's `appId` GUID. */
   aud: string;
   /** The registered resource app the token targets, or `null` for Graph. */
   resourceApp: AppRegistration | null;
@@ -71,15 +71,15 @@ export function resolveClientCredentialScope(
   if (resource === config.graphResourceId) {
     return { ok: true, resolved: { aud: config.graphResourceId, resourceApp: null } };
   }
-  // 2. Registered app by app_id_uri: aud = the app_id_uri string verbatim.
+  // 2. Registered app by app_id_uri: aud = that app's appId GUID (as real Entra v2.0 does).
   const byUri = store.apps.getByAppIdUri(resource);
   if (byUri) {
-    return { ok: true, resolved: { aud: resource, resourceApp: byUri } };
+    return { ok: true, resolved: { aud: byUri.appId, resourceApp: byUri } };
   }
-  // 3. Registered app by GUID app_id: aud = the app_id GUID verbatim.
+  // 3. Registered app by GUID app_id: aud = the app_id GUID.
   const byId = store.apps.getByAppId(resource);
   if (byId) {
-    return { ok: true, resolved: { aud: resource, resourceApp: byId } };
+    return { ok: true, resolved: { aud: byId.appId, resourceApp: byId } };
   }
   // 4. Unresolvable.
   return {
