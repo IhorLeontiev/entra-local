@@ -88,6 +88,9 @@ Unknown properties are errors at every level. Ids are GUIDs (stored lower-case).
 Field names match the admin API and the token-configuration manifest shape
 (see [token-configuration.md](token-configuration.md)).
 
+The External ID (CIAM) fields below are optional and additive; `version` stays `1`. See
+[External ID directory model](#external-id-directory-model).
+
 - `tenant.id` is optional. If `TENANT_ID` / config `tenantId` are unset, it **supplies the tenant id**, so a
   consumer needs only one copy. If both are set and differ, start-up fails.
 - `redirectUris[].uri` may use custom schemes (`myapp://auth`). Redirect URIs match exactly.
@@ -105,6 +108,67 @@ Checked while loading the configuration; a failure stops start-up with the JSON 
 user principal names (case-insensitive), group ids, app ids, `appIdUri`s, per-app scope values, role
 values, secret display names and redirect URIs, and explicit child ids across all apps; group members must be users in the file; `appIdUri` is
 required when scopes are declared.
+
+## External ID directory model
+
+Optional fields that shape the directory like an Entra External ID tenant. Without them nothing changes.
+
+```jsonc
+{
+  "tenant": { "domain": "example.onmicrosoft.com" }, // issuer of identities that omit one
+  "extensionAppId": "<guid>", // required when customAttributes is not empty
+  "customAttributes": [
+    { "name": "Company", "dataType": "string" }, // string | boolean | int64
+    { "name": "LoyaltyPoints", "dataType": "int64" },
+    { "name": "AcceptedTerms", "dataType": "boolean" },
+  ],
+  "userFlows": [
+    {
+      "id": "signup-signin", // optional, defaults to displayName
+      "displayName": "Sign up and sign in",
+      "applications": ["<app id>"], // an app is in at most one flow
+      "attributes": ["givenName", "surname", "Company", "AcceptedTerms"],
+    },
+  ],
+  "users": [
+    {
+      "id": "…",
+      "userPrincipalName": "ada@example.dev",
+      "identities": [
+        { "signInType": "emailAddress", "issuerAssignedId": "ada@example.dev" },
+        { "signInType": "userName", "issuer": "example.onmicrosoft.com", "issuerAssignedId": "ada" },
+      ],
+      "customAttributes": { "Company": "Analytical Engines", "LoyaltyPoints": 42, "AcceptedTerms": true },
+    },
+  ],
+}
+```
+
+- **`tenant.domain`** is the default `issuer` of user identities. Without it, `<tenant id>.onmicrosoft.com`.
+- **`customAttributes`** declare extension attributes. Names start with a letter (letters, digits, `_`), are
+  unique case-insensitively and cannot be `givenName`, `surname` or `displayName`. Their wire (Graph) name is
+  `extension_<extensionAppId without dashes>_<Name>`. `int64` values must be integers within the int64 range
+  (JSON numbers beyond 2^53 lose precision, so keep them small).
+- **`users[].customAttributes`** values must match the declared type; undeclared names are errors.
+- **`userFlows`** say which attributes an app collects at sign-up: `givenName`, `surname`, `displayName` or a
+  declared custom attribute. **All listed attributes are required** (a required boolean must be `true`); the
+  e-mail address is implicit. Applications must be declared in `apps`, and an app is in at most one flow.
+  Flows are read from the loaded file at runtime (there are no tables); they are used by native
+  authentication and the shared create-user-from-flow helper (`src/identity/userFlows.ts`).
+- **`users[].identities`** are sign-in identities (`emailAddress` or `userName`). `(issuer, issuerAssignedId)` is
+  unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password form accepts
+  the user principal name **or** any identity's `issuerAssignedId` (the exact UPN wins).
+
+For a declared user the file is authoritative for identities and custom attributes, like other child
+collections: a user that omits them has them removed on the next apply. An identity can move between two
+declared users. A declared identity held by a user that was not applied from the file **replaces** that user
+(same rule as a user principal name clash). Users never applied from the file keep their identities.
+
+### Graph
+
+`$select` can name `identities` and `extension_<appId>_<Name>` on `/graph/v1.0/users`, `/users/{id}` and
+`/me`; they are included only then. The default user shape is unchanged. (`$select` does not otherwise
+narrow the response.)
 
 ## Semantics
 
@@ -127,7 +191,7 @@ re-applies it.
 Entra Local records which users, groups and apps it applied from the file (table `directory_applied`).
 
 - **Removed from the file: pruned.** Entities applied earlier and no longer declared are deleted with
-  their dependents (tokens, codes, sessions, memberships, app children).
+  their dependents (tokens, codes, sessions, memberships, identities, app children).
 - **Never applied from the file: never pruned.** Users who signed up, and entities created in the portal,
   stay.
 - **Adoption.** An existing row that was not applied from the file but has a declared id is updated to the
@@ -148,5 +212,6 @@ Entra Local records which users, groups and apps it applied from the file (table
 
 ## Notes for contributors
 
+The CIAM model is migration `004` (`users.custom_attributes`, `user_identities`, `deleted_items`).
 The tracking table is migration `003`. Upstream PR #37 also adds a `migration-003`; whichever merges second
 must renumber (see `specs/2026-12-05_29-directory-seed-file.md`).
