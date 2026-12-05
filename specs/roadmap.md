@@ -118,6 +118,14 @@ assume Iterations 1-2 are ✅ (every documented endpoint and config option exist
 | 22 | Getting started & MSAL integration guides | Install/run, trust the cert, and per-platform "point MSAL here" guides (JS, React, Node, .NET, Python) + the full-stack SPA→API walkthrough | ✓ | 18, 19, 20, 21, 24 | ⬜ |
 | 23 | API, configuration & troubleshooting reference | Endpoint reference, config/env reference, claims reference, cert-trust troubleshooting, security disclaimer | – | 1, 4, 5, 6, 9, 10, 11, 15 | ⬜ |
 
+## Iteration 5 — External ID parity & tooling
+**Outcome:** projects can describe their own directory declaratively and reproducibly, and the
+emulator grows the tooling needed to stand in for a real tenant in local development.
+
+| # | Feature | Description | UI | Dependencies | Status |
+|---|---------|-------------|----|--------------|--------|
+| 29 | Declarative directory file | `SEED_FILE` JSON file (`version: 1`, JSON Schema shipped) declaring tenant, users, groups and app registrations with fixed ids, scopes, app roles, secrets, redirect URIs and optional claims; applied on start and on admin seed/reset, with tracking so entities removed from the file are pruned. Spec number is a placeholder. | – | 2, 11 | ✅ |
+
 ## Deferred
 | Feature | Rationale |
 |---------|-----------|
@@ -127,7 +135,6 @@ assume Iterations 1-2 are ✅ (every documented endpoint and config option exist
 | Certificate-based client auth (`private_key_jwt`) | Client-secret auth is sufficient for MVP |
 | Signing-key rotation UI | Keys are persisted/stable; manual rotation is a polish feature |
 | Consent screen / scope-consent modeling | Local dev tool auto-consents; consent UX adds friction without MVP value |
-| Directory import/export (JSON fixtures) | Seed/reset covers reproducibility for now |
 
 ## Challenges & Mitigation
 | Challenge | Mitigation |

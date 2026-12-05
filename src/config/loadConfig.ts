@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { DEFAULTS } from './defaults.js';
+import { DirectoryFileError, loadDirectoryFile, type ResolvedDirectory } from './directoryFile.js';
 import { assembleConfig, RawConfigSchema, type Config } from './schema.js';
 
 /** Thrown when config validation fails. Carries the offending keys for fail-fast reporting. */
@@ -47,6 +48,7 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
     tlsCertDir: env.TLS_CERT_DIR,
     requirePassword: env.REQUIRE_PASSWORD,
     seedOnStart: env.SEED_ON_START,
+    seedFile: env.SEED_FILE,
     tokenLifetimeAuthCode: env.TOKEN_LIFETIME_AUTH_CODE_SECONDS,
     tokenLifetimeId: env.TOKEN_LIFETIME_ID_SECONDS,
     tokenLifetimeAccess: env.TOKEN_LIFETIME_ACCESS_SECONDS,
@@ -86,6 +88,7 @@ const ConfigFileSchema = z
       .optional(),
     requirePassword: z.unknown(),
     seedOnStart: z.unknown(),
+    seedFile: z.unknown(),
     tokenLifetimes: z
       .object({
         authCode: z.unknown(),
@@ -139,6 +142,7 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
     tlsCertDir: tls.certDir,
     requirePassword: file.requirePassword,
     seedOnStart: file.seedOnStart,
+    seedFile: file.seedFile,
     tokenLifetimeAuthCode: lifetimes.authCode,
     tokenLifetimeId: lifetimes.idToken,
     tokenLifetimeAccess: lifetimes.accessToken,
@@ -171,6 +175,7 @@ const FLAT_TO_ENV: Record<string, string> = {
   tlsCertDir: 'TLS_CERT_DIR',
   requirePassword: 'REQUIRE_PASSWORD',
   seedOnStart: 'SEED_ON_START',
+  seedFile: 'SEED_FILE',
   tokenLifetimeAuthCode: 'TOKEN_LIFETIME_AUTH_CODE_SECONDS',
   tokenLifetimeId: 'TOKEN_LIFETIME_ID_SECONDS',
   tokenLifetimeAccess: 'TOKEN_LIFETIME_ACCESS_SECONDS',
@@ -190,23 +195,68 @@ const FLAT_TO_ENV: Record<string, string> = {
  * should treat this as fail-fast (non-zero exit, no partial boot).
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const fileValues = readConfigFile(env);
+  const envValues = readEnv(env);
   const merged: FlatRaw = {
     ...DEFAULTS,
-    ...readConfigFile(env),
-    ...readEnv(env),
+    ...fileValues,
+    ...envValues,
     configFile: resolve(env.CONFIG_FILE ?? DEFAULTS.configFile),
     nodeEnv: env.NODE_ENV ?? DEFAULTS.nodeEnv,
   };
 
-  const result = RawConfigSchema.safeParse(merged);
-  if (!result.success) {
-    const issues = result.error.issues.map((issue) => {
-      const flatKey = String(issue.path[0] ?? '(root)');
-      const key = FLAT_TO_ENV[flatKey] ?? flatKey;
-      return { key, message: issue.message };
-    });
-    throw new ConfigError(issues);
+  const issues: { key: string; message: string }[] = [];
+  // Tenant ids are compared and stored lower-case everywhere.
+  const lowerTenant = (v: unknown): unknown => (typeof v === 'string' ? v.toLowerCase() : v);
+  merged.tenantId = lowerTenant(merged.tenantId);
+
+  // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
+  // fails fast with the JSON path of each problem. An empty value counts as unset.
+  let directory: ResolvedDirectory | undefined;
+  if (typeof merged.seedFile === 'string' && merged.seedFile.trim() === '') {
+    delete merged.seedFile;
+  }
+  if (typeof merged.seedFile === 'string') {
+    const seedFilePath = resolve(merged.seedFile);
+    merged.seedFile = seedFilePath;
+    try {
+      directory = loadDirectoryFile(seedFilePath);
+    } catch (err) {
+      if (!(err instanceof DirectoryFileError)) throw err;
+      for (const issue of err.issues) {
+        issues.push({
+          key: issue.path ? `SEED_FILE:${issue.path}` : 'SEED_FILE',
+          message: issue.message,
+        });
+      }
+    }
   }
 
-  return assembleConfig(result.data);
+  // tenant.id supplies the tenant id only when neither TENANT_ID nor config tenantId is set;
+  // when both are set they must agree.
+  const fileTenantId = directory?.tenant.id;
+  if (fileTenantId !== undefined) {
+    const explicit = lowerTenant(envValues.tenantId ?? fileValues.tenantId);
+    if (explicit === undefined) {
+      merged.tenantId = fileTenantId;
+    } else if (String(explicit).toLowerCase() !== fileTenantId) {
+      issues.push({
+        key: 'SEED_FILE:tenant.id',
+        message:
+          `'${fileTenantId}' does not match the configured tenant id '${String(explicit)}' ` +
+          '(TENANT_ID / config tenantId); remove one of them or make them equal',
+      });
+    }
+  }
+
+  const result = RawConfigSchema.safeParse(merged);
+  if (!result.success) {
+    for (const issue of result.error.issues) {
+      const flatKey = String(issue.path[0] ?? '(root)');
+      issues.push({ key: FLAT_TO_ENV[flatKey] ?? flatKey, message: issue.message });
+    }
+  }
+  if (issues.length > 0 || !result.success) throw new ConfigError(issues);
+
+  return assembleConfig(result.data, directory);
 }

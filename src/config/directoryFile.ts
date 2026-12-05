@@ -1,0 +1,495 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import {
+  GROUP_MEMBERSHIP_CLAIMS_VALUES,
+  type GroupMembershipClaims,
+  type OptionalClaim,
+} from '../store/types.js';
+import { isSupportedOptionalClaim } from '../tokens/tokenConfig.js';
+import { GUID_RE } from './schema.js';
+
+/**
+ * Declarative directory file (`SEED_FILE`, format `version: 1`). The zod schemas below are strict
+ * everywhere (unknown keys are errors) and mirror the store types / admin DTOs. `parseDirectory`
+ * validates + normalizes (lower-cased ids, deterministic child ids, epoch-second expiries) into a
+ * {@link ResolvedDirectory} that the store applies. The JSON Schema in `schemas/` is kept in step
+ * by a unit test.
+ */
+
+export const DIRECTORY_FILE_VERSION = 1;
+
+/** A single problem found in a directory file, with the JSON path it applies to. */
+export interface DirectoryIssue {
+  path: string;
+  message: string;
+}
+
+/** Thrown by {@link parseDirectory} / {@link loadDirectoryFile}; `loadConfig` rewraps it. */
+export class DirectoryFileError extends Error {
+  readonly issues: DirectoryIssue[];
+  constructor(issues: DirectoryIssue[]) {
+    super(issues.map((i) => `${i.path || '(root)'}: ${i.message}`).join('; '));
+    this.name = 'DirectoryFileError';
+    this.issues = issues;
+  }
+}
+
+// --- zod schemas ---------------------------------------------------------------------------------
+
+const zGuid = z.string().regex(GUID_RE, 'must be a GUID');
+const zRedirectType = z.enum(['spa', 'web', 'native']);
+
+/** Optional-claim entry (Entra `optionalClaims.{idToken,accessToken}[]` shape). */
+const zOptionalClaim = z
+  .object({
+    name: z.string().min(1),
+    essential: z.boolean().optional(),
+    source: z.string().nullable().optional(),
+    additionalProperties: z.array(z.string()).optional(),
+  })
+  .strict();
+
+const zUser = z
+  .object({
+    id: zGuid,
+    userPrincipalName: z.string().min(1),
+    mail: z.string().email().optional(),
+    displayName: z.string().min(1),
+    givenName: z.string().optional(),
+    surname: z.string().optional(),
+    password: z.string().min(1).optional(),
+    accountEnabled: z.boolean().optional(),
+  })
+  .strict();
+
+const zGroup = z
+  .object({
+    id: zGuid,
+    displayName: z.string().min(1),
+    description: z.string().optional(),
+    members: z.array(zGuid).default([]),
+  })
+  .strict();
+
+const zSecret = z
+  .object({
+    id: zGuid.optional(),
+    displayName: z.string().min(1),
+    value: z.string().min(1).optional(),
+    expiresAt: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
+
+const zRedirectUri = z
+  .object({
+    uri: z
+      .string()
+      .min(1)
+      .refine((v) => {
+        try {
+          new URL(v);
+          return true;
+        } catch {
+          return false;
+        }
+      }, 'must be an absolute URI (custom schemes such as myapp://auth are allowed)'),
+    type: zRedirectType,
+  })
+  .strict();
+
+const zScope = z
+  .object({
+    id: zGuid.optional(),
+    value: z.string().min(1),
+    adminConsentDisplayName: z.string().optional(),
+    isEnabled: z.boolean().optional(),
+  })
+  .strict();
+
+const zAppRole = z
+  .object({
+    id: zGuid.optional(),
+    value: z.string().min(1),
+    displayName: z.string().min(1),
+    allowedMemberTypes: z.array(z.enum(['User', 'Application'])).min(1),
+    isEnabled: z.boolean().optional(),
+  })
+  .strict();
+
+const zApp = z
+  .object({
+    appId: zGuid,
+    displayName: z.string().min(1),
+    isConfidential: z.boolean().default(false),
+    appIdUri: z.string().min(1).optional(),
+    secrets: z.array(zSecret).default([]),
+    redirectUris: z.array(zRedirectUri).default([]),
+    scopes: z.array(zScope).default([]),
+    appRoles: z.array(zAppRole).default([]),
+    optionalClaims: z
+      .object({
+        idToken: z.array(zOptionalClaim).default([]),
+        accessToken: z.array(zOptionalClaim).default([]),
+      })
+      .strict()
+      .default({}),
+    groupMembershipClaims: z
+      .enum(GROUP_MEMBERSHIP_CLAIMS_VALUES as [GroupMembershipClaims, ...GroupMembershipClaims[]])
+      .default('None'),
+    groupOverageLimit: z.number().int().min(1).optional(),
+    requestedAccessTokenVersion: z.literal(2).optional(),
+  })
+  .strict();
+
+export const DirectoryFileSchema = z
+  .object({
+    $schema: z.string().optional(),
+    version: z.literal(DIRECTORY_FILE_VERSION),
+    includeBuiltInSeed: z.boolean().default(false),
+    tenant: z
+      .object({ id: zGuid.optional(), displayName: z.string().min(1).optional() })
+      .strict()
+      .default({}),
+    users: z.array(zUser).default([]),
+    groups: z.array(zGroup).default([]),
+    apps: z.array(zApp).default([]),
+  })
+  .strict();
+
+export type DirectoryFile = z.infer<typeof DirectoryFileSchema>;
+
+// --- resolved (normalized) shape -----------------------------------------------------------------
+
+export interface ResolvedUser {
+  id: string;
+  userPrincipalName: string;
+  mail: string | null;
+  displayName: string;
+  givenName: string | null;
+  surname: string | null;
+  /** Plaintext dev password; `undefined` keeps any existing hash. */
+  password: string | undefined;
+  accountEnabled: boolean;
+}
+
+export interface ResolvedGroup {
+  id: string;
+  displayName: string;
+  description: string | null;
+  members: string[];
+}
+
+export interface ResolvedSecret {
+  id: string;
+  displayName: string;
+  /** Plaintext dev secret; `undefined` keeps any existing hash. */
+  value: string | undefined;
+  /** Epoch seconds. */
+  expiresAt: number | null;
+}
+
+export interface ResolvedApp {
+  appId: string;
+  displayName: string;
+  isConfidential: boolean;
+  appIdUri: string | null;
+  secrets: ResolvedSecret[];
+  redirectUris: { uri: string; type: 'spa' | 'web' | 'native' }[];
+  scopes: {
+    id: string;
+    value: string;
+    adminConsentDisplayName: string | null;
+    isEnabled: boolean;
+  }[];
+  appRoles: {
+    id: string;
+    value: string;
+    displayName: string;
+    /** Comma-joined, the store's storage format. */
+    allowedMemberTypes: string;
+    isEnabled: boolean;
+  }[];
+  optionalClaims: { idToken: OptionalClaim[]; accessToken: OptionalClaim[] };
+  groupMembershipClaims: GroupMembershipClaims;
+  groupOverageLimit: number | null;
+}
+
+export interface ResolvedDirectory {
+  /** Absolute path the file was read from (informational). */
+  sourcePath: string;
+  includeBuiltInSeed: boolean;
+  tenant: { id?: string; displayName?: string };
+  users: ResolvedUser[];
+  groups: ResolvedGroup[];
+  apps: ResolvedApp[];
+  /** Non-fatal findings (for example unsupported optional claim names). */
+  warnings: string[];
+}
+
+// --- deterministic ids ---------------------------------------------------------------------------
+
+/**
+ * Derive a stable GUID from SHA-256 of `input`. Used for child ids omitted in the file. Secret ids
+ * must be derived from `appId:secret:<displayName>` only — never from the secret value.
+ */
+export function deterministicGuid(input: string): string {
+  const bytes = createHash('sha256').update(input, 'utf8').digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50; // version 5-style
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80; // RFC 4122 variant
+  const h = bytes.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export type DirectoryChildKind = 'scope' | 'role' | 'secret';
+
+/** Deterministic child id: SHA-256 of `<appId>:<kind>:<key>` (`key` = value, or secret displayName). */
+export function deterministicChildId(appId: string, kind: DirectoryChildKind, key: string): string {
+  return deterministicGuid(`${appId.toLowerCase()}:${kind}:${key}`);
+}
+
+// --- path helper ---------------------------------------------------------------------------------
+
+/** Format a zod/issue path as `apps[0].scopes[1].value`. */
+export function formatPath(path: readonly (string | number)[]): string {
+  let out = '';
+  for (const seg of path) {
+    out += typeof seg === 'number' ? `[${seg}]` : out === '' ? seg : `.${seg}`;
+  }
+  return out;
+}
+
+// --- parse + validate ----------------------------------------------------------------------------
+
+/**
+ * Validate and normalize an already JSON-parsed directory file. Throws {@link DirectoryFileError}
+ * naming the JSON path of every problem found.
+ */
+export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedDirectory {
+  const parsed = DirectoryFileSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new DirectoryFileError(
+      parsed.error.issues.map((i) => ({ path: formatPath(i.path), message: i.message })),
+    );
+  }
+  const file = parsed.data;
+  const issues: DirectoryIssue[] = [];
+  const warnings: string[] = [];
+  const add = (path: string, message: string): void => {
+    issues.push({ path, message });
+  };
+
+  // Users
+  const userIds = new Set<string>();
+  const upns = new Set<string>();
+  const users: ResolvedUser[] = file.users.map((u, i) => {
+    const id = u.id.toLowerCase();
+    if (userIds.has(id)) add(`users[${i}].id`, `duplicate user id '${id}'`);
+    userIds.add(id);
+    const upn = u.userPrincipalName.toLowerCase();
+    if (upns.has(upn)) {
+      add(`users[${i}].userPrincipalName`, `duplicate userPrincipalName '${u.userPrincipalName}'`);
+    }
+    upns.add(upn);
+    return {
+      id,
+      userPrincipalName: u.userPrincipalName,
+      mail: u.mail ?? null,
+      displayName: u.displayName,
+      givenName: u.givenName ?? null,
+      surname: u.surname ?? null,
+      password: u.password,
+      accountEnabled: u.accountEnabled ?? true,
+    };
+  });
+
+  // Groups
+  const groupIds = new Set<string>();
+  const groups: ResolvedGroup[] = file.groups.map((g, i) => {
+    const id = g.id.toLowerCase();
+    if (groupIds.has(id)) add(`groups[${i}].id`, `duplicate group id '${id}'`);
+    groupIds.add(id);
+    const seen = new Set<string>();
+    const members = g.members.map((m, j) => {
+      const member = m.toLowerCase();
+      if (!userIds.has(member)) {
+        add(`groups[${i}].members[${j}]`, `unknown user id '${member}' (not declared in users)`);
+      }
+      if (seen.has(member)) add(`groups[${i}].members[${j}]`, `duplicate member '${member}'`);
+      seen.add(member);
+      return member;
+    });
+    return { id, displayName: g.displayName, description: g.description ?? null, members };
+  });
+
+  // Apps
+  const appIds = new Set<string>();
+  // Child ids are primary keys of app_scopes / app_roles / app_secrets: unique across ALL apps.
+  const globalChildIds: Record<DirectoryChildKind, Set<string>> = {
+    scope: new Set(),
+    role: new Set(),
+    secret: new Set(),
+  };
+  const appIdUris = new Set<string>();
+  const apps: ResolvedApp[] = file.apps.map((a, i) => {
+    const appId = a.appId.toLowerCase();
+    const base = `apps[${i}]`;
+    if (appIds.has(appId)) add(`${base}.appId`, `duplicate appId '${appId}'`);
+    appIds.add(appId);
+    if (a.appIdUri !== undefined) {
+      const key = a.appIdUri.toLowerCase();
+      if (appIdUris.has(key)) add(`${base}.appIdUri`, `duplicate appIdUri '${a.appIdUri}'`);
+      appIdUris.add(key);
+    }
+    if (a.scopes.length > 0 && a.appIdUri === undefined) {
+      add(`${base}.appIdUri`, 'is required when the app declares scopes');
+    }
+    if (a.secrets.length > 0 && !a.isConfidential) {
+      warnings.push(`${base}.secrets: app '${appId}' declares secrets but isConfidential is false`);
+    }
+
+    const childIds = new Set<string>();
+    const claimId = (kind: DirectoryChildKind, path: string, id: string): void => {
+      if (childIds.has(id)) add(path, `duplicate id '${id}' within app '${appId}'`);
+      childIds.add(id);
+      if (globalChildIds[kind].has(id)) {
+        add(
+          path,
+          `id '${id}' is already used by a ${kind} of another app (ids must be unique across apps)`,
+        );
+      }
+      globalChildIds[kind].add(id);
+    };
+
+    const secretNames = new Set<string>();
+    const secrets: ResolvedSecret[] = a.secrets.map((s, j) => {
+      const path = `${base}.secrets[${j}]`;
+      if (secretNames.has(s.displayName)) {
+        add(`${path}.displayName`, `duplicate secret displayName '${s.displayName}'`);
+      }
+      secretNames.add(s.displayName);
+      const id = s.id?.toLowerCase() ?? deterministicChildId(appId, 'secret', s.displayName);
+      claimId('secret', `${path}.id`, id);
+      return {
+        id,
+        displayName: s.displayName,
+        value: s.value,
+        expiresAt: s.expiresAt === undefined ? null : Math.floor(Date.parse(s.expiresAt) / 1000),
+      };
+    });
+
+    const uris = new Set<string>();
+    const redirectUris = a.redirectUris.map((r, j) => {
+      if (uris.has(r.uri))
+        add(`${base}.redirectUris[${j}].uri`, `duplicate redirect URI '${r.uri}'`);
+      uris.add(r.uri);
+      return { uri: r.uri, type: r.type };
+    });
+
+    const scopeValues = new Set<string>();
+    const scopes = a.scopes.map((s, j) => {
+      const path = `${base}.scopes[${j}]`;
+      if (scopeValues.has(s.value)) add(`${path}.value`, `duplicate scope value '${s.value}'`);
+      scopeValues.add(s.value);
+      const id = s.id?.toLowerCase() ?? deterministicChildId(appId, 'scope', s.value);
+      claimId('scope', `${path}.id`, id);
+      return {
+        id,
+        value: s.value,
+        adminConsentDisplayName: s.adminConsentDisplayName ?? null,
+        isEnabled: s.isEnabled ?? true,
+      };
+    });
+
+    const roleValues = new Set<string>();
+    const appRoles = a.appRoles.map((r, j) => {
+      const path = `${base}.appRoles[${j}]`;
+      if (roleValues.has(r.value)) add(`${path}.value`, `duplicate app role value '${r.value}'`);
+      roleValues.add(r.value);
+      const id = r.id?.toLowerCase() ?? deterministicChildId(appId, 'role', r.value);
+      claimId('role', `${path}.id`, id);
+      return {
+        id,
+        value: r.value,
+        displayName: r.displayName,
+        allowedMemberTypes: [...new Set(r.allowedMemberTypes)].join(','),
+        isEnabled: r.isEnabled ?? true,
+      };
+    });
+
+    for (const kind of ['idToken', 'accessToken'] as const) {
+      a.optionalClaims[kind].forEach((c, j) => {
+        if (!isSupportedOptionalClaim(kind, c.name)) {
+          warnings.push(
+            `${base}.optionalClaims.${kind}[${j}]: '${c.name}' is not supported by Entra Local ` +
+              `(it is stored but never emitted)`,
+          );
+        }
+      });
+    }
+
+    return {
+      appId,
+      displayName: a.displayName,
+      isConfidential: a.isConfidential,
+      appIdUri: a.appIdUri ?? null,
+      secrets,
+      redirectUris,
+      scopes,
+      appRoles,
+      optionalClaims: {
+        idToken: a.optionalClaims.idToken,
+        accessToken: a.optionalClaims.accessToken,
+      },
+      groupMembershipClaims: a.groupMembershipClaims,
+      groupOverageLimit: a.groupOverageLimit ?? null,
+    };
+  });
+
+  if (issues.length > 0) throw new DirectoryFileError(issues);
+
+  return {
+    sourcePath,
+    includeBuiltInSeed: file.includeBuiltInSeed,
+    tenant: {
+      ...(file.tenant.id !== undefined ? { id: file.tenant.id.toLowerCase() } : {}),
+      ...(file.tenant.displayName !== undefined ? { displayName: file.tenant.displayName } : {}),
+    },
+    users,
+    groups,
+    apps,
+    warnings,
+  };
+}
+
+/** " at line L, column C" for a JSON.parse error, derived from its position; never file content. */
+function jsonErrorLocation(text: string, err: unknown): string {
+  const m = /position (\d+)/.exec(err instanceof Error ? err.message : '');
+  if (!m) return '';
+  const pos = Math.min(Number(m[1]), text.length);
+  const before = text.slice(0, pos).split('\n');
+  return ` at line ${before.length}, column ${before[before.length - 1]!.length + 1}`;
+}
+
+/** Read, JSON-parse and validate a directory file. Throws {@link DirectoryFileError}. */
+export function loadDirectoryFile(path: string): ResolvedDirectory {
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (err) {
+    throw new DirectoryFileError([
+      { path: '', message: `cannot read ${path}: ${(err as Error).message}` },
+    ]);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+  } catch (err) {
+    // V8's message can quote a snippet of the file (which may hold credentials): report the
+    // position only.
+    throw new DirectoryFileError([
+      { path: '', message: `invalid JSON in ${path}${jsonErrorLocation(text, err)}` },
+    ]);
+  }
+  return parseDirectory(raw, path);
+}
