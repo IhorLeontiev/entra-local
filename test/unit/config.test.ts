@@ -40,6 +40,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.tls.enabled).toBe(true);
     expect(config.tls.certDir).toBe(DEFAULTS.tlsCertDir);
     expect(config.requirePassword).toBe(false);
+    expect(config.selfServiceSignUp).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
@@ -204,6 +205,15 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     const file = writeConfigFile({ port: 9000 });
     const config = loadConfig(baseEnv({ CONFIG_FILE: file, PORT: '7000' }));
     expect(config.port).toBe(7000);
+  });
+
+  it('reads SELF_SERVICE_SIGNUP from env and selfServiceSignUp from the config file', () => {
+    expect(loadConfig(baseEnv({ SELF_SERVICE_SIGNUP: 'true' })).selfServiceSignUp).toBe(true);
+    const file = writeConfigFile({ selfServiceSignUp: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).selfServiceSignUp).toBe(true);
+    expect(
+      loadConfig(baseEnv({ CONFIG_FILE: file, SELF_SERVICE_SIGNUP: 'false' })).selfServiceSignUp,
+    ).toBe(false);
   });
 
   it('absent config file is not an error', () => {

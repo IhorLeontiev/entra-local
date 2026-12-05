@@ -11,6 +11,7 @@
     "certDir": "./data/tls"
   },
   "requirePassword": false,
+  "selfServiceSignUp": false,
   "tokenLifetimes": {
     "authCode": 300,
     "idToken": 3600,

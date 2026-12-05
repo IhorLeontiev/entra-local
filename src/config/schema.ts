@@ -81,6 +81,7 @@ export const RawConfigSchema = z
     tlsKeyPath: z.string().min(1).optional(),
     tlsCertDir: z.string().min(1),
     requirePassword: zBool,
+    selfServiceSignUp: zBool,
     seedOnStart: zBool.optional(),
     tokenLifetimeAuthCode: zInt(1),
     tokenLifetimeId: zInt(1),
@@ -147,6 +148,8 @@ export interface Config {
     readonly certDir: string;
   };
   readonly requirePassword: boolean;
+  /** Offer self-service sign-up (`prompt=create`, "No account? Create one") on the sign-in page. */
+  readonly selfServiceSignUp: boolean;
   readonly seedOnStart?: boolean;
   readonly tokenLifetimes: {
     readonly authCode: number;
@@ -202,6 +205,7 @@ export function assembleConfig(raw: RawConfig): Config {
       certDir: raw.tlsCertDir,
     }),
     requirePassword: raw.requirePassword,
+    selfServiceSignUp: raw.selfServiceSignUp,
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
     tokenLifetimes: Object.freeze({
       authCode: raw.tokenLifetimeAuthCode,
