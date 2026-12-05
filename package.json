@@ -52,6 +52,8 @@
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "axe-core": "^4.12.1",
     "esbuild": "^0.28.1",
     "eslint": "^9.18.0",
