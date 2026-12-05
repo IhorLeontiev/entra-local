@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" Version="13.3.5" />
-    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 
   <Target Name="GenerateEntraLocalImageDefaults" BeforeTargets="CoreCompile">

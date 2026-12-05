@@ -45,3 +45,4 @@ integrations/**/bin/
 integrations/**/obj/
 integrations/**/TestResults/
 integrations/**/*.nupkg
+integrations/**/artifacts/
