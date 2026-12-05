@@ -391,6 +391,10 @@ defaults (highest precedence first) and validated on startup; see
 [`entra-local.config.example.json`](entra-local.config.example.json) for the full reference.
 Invalid config aborts startup with a non-zero exit naming the offending key.
 
+| Env var | Config file key | Default | Description |
+|---|---|---|---|
+| `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs, http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
+
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),
 `http/` (routing, path map, error handling); `test/` (`unit/`, `integration/`, `e2e/`,
 `helpers/`); `portal/` (admin portal, built in #12). Runtime state (SQLite DB + the persisted
