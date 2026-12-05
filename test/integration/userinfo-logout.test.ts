@@ -533,6 +533,57 @@ describe('Logout redirect flag (LOGOUT_REDIRECT, spec #32)', () => {
     expect(res.headers.location).toBeUndefined();
   });
 
+  it('flag on + explicit unknown client_id → signed-out page (no tenant-wide fallback)', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    const res = await logout(ctx, {
+      post_logout_redirect_uri: REDIRECT,
+      client_id: 'not-a-known-client',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.body).not.toContain('Return to application');
+  });
+
+  it('flag on + hint with known aud and known azp → aud wins (azp ignored)', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    // aud = daemon app (does not own REDIRECT), azp = SPA (owns it): aud wins → no redirect.
+    const res = await logout(ctx, {
+      post_logout_redirect_uri: REDIRECT,
+      id_token_hint: fakeHint({ aud: SEED.appDaemonId, azp: SPA }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+  });
+
+  it('flag on + registered URI with its own query and fragment → state inserted before #', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    const uri = 'https://app.example/after?x=1#frag';
+    ctx.app.store.apps.addRedirectUri(SPA, uri, 'spa');
+    const res = await logout(ctx, { post_logout_redirect_uri: uri, client_id: SPA, state: 's9' });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('https://app.example/after?x=1&state=s9#frag');
+  });
+
+  it('empty client_id= : flag off is treated as given (hint ignored), flag on = no client', async () => {
+    const query = {
+      post_logout_redirect_uri: REDIRECT,
+      client_id: '',
+      id_token_hint: fakeHint({ aud: SPA }),
+    };
+    ctx = await buildTestApp();
+    const off = await logout(ctx, query);
+    expect(off.statusCode).toBe(200);
+    expect(off.body).not.toContain('Return to application');
+    await ctx.close();
+
+    ctx = await buildTestApp({ logoutRedirect: true });
+    const on = await logout(ctx, query);
+    expect(on.statusCode).toBe(302);
+    // No hint either → tenant-wide for flag on.
+    const onNoHint = await logout(ctx, { post_logout_redirect_uri: REDIRECT, client_id: '' });
+    expect(onNoHint.statusCode).toBe(302);
+  });
+
   it('flag off + no client identified → signed-out page (no tenant-wide match)', async () => {
     ctx = await buildTestApp();
     const res = await logout(ctx, { post_logout_redirect_uri: REDIRECT });

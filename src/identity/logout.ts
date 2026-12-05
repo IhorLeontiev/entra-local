@@ -24,8 +24,11 @@ import { renderSignedOutPage } from './signinPage.js';
  * Validation is identical (exact match, `http`/`https` only) and the hint's `azp` is also tried
  * after `aud`; anything that does not validate keeps the signed-out page. `msal-browser` sends neither
  * `client_id` nor `id_token_hint` on logout, so with the flag on and **no client identified** the
- * URI is accepted when it exactly matches a redirect URI registered by ANY app in the tenant (Entra
- * likewise redirects to a URI registered in the tenant). When a client IS identified (a `client_id`
+ * URI is accepted when it exactly matches a redirect URI registered by ANY app in the tenant. This
+ * approximates Entra, which validates against the apps the session signed into; the emulator has no
+ * per-session app record, so it accepts any URI registered on an app in the tenant (still exact-match,
+ * admin-registered only, so not an open redirect). An empty `client_id=` counts as no client with the
+ * flag on; with the flag off it is treated as given (as in #9). When a client IS identified (a `client_id`
  * param, or a hint resolving to a known app) only that client's URIs match — no fallback.
  *
  * Logout is **idempotent**: a missing/invalid session still succeeds and still clears the cookie.
@@ -104,13 +107,17 @@ function handleLogout(request: FastifyRequest, reply: FastifyReply, ctx: LogoutC
   }
 
   // 2) Resolve the client whose registered redirect URIs gate the post-logout URI.
-  const explicitClientId = getParam(query, 'client_id');
-  const candidates = explicitClientId
-    ? [explicitClientId]
-    : clientIdsFromHint(getParam(query, 'id_token_hint'), ctx.config.logoutRedirect);
+  const clientIdParam = getParam(query, 'client_id');
+  // Flag off: upstream semantics — a present `client_id` (even empty) is the client, never the hint.
+  // Flag on: an empty `client_id` identifies no client, so the hint / tenant-wide rule applies.
+  const explicitClientId = ctx.config.logoutRedirect ? clientIdParam || undefined : clientIdParam;
+  const candidates =
+    explicitClientId !== undefined
+      ? [explicitClientId]
+      : clientIdsFromHint(getParam(query, 'id_token_hint'), ctx.config.logoutRedirect);
   const app = candidates.map((c) => ctx.store.apps.getByAppId(c)).find((a) => a !== undefined);
   // Flag on, nothing identifies a client (no `client_id`, no resolvable hint): tenant-wide match.
-  const tenantWide = ctx.config.logoutRedirect && !explicitClientId && !app;
+  const tenantWide = ctx.config.logoutRedirect && explicitClientId === undefined && !app;
   const registered = tenantWide
     ? ctx.store.apps.findRedirectUriAnyApp(postLogoutRedirectUri) !== undefined
     : app &&

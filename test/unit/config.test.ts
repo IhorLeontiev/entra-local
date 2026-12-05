@@ -207,6 +207,12 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     expect(config.port).toBe(7000);
   });
 
+  it('loads logoutRedirect=true from LOGOUT_REDIRECT env and from the config file', () => {
+    expect(loadConfig(baseEnv({ LOGOUT_REDIRECT: 'true' })).logoutRedirect).toBe(true);
+    const file = writeConfigFile({ logoutRedirect: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).logoutRedirect).toBe(true);
+  });
+
   it('absent config file is not an error', () => {
     expect(() => loadConfig(baseEnv())).not.toThrow();
   });
