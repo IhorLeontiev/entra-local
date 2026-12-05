@@ -83,8 +83,38 @@ public sealed class EmulatorHost : IAsyncDisposable
             appHost.Resources.Remove(consumer.Resource);
 
             host._app = await appHost.BuildAsync();
-            await host._app.StartAsync().WaitAsync(StartupTimeout);
-            await host._app.ResourceNotifications.WaitForResourceHealthyAsync("entra").WaitAsync(StartupTimeout);
+
+            // Remember the emulator's latest snapshot so a start-up timeout can say why it never got healthy.
+            CustomResourceSnapshot? last = null;
+            using var watch = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await foreach (var e in host._app.ResourceNotifications.WatchAsync(watch.Token))
+                    {
+                        if (e.Resource.Name == "entra") last = e.Snapshot;
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            });
+
+            try
+            {
+                await host._app.StartAsync().WaitAsync(StartupTimeout);
+                await host._app.ResourceNotifications.WaitForResourceHealthyAsync("entra").WaitAsync(StartupTimeout);
+            }
+            catch (TimeoutException) when (last is not null)
+            {
+                var reports = string.Join("; ", last.HealthReports.Select(r => $"{r.Name}: {r.Status} {r.Description} {r.ExceptionText}"));
+                throw new TimeoutException($"The emulator did not become healthy within {StartupTimeout}. State: {last.State?.Text}. Health: {reports}");
+            }
+            finally
+            {
+                watch.Cancel();
+            }
 
             host.Client = new EmulatorClient(host.Origin, host.TenantId);
             return host;
