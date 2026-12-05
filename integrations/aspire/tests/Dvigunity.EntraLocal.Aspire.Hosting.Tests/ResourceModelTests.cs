@@ -1,0 +1,298 @@
+using Aspire.Hosting;
+using Aspire.Hosting.ApplicationModel;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Dvigunity.EntraLocal.Aspire.Hosting.Tests;
+
+public class ResourceModelTests : IDisposable
+{
+    private const string DefaultTenant = "11111111-1111-1111-1111-111111111111";
+    private const string FileTenant = "22222222-2222-2222-2222-222222222222";
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("entra-local-aspire-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    private static IDistributedApplicationBuilder NewBuilder() => DistributedApplication.CreateBuilder();
+
+    private string WriteFile(string name, string content)
+    {
+        var path = Path.Combine(_dir, name);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private static async Task<Dictionary<string, string>> EnvAsync(IResource resource)
+    {
+        var result = await ExecutionConfigurationBuilder.Create(resource)
+            .WithEnvironmentVariablesConfig()
+            .BuildAsync(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), NullLogger.Instance, CancellationToken.None);
+        return result.EnvironmentVariables.ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
+    [Fact]
+    public void Image_is_pinned_and_never_latest()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var image = Assert.Single(entra.Resource.Annotations.OfType<ContainerImageAnnotation>());
+
+        Assert.Equal("ghcr.io", image.Registry);
+        Assert.Equal("ihorleontiev/entra-local", image.Image);
+        Assert.Equal(EntraLocalContainerImageTags.Tag, image.Tag);
+        Assert.NotEqual("latest", image.Tag);
+        Assert.Equal("0.1.2-dvigunity.1", image.Tag);
+    }
+
+    [Fact]
+    public void Https_endpoint_publishes_the_host_port_and_keeps_8443_in_the_container()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", port: 9443);
+        var endpoint = Assert.Single(entra.Resource.Annotations.OfType<EndpointAnnotation>());
+
+        Assert.Equal("https", endpoint.Name);
+        Assert.Equal("https", endpoint.UriScheme);
+        Assert.Equal(9443, endpoint.Port);
+        Assert.Equal(8443, endpoint.TargetPort);
+        Assert.False(endpoint.IsProxied);
+    }
+
+    [Fact]
+    public async Task Default_environment()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("0.0.0.0", env["HOST"]);
+        Assert.Equal("8443", env["PORT"]);
+        Assert.Equal("compat", env["ORIGIN_MODE"]);
+        Assert.Equal("https://localhost:8443", env["PUBLIC_ORIGIN"]);
+        Assert.Equal(DefaultTenant, env["TENANT_ID"]);
+        Assert.DoesNotContain("SEED_FILE", env.Keys);
+        Assert.DoesNotContain("SELF_SERVICE_SIGNUP", env.Keys);
+    }
+
+    [Fact]
+    public async Task Custom_port_and_tenant_flow_into_environment_and_properties()
+    {
+        var tenant = "33333333-3333-3333-3333-333333333333";
+        var entra = NewBuilder().AddEntraLocal("entra", 9443, tenant);
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("8443", env["PORT"]); // the container port never changes
+        Assert.Equal("https://localhost:9443", env["PUBLIC_ORIGIN"]);
+        Assert.Equal(tenant, env["TENANT_ID"]);
+        Assert.Equal(tenant, entra.Resource.TenantId);
+        Assert.Equal(9443, entra.Resource.Port);
+        Assert.Equal("https://localhost:9443", entra.Resource.Origin);
+        Assert.Equal("https://localhost:9443/", entra.Resource.Instance);
+        Assert.Equal($"https://localhost:9443/{tenant}", entra.Resource.Authority);
+    }
+
+    [Fact]
+    public void Non_guid_tenant_is_rejected() =>
+        Assert.Throws<ArgumentException>(() => NewBuilder().AddEntraLocal("entra", tenantId: "not-a-guid"));
+
+    [Fact]
+    public void Health_check_manifest_exclusion_and_certificate_annotations_are_present()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var annotations = entra.Resource.Annotations;
+
+        Assert.Contains(annotations, a => a is HealthCheckAnnotation);
+        Assert.Contains(annotations, a => a is ManifestPublishingCallbackAnnotation);
+        Assert.Contains(annotations, a => a is HttpsCertificateAnnotation);
+        Assert.Contains(annotations, a => a is HttpsCertificateConfigurationCallbackAnnotation);
+    }
+
+    [Fact]
+    public void Data_volume_mounts_at_app_data()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra").WithDataVolume();
+        var mount = Assert.Single(entra.Resource.Annotations.OfType<ContainerMountAnnotation>());
+
+        Assert.Equal(ContainerMountType.Volume, mount.Type);
+        Assert.Equal("/app/data", mount.Target);
+        Assert.False(mount.IsReadOnly);
+        Assert.False(string.IsNullOrEmpty(mount.Source));
+    }
+
+    [Fact]
+    public void Data_volume_accepts_an_explicit_name()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra").WithDataVolume("my-entra-data");
+        Assert.Equal("my-entra-data", Assert.Single(entra.Resource.Annotations.OfType<ContainerMountAnnotation>()).Source);
+    }
+
+    [Fact]
+    public async Task Seed_file_is_a_read_only_bind_and_sets_SEED_FILE()
+    {
+        var seed = WriteFile("directory.json", "{ \"users\": [] }");
+        var entra = NewBuilder().AddEntraLocal("entra").WithSeedFile(seed);
+
+        var mount = Assert.Single(entra.Resource.Annotations.OfType<ContainerMountAnnotation>());
+        Assert.Equal(ContainerMountType.BindMount, mount.Type);
+        Assert.Equal(seed, mount.Source);
+        Assert.Equal("/app/seed/directory.json", mount.Target);
+        Assert.True(mount.IsReadOnly);
+        Assert.Equal("/app/seed/directory.json", (await EnvAsync(entra.Resource))["SEED_FILE"]);
+        Assert.Equal(DefaultTenant, entra.Resource.TenantId);
+    }
+
+    [Fact]
+    public async Task Seed_file_tenant_id_becomes_the_resource_tenant_id()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant}\" }} }}");
+        var entra = NewBuilder().AddEntraLocal("entra").WithSeedFile(seed);
+
+        Assert.Equal(FileTenant, entra.Resource.TenantId);
+        Assert.Equal($"https://localhost:8443/{FileTenant}", entra.Resource.Authority);
+        Assert.Equal(FileTenant, (await EnvAsync(entra.Resource))["TENANT_ID"]);
+    }
+
+    [Fact]
+    public void Seed_file_tenant_id_matching_the_explicit_id_is_accepted()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant.ToUpperInvariant()}\" }} }}");
+        var entra = NewBuilder().AddEntraLocal("entra", tenantId: FileTenant).WithSeedFile(seed);
+        Assert.Equal(FileTenant, entra.Resource.TenantId, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Seed_file_tenant_id_conflicting_with_the_explicit_id_throws()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant}\" }} }}");
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            NewBuilder().AddEntraLocal("entra", tenantId: "33333333-3333-3333-3333-333333333333").WithSeedFile(seed));
+
+        Assert.Contains(FileTenant, ex.Message);
+        Assert.Contains("33333333-3333-3333-3333-333333333333", ex.Message);
+    }
+
+    [Fact]
+    public void Seed_file_without_tenant_keeps_an_explicit_id()
+    {
+        var seed = WriteFile("directory.json", "{ \"users\": [] }");
+        var entra = NewBuilder().AddEntraLocal("entra", tenantId: FileTenant).WithSeedFile(seed);
+        Assert.Equal(FileTenant, entra.Resource.TenantId);
+    }
+
+    [Fact]
+    public void Missing_seed_file_throws() =>
+        Assert.Throws<FileNotFoundException>(() =>
+            NewBuilder().AddEntraLocal("entra").WithSeedFile(Path.Combine(_dir, "nope.json")));
+
+    [Fact]
+    public void Seed_file_with_an_invalid_tenant_id_throws()
+    {
+        var seed = WriteFile("directory.json", "{ \"tenant\": { \"id\": \"nope\" } }");
+        Assert.Throws<InvalidOperationException>(() => NewBuilder().AddEntraLocal("entra").WithSeedFile(seed));
+    }
+
+    [Fact]
+    public async Task Tls_certificate_binds_pem_files_and_replaces_the_developer_certificate()
+    {
+        var cert = WriteFile("tls.pem", "cert");
+        var key = WriteFile("tls.key", "key");
+        var entra = NewBuilder().AddEntraLocal("entra").WithTlsCertificate(cert, key);
+
+        var mounts = entra.Resource.Annotations.OfType<ContainerMountAnnotation>().ToList();
+        Assert.Equal(2, mounts.Count);
+        Assert.All(mounts, m => Assert.True(m.IsReadOnly));
+        Assert.Contains(mounts, m => m.Source == cert && m.Target == "/app/tls/tls.crt");
+        Assert.Contains(mounts, m => m.Source == key && m.Target == "/app/tls/tls.key");
+
+        var env = await EnvAsync(entra.Resource);
+        Assert.Equal("/app/tls/tls.crt", env["TLS_CERT"]);
+        Assert.Equal("/app/tls/tls.key", env["TLS_KEY"]);
+        var https = Assert.Single(entra.Resource.Annotations.OfType<HttpsCertificateAnnotation>());
+        Assert.False(https.UseDeveloperCertificate);
+        Assert.Null(https.Certificate);
+        Assert.DoesNotContain(entra.Resource.Annotations, a => a is HttpsCertificateConfigurationCallbackAnnotation);
+    }
+
+    [Fact]
+    public void Tls_certificate_requires_existing_files()
+    {
+        var cert = WriteFile("tls.pem", "cert");
+        Assert.Throws<FileNotFoundException>(() =>
+            NewBuilder().AddEntraLocal("entra").WithTlsCertificate(cert, Path.Combine(_dir, "missing.key")));
+    }
+
+    [Fact]
+    public async Task Feature_flags_set_the_fixed_environment_names()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra")
+            .WithSelfServiceSignUp().WithPasswordSignIn().WithPasswordReset();
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("true", env["SELF_SERVICE_SIGNUP"]);
+        Assert.Equal("true", env["REQUIRE_PASSWORD"]);
+        Assert.Equal("true", env["PASSWORD_RESET"]);
+    }
+
+    [Fact]
+    public async Task Feature_flags_can_be_switched_off()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra")
+            .WithSelfServiceSignUp(false).WithPasswordSignIn(false).WithPasswordReset(false);
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("false", env["SELF_SERVICE_SIGNUP"]);
+        Assert.Equal("false", env["REQUIRE_PASSWORD"]);
+        Assert.Equal("false", env["PASSWORD_RESET"]);
+    }
+
+    [Fact]
+    public async Task Identity_web_helper_uses_the_default_section()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra", 9443);
+        var api = builder.AddContainer("api", "img").WithEntraLocalIdentityWeb(entra, "client-1");
+        var env = await EnvAsync(api.Resource);
+
+        Assert.Equal("https://localhost:9443/", env["AzureAd__Instance"]);
+        Assert.Equal(DefaultTenant, env["AzureAd__TenantId"]);
+        Assert.Equal("client-1", env["AzureAd__ClientId"]);
+    }
+
+    [Fact]
+    public async Task Identity_web_helper_supports_a_custom_section_and_follows_a_later_seed_tenant()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant}\" }} }}");
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithEntraLocalIdentityWeb(entra, "client-1", "EntraExternalId");
+        entra.WithSeedFile(seed); // added after the consumer: the value is resolved lazily
+        var env = await EnvAsync(api.Resource);
+
+        Assert.Equal(FileTenant, env["EntraExternalId__TenantId"]);
+        Assert.Equal("https://localhost:8443/", env["EntraExternalId__Instance"]);
+        Assert.Equal("client-1", env["EntraExternalId__ClientId"]);
+        Assert.DoesNotContain("AzureAd__Instance", env.Keys);
+    }
+
+    [Fact]
+    public async Task Environment_helper_uses_arbitrary_names_and_skips_nulls()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra", 9443);
+        var web = builder.AddContainer("web", "img").WithEntraLocalEnvironment(
+            entra, authorityVar: "AUTH_AUTHORITY", knownAuthoritiesVar: "AUTH_KNOWN", tenantIdVar: "AUTH_TENANT");
+        var env = await EnvAsync(web.Resource);
+
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}", env["AUTH_AUTHORITY"]);
+        Assert.Equal("localhost:9443", env["AUTH_KNOWN"]);
+        Assert.Equal(DefaultTenant, env["AUTH_TENANT"]);
+        Assert.DoesNotContain(env.Keys, k => k.Contains("Instance", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Environment_helper_can_set_the_instance()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var web = builder.AddContainer("web", "img").WithEntraLocalEnvironment(entra, instanceVar: "AUTH_INSTANCE");
+        Assert.Equal("https://localhost:8443/", (await EnvAsync(web.Resource))["AUTH_INSTANCE"]);
+    }
+}
