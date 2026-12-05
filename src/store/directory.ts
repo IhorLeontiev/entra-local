@@ -277,10 +277,13 @@ function run(
     for (const i of list) {
       const key = `${i.issuer.toLowerCase()}\u0000${i.issuerAssignedId.toLowerCase()}`;
       const other = seenIdentities.get(key);
-      if (other !== undefined && other !== userId) {
+      if (other !== undefined) {
         throw new DirectoryConflictError(
           `Cannot apply directory file ${src}: identity '${i.issuerAssignedId}' (issuer ${i.issuer}) is ` +
-            `declared for users ${other} and ${userId}. Fix: make the identities distinct, or set ` +
+            (other === userId
+              ? `declared twice for user ${userId}`
+              : `declared for users ${other} and ${userId}`) +
+            `. Fix: make the identities distinct, or set ` +
             `tenant.domain so the default issuer is explicit.`,
         );
       }
