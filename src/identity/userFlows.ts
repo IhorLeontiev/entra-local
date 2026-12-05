@@ -1,0 +1,186 @@
+import { isValueOfType } from '../config/customAttributes.js';
+import {
+  resolveTenantDomain,
+  type ResolvedDirectory,
+  type ResolvedUserFlow,
+} from '../config/directoryFile.js';
+import type { Config } from '../config/schema.js';
+import type { Store } from '../store/store.js';
+import { transaction } from '../store/db.js';
+import type { CustomAttributeValue, User } from '../store/types.js';
+
+/**
+ * Helpers for External ID-style user flows (spec #33): which flow an app uses, the
+ * `extension_<appId>_<Name>` wire names of custom attributes, attribute validation and the shared
+ * "create a user from the attributes a flow collects" operation (native auth calls it later).
+ * Tenant-level schema is read from `config.directory`; nothing is stored in tables.
+ */
+
+type DirectoryConfig = Pick<Config, 'tenantId' | 'directory'>;
+
+/** The user flow `appId` signs users up with, if the directory file assigns it to one. */
+export function flowForApp(
+  config: Pick<Config, 'directory'>,
+  appId: string,
+): ResolvedUserFlow | undefined {
+  const id = appId.toLowerCase();
+  return config.directory?.userFlows.find((f) => f.applications.includes(id));
+}
+
+/** Prefix of every custom attribute wire name: `extension_<extensionAppId without dashes>_`. */
+function extensionPrefix(directory: ResolvedDirectory | undefined): string | undefined {
+  return directory?.extensionAppId
+    ? `extension_${directory.extensionAppId.replaceAll('-', '').toLowerCase()}_`
+    : undefined;
+}
+
+/**
+ * Wire name of the custom attribute `name`: `extension_<extensionAppIdWithoutDashes>_<Name>`.
+ * `undefined` when the directory declares no `extensionAppId`.
+ */
+export function extensionName(config: Pick<Config, 'directory'>, name: string): string | undefined {
+  const prefix = extensionPrefix(config.directory);
+  return prefix === undefined ? undefined : `${prefix}${name}`;
+}
+
+/** Reverse of {@link extensionName}: the short attribute name, or `undefined` for a foreign name. */
+export function parseExtensionName(
+  config: Pick<Config, 'directory'>,
+  wireName: string,
+): string | undefined {
+  const prefix = extensionPrefix(config.directory);
+  if (prefix === undefined || !wireName.toLowerCase().startsWith(prefix)) return undefined;
+  const name = wireName.slice(prefix.length);
+  return name === '' ? undefined : name;
+}
+
+export interface AttributeValidation {
+  /** Attributes with a wrong type or value (or that the flow does not collect). */
+  invalid: string[];
+  /** Flow attributes that are absent (or a required boolean that is not `true`). */
+  missing: string[];
+}
+
+/**
+ * Check `values` (keyed by short attribute name) against `flow`: every flow attribute is required
+ * (a required boolean must be `true`, as for a consent checkbox), values must match the declared
+ * type (`int64` within range) and attributes the flow does not collect are invalid.
+ */
+export function validateAttributes(
+  flow: ResolvedUserFlow,
+  values: Record<string, unknown>,
+): AttributeValidation {
+  const invalid: string[] = [];
+  const missing: string[] = [];
+  const known = new Set(flow.attributes.map((a) => a.name));
+  for (const key of Object.keys(values)) {
+    if (!known.has(key)) invalid.push(key);
+  }
+  for (const attr of flow.attributes) {
+    const value = values[attr.name];
+    if (value === undefined || value === null || value === '') {
+      missing.push(attr.name);
+    } else if (!isValueOfType(attr.dataType, value)) {
+      invalid.push(attr.name);
+    } else if (attr.dataType === 'boolean' && value !== true) {
+      missing.push(attr.name);
+    }
+  }
+  return { invalid, missing };
+}
+
+/** The attributes do not satisfy the flow (see {@link validateAttributes}). */
+export class UserFlowAttributesError extends Error {
+  readonly invalid: string[];
+  readonly missing: string[];
+  constructor(result: AttributeValidation) {
+    super(
+      `Attributes rejected: invalid [${result.invalid.join(', ')}], missing [${result.missing.join(', ')}]`,
+    );
+    this.name = 'UserFlowAttributesError';
+    this.invalid = result.invalid;
+    this.missing = result.missing;
+  }
+}
+
+/** A user with the same e-mail address / sign-in name already exists. */
+export class UserAlreadyExistsError extends Error {
+  readonly email: string;
+  constructor(email: string) {
+    super(`A user with sign-in name '${email}' already exists.`);
+    this.name = 'UserAlreadyExistsError';
+    this.email = email;
+  }
+}
+
+export interface CreateUserFromFlowInput {
+  /** The verified e-mail address: becomes the UPN, `mail` and an `emailAddress` identity. */
+  email: string;
+  /** Attribute values keyed by short name; must satisfy the flow. */
+  attributes: Record<string, unknown>;
+  /** Plaintext password (hashed before storage); omitted for a password-less account. */
+  password?: string | null;
+}
+
+/**
+ * Create a user from the attributes `flow` collects, together with an `emailAddress` identity
+ * (issuer = tenant domain), atomically. Built-in attributes fill the profile; custom attributes
+ * are stored as such. Throws {@link UserFlowAttributesError} for attributes that fail
+ * {@link validateAttributes} and {@link UserAlreadyExistsError} when the e-mail address is taken
+ * (checked up front and mapped from a UNIQUE violation, so a replayed final step is not a 500).
+ */
+export function createUserFromFlow(
+  store: Store,
+  config: DirectoryConfig,
+  flow: ResolvedUserFlow,
+  input: CreateUserFromFlowInput,
+): User {
+  const result = validateAttributes(flow, input.attributes);
+  if (result.invalid.length > 0 || result.missing.length > 0) {
+    throw new UserFlowAttributesError(result);
+  }
+  const email = input.email.trim().toLowerCase();
+  if (store.users.findBySignInName(email)) throw new UserAlreadyExistsError(email);
+
+  const str = (name: string): string | null => {
+    const v = input.attributes[name];
+    return typeof v === 'string' && v !== '' ? v : null;
+  };
+  const givenName = str('givenName');
+  const surname = str('surname');
+  const displayName =
+    str('displayName') ?? ([givenName, surname].filter(Boolean).join(' ') || email);
+  const custom: Record<string, CustomAttributeValue> = {};
+  for (const attr of flow.attributes) {
+    if (attr.custom) custom[attr.name] = input.attributes[attr.name] as CustomAttributeValue;
+  }
+
+  try {
+    return transaction(store.db, () => {
+      const user = store.users.create({
+        tenantId: config.tenantId,
+        userPrincipalName: email,
+        mail: email,
+        displayName,
+        givenName,
+        surname,
+        accountEnabled: true,
+        customAttributes: custom,
+        ...(input.password ? { password: input.password } : {}),
+      });
+      store.users.replaceIdentities(user.id, [
+        {
+          signInType: 'emailAddress',
+          issuer: resolveTenantDomain(config.directory, config.tenantId),
+          issuerAssignedId: email,
+        },
+      ]);
+      return user;
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('UNIQUE')) {
+      throw new UserAlreadyExistsError(email);
+    }
+    throw err;
+  }
+}
