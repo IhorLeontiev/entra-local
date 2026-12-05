@@ -3,7 +3,7 @@
 - **Issue:** none yet. **The number `29` is a placeholder** (next free spec number); renumber it when an upstream issue/PR number exists.
 - **Roadmap ref:** Iteration 5 — External ID parity & tooling. Replaces the Deferred row "Directory import/export (JSON fixtures)" (import half only; export is out of scope here).
 - **Dependencies:** [#2](2026-06-22_02-sqlite-store-schema-seed.md) (store, seed), [#11](2026-06-22_11-admin-rest-api.md) (admin seed/reset routes), [#1](2026-06-22_01-server-config-tls-foundation.md) (config loading), token configuration (optional claims, group claims).
-- **Status:** ⬜ Not started.
+- **Status:** ✅ Done.
 
 ---
 
