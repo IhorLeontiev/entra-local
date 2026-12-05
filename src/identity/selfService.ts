@@ -46,7 +46,7 @@ export interface SelfServiceState {
   exp: number;
   /** `code`: waiting for the code. `verified`: set only by the code-check branch. */
   step: 'code' | 'verified';
-  /** SHA-256 of the issued code (see {@link hashCode}). */
+  /** SHA-256 binding the issued code to flow + e-mail (see {@link hashCode}; not secret). */
   codeHash: string;
   /** Epoch ms after which the code is no longer accepted. */
   codeExp: number;
@@ -57,7 +57,11 @@ export function generateCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
 
-/** SHA-256 (hex) of a code, bound to the flow and e-mail it was issued for. */
+/**
+ * SHA-256 (hex) of a code, bound to the flow and e-mail it was issued for. This is NOT a secrecy
+ * measure: the code is displayed on the page by design, and an unsalted hash of a 10^6 code space is
+ * trivially reversible. It only binds code ↔ flow ↔ e-mail so a code cannot be replayed elsewhere.
+ */
 export function hashCode(flow: SelfServiceFlow, email: string, code: string): string {
   return createHash('sha256').update(`${flow}\n${email}\n${code}`, 'utf8').digest('hex');
 }
@@ -180,7 +184,11 @@ export function runSelfServiceStep(
     );
 
   if (step === 'signin') {
-    return { kind: 'signIn', hint: normalizeEmail(field(body, SS_FIELDS.email)) };
+    // Password sign-in matches the UPN exactly, so hint with the matched account's stored UPN
+    // (e.g. `Alice@Contoso.com`) rather than the lower-cased e-mail the user typed.
+    const typed = normalizeEmail(field(body, SS_FIELDS.email));
+    const matched = typed ? findUserByEmail(store, typed) : undefined;
+    return { kind: 'signIn', hint: matched?.userPrincipalName ?? typed };
   }
 
   // First step: no state yet — ask for the e-mail (prefilled from the entry link / login_hint).

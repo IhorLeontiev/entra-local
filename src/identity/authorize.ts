@@ -561,8 +561,9 @@ function handleSignInSubmit(
 
   const v = stateToValidated(state, app);
 
-  // Self-service steps (sign-up) carry a flow marker; a marker for a disabled flow is ignored and
-  // sign-in is simply re-rendered (no state change).
+  // Self-service steps carry a flow marker; a marker for an unknown or disabled flow is ignored
+  // and sign-in is simply re-rendered (no state change). Device-code approval pages never offer
+  // these flows (they do not pass the link options to the renderers).
   const flow = getParam(body, SS_FIELDS.flow);
   if (flow !== undefined) {
     handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
@@ -640,7 +641,7 @@ function completeSignIn(
   issueCodeAndRedirect(reply, ctx, v, user);
 }
 
-/** Run one self-service step (sign-up) and turn its outcome into a response. */
+/** Run one self-service step and turn its outcome into a response. */
 function handleSelfService(
   request: FastifyRequest,
   reply: FastifyReply,
