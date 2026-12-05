@@ -3,6 +3,7 @@
     <Project Path="src/Dvigunity.EntraLocal.Aspire.Hosting/Dvigunity.EntraLocal.Aspire.Hosting.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Dvigunity.EntraLocal.Aspire.Hosting.TestAppHost/Dvigunity.EntraLocal.Aspire.Hosting.TestAppHost.csproj" />
     <Project Path="tests/Dvigunity.EntraLocal.Aspire.Hosting.Tests/Dvigunity.EntraLocal.Aspire.Hosting.Tests.csproj" />
   </Folder>
 </Solution>

@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dvigunity.EntraLocal.Aspire.Hosting\Dvigunity.EntraLocal.Aspire.Hosting.csproj" />
+    <ProjectReference Include="../Dvigunity.EntraLocal.Aspire.Hosting.TestAppHost/Dvigunity.EntraLocal.Aspire.Hosting.TestAppHost.csproj" />
   </ItemGroup>
 
 </Project>
