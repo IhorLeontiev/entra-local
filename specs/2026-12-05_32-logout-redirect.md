@@ -23,20 +23,26 @@ opt-in flag so the emulator redirects like Entra does, without changing the defa
   with `state` appended when supplied. Validation:
   - the client is identified by the `client_id` param or, when absent, by the `aud` (then `azp`) of the
     `id_token_hint` (signature **not** verified, as in #9);
-  - the URI must **exactly** match one of that client's registered redirect URIs;
+  - when a client is identified, the URI must **exactly** match one of **that client's** registered
+    redirect URIs (no fallback to other apps);
+  - when **no client is identified** (no `client_id`, and no `id_token_hint` resolving to a known app),
+    the URI is accepted if it **exactly** matches a registered redirect URI of **any app in the tenant**
+    (`apps.findRedirectUriAnyApp`). Rationale: `msal-browser` `logoutRedirect` sends neither `client_id`
+    nor `id_token_hint` (at most `logout_hint`, `client-request-id`), and Entra redirects to a URI
+    registered in the tenant;
   - the scheme must be `http` or `https`.
 - Anything that does not validate keeps today's signed-out page (`200`, no link).
-- There is **no** tenant-wide match: without `client_id` and without a resolvable `id_token_hint` the
-  signed-out page is rendered.
 
 ## Acceptance criteria
 
 1. With the flag off (default) a validated URI still renders the page with the return link (unchanged).
 2. Flag on + `client_id` match → `302` to the URI with `state`; session row deleted, cookie expired.
 3. Flag on + `id_token_hint` (`aud` or `azp`) match → `302`.
-4. Flag on + unregistered URI, non-http(s) scheme, or no resolvable client → signed-out page; session
-   still cleared.
-5. Real `msal-browser` `logoutRedirect` lands on the app URL with the flag on (`test/e2e/userinfo-logout.e2e.ts`).
+4. Flag on + no client identified + URI registered by any app → `302`; unknown URI → signed-out page.
+5. Flag on + client identified → only that client's URIs match (no fallback).
+6. Flag on + unregistered URI or non-http(s) scheme → signed-out page; session still cleared.
+7. Real `msal-browser` `logoutRedirect` (no `client_id`) lands on the app URL with the flag on
+   (`test/e2e/userinfo-logout.e2e.ts`).
 
 ## Tests
 
