@@ -113,6 +113,22 @@ public class MiwSmokeTests(Fixture f, ITestOutputHelper output) : IClassFixture<
         Assert.Equal(HttpStatusCode.Unauthorized, (await CallAsync(f.WrongAudToken)).StatusCode);
     }
 
+    private static readonly string CiamIssuer = $"https://{EmulatorClient.Tenant}.ciamlogin.com/{EmulatorClient.Tenant}/v2.0";
+
+    /// <summary>Only meaningful when the emulator runs with ISSUER=https://&lt;tid&gt;.ciamlogin.com/&lt;tid&gt;/v2.0 (EXPECT_CIAM_ISSUER=1).</summary>
+    [Fact]
+    public async Task Issuer_is_consistent_across_discovery_token_and_jwks()
+    {
+        if (Environment.GetEnvironmentVariable("EXPECT_CIAM_ISSUER") != "1") return;
+        using var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true });
+        var disco = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync($"{EmulatorClient.Origin}/{EmulatorClient.Tenant}/v2.0/.well-known/openid-configuration"));
+        var jwks = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync($"{EmulatorClient.Origin}/{EmulatorClient.Tenant}/discovery/v2.0/keys"));
+        Assert.Equal(CiamIssuer, disco.RootElement.GetProperty("issuer").GetString());
+        Assert.Equal(CiamIssuer, EmulatorClient.Claims(f.DelegatedToken).GetProperty("iss").GetString());
+        Assert.Equal(CiamIssuer, EmulatorClient.Claims(f.ClientCredToken).GetProperty("iss").GetString());
+        Assert.All(jwks.RootElement.GetProperty("keys").EnumerateArray(), k => Assert.Equal(CiamIssuer, k.GetProperty("issuer").GetString()));
+    }
+
     [Fact]
     public async Task No_token_is_401() =>
         Assert.Equal(HttpStatusCode.Unauthorized, (await CallAsync(null)).StatusCode);

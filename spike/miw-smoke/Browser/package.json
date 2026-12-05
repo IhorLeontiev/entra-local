@@ -1,0 +1,8 @@
+{
+  "name": "msal-browser-ciam-spike",
+  "private": true,
+  "type": "module",
+  "description": "Spike: msal-browser 5 redirect sign-in against entra-local with a CIAM issuer. Never merged.",
+  "dependencies": { "@azure/msal-browser": "^5.0.0" },
+  "devDependencies": { "esbuild": "^0.25.0", "playwright": "^1.49.1" }
+}
