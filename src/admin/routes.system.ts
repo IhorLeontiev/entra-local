@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { DirectoryConflictError } from '../store/directory.js';
 import { readCertificateInfo } from '../tls/cert.js';
 import { appVersion } from '../version.js';
-import { DirectoryConflictError } from '../store/directory.js';
 import { conflict, notFound } from './errors.js';
 import { resetSchema, seedSchema } from './schemas.js';
 
