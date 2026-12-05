@@ -412,3 +412,40 @@ describe('token conformance (criterion 10)', () => {
     expect(clientInfo.utid).toBe(T);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Disabled / deleted user — the grant must re-check the user on every redemption
+// ---------------------------------------------------------------------------
+describe('disabled or deleted user', () => {
+  it('rejects a disabled user with invalid_grant without consuming the token; re-enabling restores it', async () => {
+    ctx = await buildTestApp();
+    const token = issueRefresh(ctx);
+
+    ctx.app.store.users.update(SEED.userAliceId, { accountEnabled: false });
+    const denied = await redeem(ctx, { refresh_token: token, client_id: SPA });
+    expect(denied.statusCode).toBe(400);
+    const deniedBody = denied.json() as RefreshBody & { error_description?: string };
+    expect(deniedBody.error).toBe('invalid_grant');
+    expect(deniedBody.error_description).toContain('no longer exists or is disabled');
+    expect(deniedBody.access_token).toBeUndefined();
+
+    ctx.app.store.users.update(SEED.userAliceId, { accountEnabled: true });
+    const ok = await redeem(ctx, { refresh_token: token, client_id: SPA });
+    expect(ok.statusCode).toBe(200);
+    expect((ok.json() as RefreshBody).access_token).toMatch(/.+/);
+  });
+
+  it('rejects a deleted user with invalid_grant', async () => {
+    ctx = await buildTestApp();
+    const token = issueRefresh(ctx);
+
+    // refresh_tokens.user_id is a foreign key, so a user that still owns tokens cannot be deleted
+    // with enforcement on; lift it to reproduce an orphaned token row.
+    ctx.app.store.db.exec('PRAGMA foreign_keys = OFF;');
+    ctx.app.store.users.delete(SEED.userAliceId);
+    ctx.app.store.db.exec('PRAGMA foreign_keys = ON;');
+    const res = await redeem(ctx, { refresh_token: token, client_id: SPA });
+    expect(res.statusCode).toBe(400);
+    expect((res.json() as RefreshBody).error).toBe('invalid_grant');
+  });
+});

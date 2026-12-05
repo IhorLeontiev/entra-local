@@ -84,6 +84,14 @@ export function createRefreshTokenService(
       if (row.expiresAt <= clock()) return invalidGrant('refresh token expired');
       if (row.appId !== params.appId) return invalidGrant('app_id mismatch');
 
+      // The user must still exist and be enabled (parity with authorize / device code / userinfo,
+      // Entra AADSTS50057). Checked before rotation so a rejected redemption does not consume the
+      // token: re-enabling the user makes it redeemable again.
+      const user = store.users.getById(row.userId);
+      if (!user || !user.accountEnabled) {
+        return invalidGrant('the user no longer exists or is disabled');
+      }
+
       const originalScopes = row.scopes.length > 0 ? row.scopes.split(' ') : [];
       let scopes = originalScopes;
       if (params.requestedScopes && params.requestedScopes.length > 0) {
