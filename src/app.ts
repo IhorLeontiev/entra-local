@@ -8,6 +8,7 @@ import { createHostRouter, enforceHostRouting } from './http/hostRouting.js';
 import { registerGraphRoutes, registerHealth } from './http/plugins.js';
 import { registerSpaFallback } from './http/spaFallback.js';
 import { registerAdminApi } from './admin/plugin.js';
+import { createCodeDelivery } from './identity/codeDelivery.js';
 import { registerDiscoveryRoute } from './identity/discovery.js';
 import { registerOAuthRoutes } from './identity/oauth.js';
 import type { NewSigningKey } from './store/types.js';
@@ -86,6 +87,7 @@ export async function buildApp(
   }
   await registerTokens(app);
   registerTokenService(app);
+  app.decorate('codeDelivery', createCodeDelivery({ log: (message) => app.log.info(message) }));
 
   registerHealth(app);
   registerDiscoveryRoute(app);
