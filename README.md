@@ -439,6 +439,7 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | Env var | Config file key | Default | Description |
 |---|---|---|---|
 | `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs — or any app's, when no client is identified — http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
+| `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication sign-in API (`/initiate`, `/challenge`, and the `password` and `oob` grants on `/token`); codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),
 `http/` (routing, path map, error handling); `test/` (`unit/`, `integration/`, `e2e/`,

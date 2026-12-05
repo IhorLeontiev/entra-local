@@ -21,6 +21,7 @@ export const DEFAULTS = {
   selfServiceSignUp: false,
   passwordReset: false,
   logoutRedirect: false,
+  nativeAuth: false,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,
