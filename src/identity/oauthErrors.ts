@@ -22,6 +22,8 @@ export type OAuthErrorCode =
   | 'unsupported_grant_type'
   | 'invalid_scope'
   | 'server_error'
+  // External ID native authentication: unknown sign-in name (AADSTS50034).
+  | 'user_not_found'
   // RFC 8628 device-code polling codes (#15).
   | 'authorization_pending'
   | 'access_denied'
@@ -36,6 +38,7 @@ const DEFAULT_STATUS: Record<OAuthErrorCode, number> = {
   unsupported_grant_type: 400,
   invalid_scope: 400,
   server_error: 500,
+  user_not_found: 400,
   authorization_pending: 400,
   access_denied: 400,
   expired_token: 400,
@@ -50,6 +53,7 @@ const DEFAULT_AADSTS: Record<OAuthErrorCode, number> = {
   unsupported_grant_type: 70003,
   invalid_scope: 70011,
   server_error: 90099,
+  user_not_found: 50034,
   authorization_pending: 70016,
   access_denied: 65004,
   expired_token: 70020,
@@ -60,6 +64,8 @@ export interface OAuthErrorResponse {
   error: OAuthErrorCode;
   error_description: string;
   error_codes: number[];
+  /** Machine-readable sub-error (e.g. `invalid_oob_value`); only present when set. */
+  suberror?: string;
   timestamp: string;
   trace_id: string;
   correlation_id: string;
@@ -72,6 +78,8 @@ export interface OAuthErrorOptions {
   status?: number;
   /** Override the default AADSTS numeric code(s). */
   errorCodes?: number[];
+  /** Optional `suberror` field; omitted from the body when not set. */
+  suberror?: string;
   /** Correlation id to echo (from the request); a fresh uuid is generated when omitted. */
   correlationId?: string;
 }
@@ -83,6 +91,7 @@ export function buildOAuthError(options: OAuthErrorOptions): OAuthErrorResponse 
     error: options.error,
     error_description: options.description,
     error_codes: codes,
+    ...(options.suberror !== undefined ? { suberror: options.suberror } : {}),
     timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     trace_id: randomUUID(),
     correlation_id: options.correlationId ?? randomUUID(),

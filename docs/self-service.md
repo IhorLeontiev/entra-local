@@ -62,6 +62,10 @@ development tool).
 
 The device-code approval pages offer neither sign-up nor password reset.
 
+Verification codes also go to the in-memory outbox: `GET /admin/api/outbox?to=<e-mail>` lists them
+(newest first, last 100, hosted flows record `surface: "hosted"` with `requestType` `signUp` or
+`passwordReset`), which is easier than scraping the page in tests. See [native authentication](native-auth.md#reading-codes).
+
 Spec: [`specs/2026-12-05_30-self-service-signup.md`](../specs/2026-12-05_30-self-service-signup.md).
 
 ## Password reset

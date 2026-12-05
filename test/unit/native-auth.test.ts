@@ -1,0 +1,341 @@
+import { randomBytes } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { createSealedStateCodec } from '../../src/identity/authState.js';
+import {
+  createCodeDelivery,
+  primaryLanguageTag,
+  type CodeDeliveryRequest,
+  type CodeSender,
+} from '../../src/identity/codeDelivery.js';
+import {
+  CONTINUATION_TTL_MS,
+  codeMatches,
+  createContinuationTokens,
+  hashNativeCode,
+} from '../../src/identity/nativeAuth/continuationToken.js';
+import {
+  chooseSignInMethod,
+  deliveryAddress,
+  maskEmailLabel,
+  parseChallengeTypes,
+} from '../../src/identity/nativeAuth/signIn.js';
+import type { FastifyInstance } from 'fastify';
+import { registerTokenRoute } from '../../src/identity/token.js';
+import { generateCode } from '../../src/identity/selfService.js';
+import type { User, UserIdentity } from '../../src/store/types.js';
+
+/** Unit tests for the native-authentication building blocks (spec 2026-12-05_36). */
+
+describe('createSealedStateCodec', () => {
+  interface Snap {
+    a: number;
+    b: string;
+  }
+  const snap: Snap = { a: 1, b: 'two' };
+
+  it('round-trips a snapshot', () => {
+    const codec = createSealedStateCodec<Snap>();
+    expect(codec.open(codec.seal(snap))).toEqual(snap);
+  });
+
+  it('seals the same snapshot to different tokens', () => {
+    const codec = createSealedStateCodec<Snap>();
+    expect(codec.seal(snap)).not.toBe(codec.seal(snap));
+  });
+
+  it('rejects a flipped byte, another key, another aad, truncation and garbage', () => {
+    const key = randomBytes(32);
+    const codec = createSealedStateCodec<Snap>(key);
+    const token = codec.seal(snap);
+    const raw = Buffer.from(token, 'base64url');
+    for (const index of [0, 12, 28, raw.length - 1]) {
+      const tampered = Buffer.from(raw);
+      tampered[index] = tampered[index]! ^ 0x01;
+      expect(codec.open(tampered.toString('base64url'))).toBeUndefined();
+    }
+    expect(createSealedStateCodec<Snap>(randomBytes(32)).open(token)).toBeUndefined();
+    expect(createSealedStateCodec<Snap>(key, 'other-aad').open(token)).toBeUndefined();
+    expect(codec.open(raw.subarray(0, 28).toString('base64url'))).toBeUndefined();
+    expect(codec.open(raw.subarray(0, raw.length - 3).toString('base64url'))).toBeUndefined();
+    expect(codec.open('')).toBeUndefined();
+    expect(codec.open('not a token!')).toBeUndefined();
+  });
+
+  it('rejects a sealed value that is not a JSON object', () => {
+    const codec = createSealedStateCodec<unknown>();
+    expect(codec.open(codec.seal(42))).toBeUndefined();
+    expect(codec.open(codec.seal('text'))).toBeUndefined();
+    expect(codec.open(codec.seal(null))).toBeUndefined();
+    expect(codec.open(codec.seal([1]))).toBeUndefined();
+  });
+});
+
+describe('generateCode', () => {
+  it('defaults to 6 digits and honours a length', () => {
+    for (let i = 0; i < 50; i++) {
+      expect(generateCode()).toMatch(/^\d{6}$/);
+      expect(generateCode(8)).toMatch(/^\d{8}$/);
+    }
+  });
+});
+
+describe('createCodeDelivery', () => {
+  const req = (over: Partial<CodeDeliveryRequest> = {}): CodeDeliveryRequest => ({
+    requestType: 'signIn',
+    channel: 'email',
+    to: 'alice@contoso.com',
+    code: '12345678',
+    clientId: 'client-1',
+    surface: 'native',
+    ...over,
+  });
+
+  it('records delivered codes newest first and filters by recipient case-insensitively', async () => {
+    const logs: string[] = [];
+    let t = 0;
+    const delivery = createCodeDelivery({ log: (m) => logs.push(m), now: () => (t += 1000) });
+    await delivery.deliverCode(req({ code: '00000001' }));
+    await delivery.deliverCode(req({ to: 'bob@contoso.com', code: '00000002' }));
+    await delivery.deliverCode(req({ to: 'Alice@Contoso.com', code: '00000003' }));
+
+    expect(delivery.outbox().map((e) => e.code)).toEqual(['00000003', '00000002', '00000001']);
+    expect(delivery.outbox({ to: 'ALICE@contoso.com' }).map((e) => e.code)).toEqual([
+      '00000003',
+      '00000001',
+    ]);
+    expect(delivery.outbox({ to: 'alice' })).toEqual([]);
+    const [newest] = delivery.outbox();
+    expect(Object.keys(newest!).sort()).toEqual([
+      'channel',
+      'clientId',
+      'code',
+      'createdAt',
+      'id',
+      'requestType',
+      'surface',
+      'to',
+    ]);
+    expect(newest!.createdAt).toBe(new Date(3000).toISOString());
+  });
+
+  it('logs the simulated e-mail line', async () => {
+    const logs: string[] = [];
+    const delivery = createCodeDelivery({ log: (m) => logs.push(m) });
+    await delivery.deliverCode(req());
+    expect(logs).toEqual([
+      '[simulated e-mail] verification code for alice@contoso.com: 12345678 (signIn, client client-1)',
+    ]);
+  });
+
+  it('treats a throwing sender as a failed delivery, warns and records nothing', async () => {
+    const logs: string[] = [];
+    const warns: string[] = [];
+    const sender: CodeSender = { send: () => Promise.reject(new Error('network down')) };
+    const delivery = createCodeDelivery({
+      log: (m) => logs.push(m),
+      warn: (m) => warns.push(m),
+      sender,
+    });
+    await expect(delivery.deliverCode(req())).resolves.toEqual({
+      delivered: false,
+      reason: 'network down',
+    });
+    expect(delivery.outbox()).toEqual([]);
+    expect(logs).toEqual([]);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('network down');
+  });
+
+  it('keeps the last 100 entries and drops the oldest', async () => {
+    const delivery = createCodeDelivery({ log: () => undefined });
+    for (let i = 0; i < 105; i++) {
+      await delivery.deliverCode(req({ code: String(i).padStart(8, '0') }));
+    }
+    const all = delivery.outbox();
+    expect(all).toHaveLength(100);
+    expect(all[0]!.code).toBe('00000104');
+    expect(all[99]!.code).toBe('00000005');
+  });
+
+  it('returns the failure and records and logs nothing when the sender fails', async () => {
+    const logs: string[] = [];
+    const sender: CodeSender = {
+      send: () => Promise.resolve({ delivered: false, reason: 'smtp down' }),
+    };
+    const delivery = createCodeDelivery({ log: (m) => logs.push(m), sender });
+    await expect(delivery.deliverCode(req())).resolves.toEqual({
+      delivered: false,
+      reason: 'smtp down',
+    });
+    expect(delivery.outbox()).toEqual([]);
+    expect(logs).toEqual([]);
+  });
+});
+
+describe('primaryLanguageTag', () => {
+  it('returns the first tag without quality', () => {
+    expect(primaryLanguageTag('fr-FR,fr;q=0.9,en;q=0.8')).toBe('fr-FR');
+    expect(primaryLanguageTag('en')).toBe('en');
+    expect(primaryLanguageTag(['de-DE', 'en'])).toBe('de-DE');
+  });
+
+  it('returns undefined for a missing, empty or wildcard header', () => {
+    expect(primaryLanguageTag(undefined)).toBeUndefined();
+    expect(primaryLanguageTag('')).toBeUndefined();
+    expect(primaryLanguageTag('*')).toBeUndefined();
+  });
+});
+
+describe('createContinuationTokens', () => {
+  const payload = {
+    flow: 'signin' as const,
+    step: 'initiated' as const,
+    clientId: 'c1',
+    userId: 'u1',
+  };
+
+  it('opens a token for the client it was issued to', () => {
+    const tokens = createContinuationTokens();
+    const opened = tokens.open(tokens.issue(payload), 'c1');
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.state).toMatchObject({ v: 1, ...payload });
+  });
+
+  it('rejects another client, garbage and a token from another key', () => {
+    const tokens = createContinuationTokens();
+    const token = tokens.issue(payload);
+    expect(tokens.open(token, 'c2')).toEqual({ ok: false, reason: 'invalid' });
+    expect(tokens.open('garbage', 'c1')).toEqual({ ok: false, reason: 'invalid' });
+    expect(createContinuationTokens().open(token, 'c1')).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+  });
+
+  it('expires after the lifetime and gives every issued token a fresh lifetime', () => {
+    let now = 1_000_000;
+    const tokens = createContinuationTokens({ now: () => now });
+    const first = tokens.issue(payload);
+    now += CONTINUATION_TTL_MS;
+    expect(tokens.open(first, 'c1').ok).toBe(true);
+    now += 1;
+    expect(tokens.open(first, 'c1')).toEqual({ ok: false, reason: 'expired' });
+    const second = tokens.issue(payload);
+    expect(tokens.open(second, 'c1').ok).toBe(true);
+  });
+});
+
+describe('hashNativeCode / codeMatches', () => {
+  const state = {
+    v: 1 as const,
+    flow: 'signin' as const,
+    step: 'oob' as const,
+    clientId: 'c1',
+    userId: 'u1',
+    codeHash: hashNativeCode('u1', '12345678'),
+    exp: 0,
+  };
+
+  it('hashes flow, user and code', () => {
+    expect(hashNativeCode('u1', '12345678')).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashNativeCode('u1', '12345678')).not.toBe(hashNativeCode('u2', '12345678'));
+  });
+
+  it('matches the right code, trimmed, and nothing else', () => {
+    expect(codeMatches(state, '12345678')).toBe(true);
+    expect(codeMatches(state, '  12345678\n')).toBe(true);
+    expect(codeMatches(state, '12345679')).toBe(false);
+    expect(codeMatches(state, '')).toBe(false);
+    const { codeHash: _hash, ...noHash } = state;
+    void _hash;
+    expect(codeMatches(noHash, '12345678')).toBe(false);
+  });
+});
+
+describe('maskEmailLabel', () => {
+  it('masks the middle of the local part and keeps the domain', () => {
+    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@contoso.com');
+    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@contoso.com');
+    expect(maskEmailLabel('a@contoso.com')).toBe('a***@contoso.com');
+  });
+});
+
+describe('parseChallengeTypes', () => {
+  it('splits on whitespace and ignores unknown types', () => {
+    expect([...parseChallengeTypes('password  oob\tredirect')].sort()).toEqual([
+      'oob',
+      'password',
+      'redirect',
+    ]);
+    expect([...parseChallengeTypes('password magic')]).toEqual(['password']);
+    expect(parseChallengeTypes('').size).toBe(0);
+  });
+});
+
+function user(over: Partial<User> = {}): User {
+  return {
+    id: 'u1',
+    tenantId: 't',
+    userPrincipalName: 'alice@contoso.com',
+    displayName: 'Alice',
+    givenName: null,
+    surname: null,
+    mail: null,
+    accountEnabled: true,
+    hasPassword: false,
+    customAttributes: {},
+    createdAt: 0,
+    ...over,
+  };
+}
+
+describe('deliveryAddress', () => {
+  const identity: UserIdentity = {
+    signInType: 'emailAddress',
+    issuer: 'contoso.onmicrosoft.com',
+    issuerAssignedId: 'id@contoso.com',
+  };
+  const nameIdentity: UserIdentity = {
+    ...identity,
+    signInType: 'userName',
+    issuerAssignedId: 'driver01',
+  };
+
+  it('prefers mail, then an e-mail identity, then a UPN with @', () => {
+    expect(deliveryAddress(user({ mail: 'm@contoso.com' }), [identity])).toBe('m@contoso.com');
+    expect(deliveryAddress(user(), [nameIdentity, identity])).toBe('id@contoso.com');
+    expect(deliveryAddress(user(), [nameIdentity])).toBe('alice@contoso.com');
+    expect(deliveryAddress(user({ userPrincipalName: 'driver01' }), [nameIdentity])).toBeNull();
+  });
+});
+
+describe('chooseSignInMethod', () => {
+  const all = new Set(['password', 'oob', 'redirect']);
+  const noPassword = new Set(['oob', 'redirect']);
+  const noOob = new Set(['password', 'redirect']);
+  const onlyRedirect = new Set(['redirect']);
+  const withPw = user({ hasPassword: true });
+  const noPw = user();
+
+  it('lets the account decide and the offered list only gate', () => {
+    const a = 'a@contoso.com';
+    expect(chooseSignInMethod(withPw, a, all)).toBe('password');
+    expect(chooseSignInMethod(withPw, null, all)).toBe('password');
+    expect(chooseSignInMethod(withPw, a, noPassword)).toBe('redirect');
+    expect(chooseSignInMethod(withPw, a, noOob)).toBe('password');
+    expect(chooseSignInMethod(withPw, a, onlyRedirect)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, a, all)).toBe('oob');
+    expect(chooseSignInMethod(noPw, a, noPassword)).toBe('oob');
+    expect(chooseSignInMethod(noPw, a, noOob)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, null, all)).toBe('redirect');
+    expect(chooseSignInMethod(noPw, a, onlyRedirect)).toBe('redirect');
+  });
+});
+
+describe('registerTokenRoute extra grants', () => {
+  it('refuses to replace a built-in grant', () => {
+    expect(() =>
+      registerTokenRoute({} as FastifyInstance, { refresh_token: () => undefined }),
+    ).toThrow(/already registered/);
+  });
+});

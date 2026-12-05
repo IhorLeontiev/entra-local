@@ -3,6 +3,7 @@ import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import type { User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
+import type { CodeDelivery } from './codeDelivery.js';
 import {
   renderErrorPage,
   renderNewPassword,
@@ -60,9 +61,11 @@ export interface SelfServiceState {
   userId?: string;
 }
 
-/** A random 6-digit code (zero-padded), from a CSPRNG. */
-export function generateCode(): string {
-  return randomInt(0, 1_000_000).toString().padStart(6, '0');
+/** A random `length`-digit code (default 6, zero-padded), from a CSPRNG. */
+export function generateCode(length = 6): string {
+  return randomInt(0, 10 ** length)
+    .toString()
+    .padStart(length, '0');
 }
 
 /**
@@ -151,8 +154,8 @@ export interface SelfServiceDeps {
   signer: SignedStateSigner<SelfServiceState>;
   /** Epoch ms. */
   now: () => number;
-  /** Info-level log sink (the simulated e-mail is logged through it). */
-  log: (message: string) => void;
+  /** Code delivery seam (logs the simulated e-mail and records it in the outbox). */
+  deliver: CodeDelivery['deliverCode'];
 }
 
 /** Everything about the page chrome that is the same for every step. */
@@ -164,23 +167,40 @@ export interface SelfServiceBase {
   continueTo: string;
   tenantId: string;
   issuer: string;
+  /** The application the flow belongs to (recorded with the delivered code). */
+  clientId: string;
+  /** Primary language tag of the request, when known. */
+  locale?: string | undefined;
 }
 
 function html(status: number, body: string): SelfServiceOutcome {
   return { kind: 'html', status, html: body };
 }
 
+/** The 400 "Invalid request" error page with `message`. */
+function invalidRequest(base: SelfServiceBase, message: string): SelfServiceOutcome {
+  return html(
+    400,
+    renderErrorPage({
+      title: 'Invalid request',
+      message,
+      tenantId: base.tenantId,
+      issuer: base.issuer,
+    }),
+  );
+}
+
 /**
  * Run one self-service step for the (verified) authorize state. `body` is the parsed form POST.
  * The caller has already verified `__el_state` and re-validated client + redirect URI.
  */
-export function runSelfServiceStep(
+export async function runSelfServiceStep(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
   body: Body,
   loginHint: string,
   flow: SelfServiceFlow,
-): SelfServiceOutcome {
+): Promise<SelfServiceOutcome> {
   const { store, config, signer } = deps;
   const now = deps.now();
   const step = field(body, SS_FIELDS.step);
@@ -190,16 +210,7 @@ export function runSelfServiceStep(
     ...extra,
   });
   const reset = flow === 'reset';
-  const failed = (message: string): SelfServiceOutcome =>
-    html(
-      400,
-      renderErrorPage({
-        title: 'Invalid request',
-        message,
-        tenantId: base.tenantId,
-        issuer: base.issuer,
-      }),
-    );
+  const failed = (message: string): SelfServiceOutcome => invalidRequest(base, message);
 
   if (step === 'signin') {
     // Password sign-in matches the UPN exactly, so hint with the matched account's stored UPN
@@ -376,12 +387,12 @@ export function runSelfServiceStep(
   return failed(UNVERIFIED);
 }
 
-/** Issue a fresh code for `partial`, log the simulated e-mail and render the verify page. */
-function issueCode(
+/** Issue a fresh code for `partial`, deliver it and render the verify page. */
+async function issueCode(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
   partial: Pick<SelfServiceState, 'flow' | 'email' | 'exp' | 'userId'>,
-): SelfServiceOutcome {
+): Promise<SelfServiceOutcome> {
   const now = deps.now();
   const code = generateCode();
   const state: SelfServiceState = {
@@ -390,7 +401,18 @@ function issueCode(
     codeHash: hashCode(partial.flow, partial.email, code),
     codeExp: now + CODE_TTL_MS,
   };
-  deps.log(`[simulated e-mail] verification code for ${partial.email}: ${code}`);
+  const delivery = await deps.deliver({
+    requestType: partial.flow === 'signup' ? 'signUp' : 'passwordReset',
+    channel: 'email',
+    to: partial.email,
+    code,
+    clientId: base.clientId,
+    surface: 'hosted',
+    ...(base.locale !== undefined ? { locale: base.locale } : {}),
+  });
+  if (!delivery.delivered) {
+    return invalidRequest(base, 'We could not send the verification code. Please try again.');
+  }
   return html(
     200,
     renderVerifyCode({

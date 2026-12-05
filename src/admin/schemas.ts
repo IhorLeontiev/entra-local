@@ -12,6 +12,9 @@ export const listQuerySchema = z.object({
   search: z.string().trim().min(1).optional(),
 });
 
+/** `GET /admin/api/outbox` query: optional recipient filter. */
+export const outboxQuerySchema = z.object({ to: z.string().min(1).optional() });
+
 const redirectUriType = z.enum(['web', 'spa', 'native']);
 
 // --- Users ---------------------------------------------------------------------------------------

@@ -426,3 +426,25 @@ describe('case and mail-vs-UPN matching', () => {
     }
   });
 });
+
+describe('code delivery seam', () => {
+  it('records the page code in the admin outbox as a hosted passwordReset entry', async () => {
+    ctx = await buildTestApp(ON);
+    const verify = await submitEmail(await startFlow(), ALICE);
+    const code = simulatedCode(verify.body);
+    expect(code).toMatch(/^\d{6}$/);
+
+    const outbox = await ctx.inject({ method: 'GET', url: `/admin/api/outbox?to=${ALICE}` });
+    expect(outbox.statusCode).toBe(200);
+    const { value } = outbox.json<{ value: Record<string, unknown>[] }>();
+    expect(value).toHaveLength(1);
+    expect(value[0]).toMatchObject({
+      requestType: 'passwordReset',
+      channel: 'email',
+      to: ALICE,
+      code,
+      clientId: SPA,
+      surface: 'hosted',
+    });
+  });
+});

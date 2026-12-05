@@ -14,6 +14,7 @@ import {
 } from './authState.js';
 import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
+import { primaryLanguageTag } from './codeDelivery.js';
 import { runSelfServiceStep, type SelfServiceBase, type SelfServiceState } from './selfService.js';
 import {
   renderAccountPicker,
@@ -454,12 +455,12 @@ function store_enabledUsers(store: Store): User[] {
 }
 
 /** Handle an initial authorize request (GET, or POST without the signed sign-in field). */
-function handleInitialAuthorize(
+async function handleInitialAuthorize(
   request: FastifyRequest,
   reply: FastifyReply,
   ctx: AuthorizeContext,
   source: ParamSource,
-): void {
+): Promise<void> {
   const tenant = (request.params as { tenant?: string }).tenant ?? ctx.config.tenantId;
   const outcome = validateAuthorize(source, ctx.store, ctx.config);
   if (outcome.kind === 'errorPage') {
@@ -503,7 +504,7 @@ function handleInitialAuthorize(
   // `prompt=create` goes straight to self-service sign-up (skipping SSO) when it is enabled;
   // otherwise it is ignored like any other unknown prompt value.
   if (prompt === 'create' && ctx.config.selfServiceSignUp) {
-    handleSelfService(request, reply, ctx, tenant, v, ctx.signer.sign(validatedToState(v)), {
+    await handleSelfService(request, reply, ctx, tenant, v, ctx.signer.sign(validatedToState(v)), {
       [SS_FIELDS.flow]: 'signup',
     });
     return;
@@ -519,12 +520,12 @@ function handleInitialAuthorize(
 }
 
 /** Handle the interactive sign-in submission (POST carrying the signed `__el_state` field). */
-function handleSignInSubmit(
+async function handleSignInSubmit(
   request: FastifyRequest,
   reply: FastifyReply,
   ctx: AuthorizeContext,
   body: Record<string, unknown>,
-): void {
+): Promise<void> {
   const tenant = (request.params as { tenant?: string }).tenant ?? ctx.config.tenantId;
   const signed = getParam(body, SIGNIN_FIELDS.state);
   const state = signed ? ctx.signer.verify(signed) : undefined;
@@ -567,7 +568,7 @@ function handleSignInSubmit(
   // these flows (they do not pass the link options to the renderers).
   const flow = getParam(body, SS_FIELDS.flow);
   if (flow !== undefined) {
-    handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
+    await handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
     return;
   }
 
@@ -643,7 +644,7 @@ function completeSignIn(
 }
 
 /** Run one self-service step and turn its outcome into a response. */
-function handleSelfService(
+async function handleSelfService(
   request: FastifyRequest,
   reply: FastifyReply,
   ctx: AuthorizeContext,
@@ -651,7 +652,7 @@ function handleSelfService(
   v: ValidatedAuthorize,
   signedState: string,
   body: Record<string, unknown>,
-): void {
+): Promise<void> {
   // Unknown flows, and flows that are switched off, re-render sign-in with no state change.
   const flow = getParam(body, SS_FIELDS.flow);
   const enabled =
@@ -668,14 +669,16 @@ function handleSelfService(
     continueTo: v.redirectUri,
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
+    clientId: v.app.appId,
+    locale: primaryLanguageTag(request.headers['accept-language']),
   };
-  const outcome = runSelfServiceStep(
+  const outcome = await runSelfServiceStep(
     {
       store: ctx.store,
       config: ctx.config,
       signer: ctx.ssSigner,
       now: Date.now,
-      log: (message) => request.log.info(message),
+      deliver: request.server.codeDelivery.deliverCode,
     },
     base,
     body,
@@ -720,20 +723,19 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
   app.get(
     tenantRoute(TENANT_ENDPOINTS.authorize),
     guard,
-    (request: FastifyRequest, reply: FastifyReply): void => {
-      handleInitialAuthorize(request, reply, ctx, request.query as ParamSource);
-    },
+    (request: FastifyRequest, reply: FastifyReply): Promise<void> =>
+      handleInitialAuthorize(request, reply, ctx, request.query as ParamSource),
   );
 
   app.post(
     tenantRoute(TENANT_ENDPOINTS.authorize),
     guard,
-    (request: FastifyRequest, reply: FastifyReply): void => {
+    async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
       const body = (request.body ?? {}) as Record<string, unknown>;
       if (typeof body[SIGNIN_FIELDS.state] === 'string') {
-        handleSignInSubmit(request, reply, ctx, body);
+        await handleSignInSubmit(request, reply, ctx, body);
       } else {
-        handleInitialAuthorize(request, reply, ctx, body);
+        await handleInitialAuthorize(request, reply, ctx, body);
       }
     },
   );

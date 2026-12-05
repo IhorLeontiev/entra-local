@@ -29,7 +29,7 @@ export interface TokenContext {
 }
 
 /** Resolve the request correlation id (echoed into AADSTS-style error bodies). */
-function correlationId(request: FastifyRequest): string {
+export function correlationId(request: FastifyRequest): string {
   const header = request.headers['client-request-id'] ?? request.headers['x-request-id'];
   return typeof header === 'string' ? header : String(request.id);
 }
@@ -317,7 +317,7 @@ async function handleClientCredentials(
 }
 
 /** Grant-type dispatch table. #7/#8/#15 register additional grants here. */
-type GrantHandler = (
+export type GrantHandler = (
   request: FastifyRequest,
   reply: FastifyReply,
   ctx: TokenContext,
@@ -338,8 +338,24 @@ const GRANT_HANDLERS: Record<string, GrantHandler> = {
 /**
  * Register the real `/token` handler (replacing the reserved `501` stub). Dispatches by
  * `grant_type`; an unknown/missing grant is `unsupported_grant_type` / `invalid_request`.
+ * `extraGrants` adds handlers registered by optional features (native authentication); a key that
+ * would replace a built-in grant aborts startup.
  */
-export function registerTokenRoute(app: FastifyInstance): void {
+export function registerTokenRoute(
+  app: FastifyInstance,
+  extraGrants: Readonly<Record<string, GrantHandler>> = {},
+): void {
+  for (const key of Object.keys(extraGrants)) {
+    if (Object.hasOwn(GRANT_HANDLERS, key)) {
+      throw new Error(`Grant type '${key}' is already registered on the token endpoint.`);
+    }
+  }
+  // Null prototype: a `grant_type` such as `constructor` or `__proto__` must not resolve to a handler.
+  const handlers: Record<string, GrantHandler> = Object.assign(
+    Object.create(null) as Record<string, GrantHandler>,
+    GRANT_HANDLERS,
+    extraGrants,
+  );
   const ctx: TokenContext = {
     store: app.store,
     config: app.config,
@@ -360,7 +376,7 @@ export function registerTokenRoute(app: FastifyInstance): void {
         });
         return;
       }
-      const handler = GRANT_HANDLERS[grantType];
+      const handler = handlers[grantType];
       if (!handler) {
         sendOAuthError(reply, {
           error: 'unsupported_grant_type',
