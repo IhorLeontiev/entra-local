@@ -1,0 +1,325 @@
+import { createHash, randomInt } from 'node:crypto';
+import type { Config } from '../config/schema.js';
+import type { Store } from '../store/store.js';
+import type { User } from '../store/types.js';
+import type { SignedStateSigner } from './authState.js';
+import {
+  renderErrorPage,
+  renderSignUpEmail,
+  renderSignUpExists,
+  renderSignUpProfile,
+  renderVerifyCode,
+  SS_FIELDS,
+  type SelfServicePageOptions,
+} from './signinPage.js';
+
+/**
+ * Self-service sign-up (spec `2026-12-05_30-self-service-signup`): a small POST state machine on
+ * `/authorize` — e-mail → duplicate check → simulated e-mail code → profile → create the user and
+ * complete the original authorize request. The emulator never sends e-mail: the code is shown on
+ * the page ("Simulated e-mail" panel) and logged.
+ *
+ * State: the original authorize snapshot travels in `__el_state` (verified by the caller, client +
+ * redirect URI re-checked at every step). The flow's own state travels in a second HMAC-signed
+ * field `__el_ss` ({@link SelfServiceState}). Its `step` marker is `code` when issued by the e-mail
+ * step and becomes `verified` ONLY in the code-check branch below, so a state signed at the e-mail
+ * step can never reach the profile step. The e-mail comes from the signed state, never from the
+ * form, after the e-mail step.
+ */
+
+/** Verification-code lifetime. */
+export const CODE_TTL_MS = 10 * 60 * 1000;
+/** Lifetime of the whole `__el_ss` state (one sign-up attempt). */
+export const STATE_TTL_MS = 15 * 60 * 1000;
+/** Minimum password length for sign-up (password mode). */
+export const MIN_PASSWORD_LENGTH = 8;
+
+/** Self-service flow kinds. */
+export type SelfServiceFlow = 'signup';
+
+/** Signed `__el_ss` payload. */
+export interface SelfServiceState {
+  flow: SelfServiceFlow;
+  /** Normalized (trimmed, lower-cased) e-mail address. */
+  email: string;
+  /** Epoch ms after which the whole state is rejected. */
+  exp: number;
+  /** `code`: waiting for the code. `verified`: set only by the code-check branch. */
+  step: 'code' | 'verified';
+  /** SHA-256 of the issued code (see {@link hashCode}). */
+  codeHash: string;
+  /** Epoch ms after which the code is no longer accepted. */
+  codeExp: number;
+}
+
+/** A random 6-digit code (zero-padded), from a CSPRNG. */
+export function generateCode(): string {
+  return randomInt(0, 1_000_000).toString().padStart(6, '0');
+}
+
+/** SHA-256 (hex) of a code, bound to the flow and e-mail it was issued for. */
+export function hashCode(flow: SelfServiceFlow, email: string, code: string): string {
+  return createHash('sha256').update(`${flow}\n${email}\n${code}`, 'utf8').digest('hex');
+}
+
+/** Outcome of checking a submitted code against the signed state. */
+export function checkCode(
+  state: SelfServiceState,
+  submitted: string,
+  now: number,
+): 'ok' | 'wrong' | 'expired' {
+  if (now > state.codeExp) return 'expired';
+  const expected = Buffer.from(state.codeHash, 'hex');
+  const actual = Buffer.from(hashCode(state.flow, state.email, submitted.trim()), 'hex');
+  return expected.length === actual.length && expected.equals(actual) ? 'ok' : 'wrong';
+}
+
+/** Password policy for the password-mode sign-up. Returns an error message, or `null` when valid. */
+export function validatePassword(password: string, confirm: string): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
+  }
+  if (password !== confirm) return 'The passwords do not match.';
+  return null;
+}
+
+/** Trim + lower-case an e-mail address. */
+export function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** Very small plausibility check (one `@`, no whitespace) — enough for a dev emulator. */
+export function isPlausibleEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+$/.test(email);
+}
+
+/** Find any user (enabled or not) whose UPN or mail equals `email`, case-insensitively. */
+export function findUserByEmail(store: Store, email: string): User | undefined {
+  const lower = email.toLowerCase();
+  return store.users
+    .list({ top: 100_000 })
+    .find(
+      (u) => u.userPrincipalName.toLowerCase() === lower || (u.mail ?? '').toLowerCase() === lower,
+    );
+}
+
+/** Default display name: "given surname". */
+export function defaultDisplayName(givenName: string, surname: string): string {
+  return `${givenName} ${surname}`.trim();
+}
+
+type Body = Record<string, unknown>;
+
+function field(body: Body, name: string): string {
+  const v = body[name];
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
+  return '';
+}
+
+/** What the HTTP layer should do after a step. */
+export type SelfServiceOutcome =
+  | { kind: 'html'; status: number; html: string }
+  /** The user is created and ready: complete the original sign-in. */
+  | { kind: 'signedIn'; user: User }
+  /** Go back to the normal sign-in page, using `hint` as the login hint. */
+  | { kind: 'signIn'; hint: string };
+
+export interface SelfServiceDeps {
+  store: Store;
+  config: Config;
+  /** Signer for `__el_ss`. */
+  signer: SignedStateSigner<SelfServiceState>;
+  /** Epoch ms. */
+  now: () => number;
+  /** Info-level log sink (the simulated e-mail is logged through it). */
+  log: (message: string) => void;
+}
+
+/** Everything about the page chrome that is the same for every step. */
+export interface SelfServiceBase {
+  actionPath: string;
+  /** The (already verified) `__el_state` token to carry along. */
+  signedState: string;
+  appName: string;
+  continueTo: string;
+  tenantId: string;
+  issuer: string;
+}
+
+function html(status: number, body: string): SelfServiceOutcome {
+  return { kind: 'html', status, html: body };
+}
+
+/**
+ * Run one self-service step for the (verified) authorize state. `body` is the parsed form POST.
+ * The caller has already verified `__el_state` and re-validated client + redirect URI.
+ */
+export function runSelfServiceStep(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  body: Body,
+  loginHint: string,
+): SelfServiceOutcome {
+  const { store, config, signer } = deps;
+  const now = deps.now();
+  const step = field(body, SS_FIELDS.step);
+  const page = (extra?: Partial<SelfServicePageOptions>): SelfServicePageOptions => ({
+    ...base,
+    ...extra,
+  });
+  const failed = (message: string): SelfServiceOutcome =>
+    html(
+      400,
+      renderErrorPage({
+        title: 'Invalid request',
+        message,
+        tenantId: base.tenantId,
+        issuer: base.issuer,
+      }),
+    );
+
+  if (step === 'signin') {
+    return { kind: 'signIn', hint: normalizeEmail(field(body, SS_FIELDS.email)) };
+  }
+
+  // First step: no state yet — ask for the e-mail (prefilled from the entry link / login_hint).
+  if (step === '') {
+    const hint = field(body, SS_FIELDS.email) || loginHint;
+    return html(200, renderSignUpEmail({ ...page(), email: hint }));
+  }
+
+  if (step === 'email') {
+    const typed = field(body, SS_FIELDS.email);
+    const email = normalizeEmail(typed);
+    if (!isPlausibleEmail(email)) {
+      return html(
+        200,
+        renderSignUpEmail({ ...page({ error: 'Enter a valid email address.' }), email: typed }),
+      );
+    }
+    if (findUserByEmail(store, email)) {
+      return html(200, renderSignUpExists({ ...page(), email }));
+    }
+    return issueCode(deps, base, {
+      flow: 'signup',
+      email,
+      exp: now + STATE_TTL_MS,
+    });
+  }
+
+  // Every remaining step needs a valid, unexpired, correctly-signed `__el_ss`.
+  const token = field(body, SS_FIELDS.ss);
+  const state = token ? signer.verify(token) : undefined;
+  if (!state || state.flow !== 'signup' || typeof state.exp !== 'number') {
+    return failed('The sign-up request could not be verified. Please restart sign-in.');
+  }
+  if (now > state.exp) {
+    return failed('This sign-up session has expired. Please restart sign-in.');
+  }
+
+  if (step === 'resend') {
+    if (state.step !== 'code') {
+      return failed('The sign-up request could not be verified. Please restart sign-in.');
+    }
+    return issueCode(deps, base, { flow: 'signup', email: state.email, exp: state.exp });
+  }
+
+  if (step === 'code') {
+    if (state.step !== 'code') {
+      return failed('The sign-up request could not be verified. Please restart sign-in.');
+    }
+    const result = checkCode(state, field(body, SS_FIELDS.code), now);
+    if (result !== 'ok') {
+      const error =
+        result === 'expired'
+          ? 'That code has expired. Select Resend code to get a new one.'
+          : 'That code is incorrect. Select Resend code to get a new one.';
+      return html(200, renderVerifyCode({ ...page({ error, ss: token }), email: state.email }));
+    }
+    // The only place a state becomes `verified`.
+    const verified: SelfServiceState = { ...state, step: 'verified' };
+    return html(
+      200,
+      renderSignUpProfile({
+        ...page({ ss: signer.sign(verified) }),
+        email: state.email,
+        givenName: '',
+        surname: '',
+        displayName: '',
+        askPassword: config.requirePassword,
+      }),
+    );
+  }
+
+  if (step === 'profile') {
+    if (state.step !== 'verified') {
+      return failed('The sign-up request could not be verified. Please restart sign-in.');
+    }
+    const givenName = field(body, SS_FIELDS.given).trim();
+    const surname = field(body, SS_FIELDS.surname).trim();
+    const displayName = field(body, SS_FIELDS.displayName).trim();
+    const password = field(body, SS_FIELDS.password);
+    const confirm = field(body, SS_FIELDS.confirm);
+    const rerender = (error: string): SelfServiceOutcome =>
+      html(
+        200,
+        renderSignUpProfile({
+          ...page({ error, ss: token }),
+          email: state.email,
+          givenName,
+          surname,
+          displayName,
+          askPassword: config.requirePassword,
+        }),
+      );
+    if (!givenName || !surname) return rerender('Enter your given name and surname.');
+    if (config.requirePassword) {
+      const problem = validatePassword(password, confirm);
+      if (problem) return rerender(problem);
+    }
+    // Re-check duplicates: another sign-up may have claimed the address since the first step.
+    if (findUserByEmail(store, state.email)) {
+      return html(200, renderSignUpExists({ ...page(), email: state.email }));
+    }
+    const user = store.users.create({
+      tenantId: config.tenantId,
+      userPrincipalName: state.email,
+      mail: state.email,
+      displayName: displayName || defaultDisplayName(givenName, surname),
+      givenName,
+      surname,
+      accountEnabled: true,
+      ...(config.requirePassword ? { password } : {}),
+    });
+    return { kind: 'signedIn', user };
+  }
+
+  return failed('The sign-up request could not be verified. Please restart sign-in.');
+}
+
+/** Issue a fresh code for `partial`, log the simulated e-mail and render the verify page. */
+function issueCode(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  partial: { flow: SelfServiceFlow; email: string; exp: number },
+): SelfServiceOutcome {
+  const now = deps.now();
+  const code = generateCode();
+  const state: SelfServiceState = {
+    ...partial,
+    step: 'code',
+    codeHash: hashCode(partial.flow, partial.email, code),
+    codeExp: now + CODE_TTL_MS,
+  };
+  deps.log(`[simulated e-mail] verification code for ${partial.email}: ${code}`);
+  return html(
+    200,
+    renderVerifyCode({
+      ...base,
+      ss: deps.signer.sign(state),
+      email: partial.email,
+      code,
+    }),
+  );
+}
