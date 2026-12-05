@@ -421,6 +421,7 @@ function renderSignIn(
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
     selfServiceSignUp: ctx.config.selfServiceSignUp,
+    passwordReset: ctx.config.requirePassword && ctx.config.passwordReset,
   };
   if (ctx.config.requirePassword) {
     sendHtml(
@@ -651,7 +652,12 @@ function handleSelfService(
   signedState: string,
   body: Record<string, unknown>,
 ): void {
-  if (getParam(body, SS_FIELDS.flow) !== 'signup' || !ctx.config.selfServiceSignUp) {
+  // Unknown flows, and flows that are switched off, re-render sign-in with no state change.
+  const flow = getParam(body, SS_FIELDS.flow);
+  const enabled =
+    (flow === 'signup' && ctx.config.selfServiceSignUp) ||
+    (flow === 'reset' && ctx.config.requirePassword && ctx.config.passwordReset);
+  if (flow === undefined || !enabled) {
     renderSignIn(request, reply, ctx, tenant, v);
     return;
   }
@@ -674,6 +680,7 @@ function handleSelfService(
     base,
     body,
     v.loginHint ?? '',
+    flow as 'signup' | 'reset',
   );
   switch (outcome.kind) {
     case 'html':

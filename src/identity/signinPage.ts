@@ -241,6 +241,8 @@ export interface SignInPageOptions {
   extraHiddenFields?: Record<string, string>;
   /** Show "No account? Create one" (self-service sign-up enabled). Off by default: HTML unchanged. */
   selfServiceSignUp?: boolean;
+  /** Show "Forgot password?" on the password form (needs `REQUIRE_PASSWORD` + `PASSWORD_RESET`). */
+  passwordReset?: boolean;
 }
 
 /** Render a record of extra hidden inputs as escaped `<input type="hidden">`s. */
@@ -350,7 +352,13 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
     <label for="el-password">Password</label>
     <input id="el-password" type="password" name="${SIGNIN_FIELDS.password}"
            autocomplete="current-password" />
-    <button class="primary" type="submit">Sign in</button>
+    <button class="primary" type="submit">Sign in</button>${
+      options.passwordReset
+        ? `
+    <p class="altform"><button class="linkbtn" type="submit" name="${SS_FIELDS.flow}" value="reset"
+       formnovalidate data-testid="el-forgot-password">Forgot password?</button></p>`
+        : ''
+    }
   </form>${signUpLink(options, options.username ?? '')}
   ${footer(options.tenantId, options.issuer)}`;
 
@@ -359,7 +367,7 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
     options.appName,
     body,
     undefined,
-    options.selfServiceSignUp ? SS_STYLE : '',
+    options.selfServiceSignUp || options.passwordReset ? SS_STYLE : '',
   );
 }
 
@@ -410,13 +418,15 @@ export interface SelfServicePageOptions {
   issuer: string;
   /** Optional error banner. */
   error?: string | null;
+  /** Which self-service flow the page belongs to. */
+  flow: 'signup' | 'reset';
 }
 
 /** Opening `<form>` + the hidden fields every self-service step carries. */
 function ssFormOpen(o: SelfServicePageOptions, step?: string): string {
   return `<form method="post" action="${escapeHtml(o.actionPath)}">
     <input type="hidden" name="${SIGNIN_FIELDS.state}" value="${escapeHtml(o.signedState)}" />
-    <input type="hidden" name="${SS_FIELDS.flow}" value="signup" />
+    <input type="hidden" name="${SS_FIELDS.flow}" value="${o.flow}" />
     ${o.ss ? `<input type="hidden" name="${SS_FIELDS.ss}" value="${escapeHtml(o.ss)}" />` : ''}
     ${step ? `<input type="hidden" name="${SS_FIELDS.step}" value="${escapeHtml(step)}" />` : ''}`;
 }
@@ -437,11 +447,12 @@ function ssPage(o: SelfServicePageOptions, heading: string, inner: string): stri
   return page(heading, o.appName, body, `${heading} — Entra Local`, SS_STYLE);
 }
 
-/** Sign-up step 1: ask for the e-mail address (prefilled from login_hint). */
-export function renderSignUpEmail(o: SelfServicePageOptions & { email: string }): string {
+/** Step 1 (both flows): ask for the e-mail address (prefilled from login_hint / typed username). */
+export function renderSelfServiceEmail(o: SelfServicePageOptions & { email: string }): string {
+  const reset = o.flow === 'reset';
   return ssPage(
     o,
-    'Create account',
+    reset ? 'Reset password' : 'Create account',
     `${ssSub(o)}
   ${ssError(o)}
   ${ssFormOpen(o, 'email')}
@@ -453,8 +464,30 @@ export function renderSignUpEmail(o: SelfServicePageOptions & { email: string })
   </form>
   ${ssFormOpen(o, 'signin')}
     <input type="hidden" name="${SS_FIELDS.email}" value="${escapeHtml(o.email)}" />
-    <p class="altform">Already have an account?
+    <p class="altform">${reset ? 'Remembered it?' : 'Already have an account?'}
        <button class="linkbtn" type="submit">Sign in</button></p>
+  </form>`,
+  );
+}
+
+export interface NewPasswordOptions extends SelfServicePageOptions {
+  email: string;
+}
+
+/** Password-reset final step: choose a new password (+ confirmation) for the verified account. */
+export function renderNewPassword(o: NewPasswordOptions): string {
+  return ssPage(
+    o,
+    'Reset password',
+    `${ssSub(o)}
+  ${ssError(o)}
+  <p class="readonly">Email verified: <span class="mono">${escapeHtml(o.email)}</span></p>
+  ${ssFormOpen(o, 'password')}
+    <label for="el-newpassword">New password</label>
+    <input id="el-newpassword" type="password" name="${SS_FIELDS.password}" autocomplete="new-password" autofocus />
+    <label for="el-confirm">Confirm new password</label>
+    <input id="el-confirm" type="password" name="${SS_FIELDS.confirm}" autocomplete="new-password" />
+    <button class="primary" type="submit">Reset password</button>
   </form>`,
   );
 }
