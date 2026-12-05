@@ -53,8 +53,8 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
   const assertDirectoryTenant = (): void => {
     if (directory) assertTenantMatches(db, options.tenantId, directory.sourcePath);
   };
-  const applyFile = (): DirectoryApplyResult =>
-    applyDirectory(db, clock, repositories, directory as ResolvedDirectory, seedOptions);
+  const applyFile = (file: ResolvedDirectory): DirectoryApplyResult =>
+    applyDirectory(db, clock, repositories, file, seedOptions);
 
   const seedAll = (): SeedResult => {
     if (!directory) return seed(db, clock, seedOptions);
@@ -62,7 +62,7 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
     return transaction(db, () => {
       assertDirectoryTenant();
       const builtIn = directory.includeBuiltInSeed ? seed(db, clock, seedOptions) : { inserted: 0 };
-      return { inserted: builtIn.inserted + applyFile().created };
+      return { inserted: builtIn.inserted + applyFile(directory).created };
     });
   };
 
@@ -80,7 +80,7 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
         if (directory.includeBuiltInSeed && repositories.tenants.getDefault() === undefined) {
           seed(db, clock, seedOptions);
         }
-        return applyFile();
+        return applyFile(directory);
       });
     },
     assertDirectoryTenant,
