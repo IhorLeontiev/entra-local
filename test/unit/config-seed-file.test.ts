@@ -119,14 +119,15 @@ describe('loadConfig - SEED_FILE', () => {
     }
   });
 
-  it('normalises tenant ids to lower-case (env, config file and directory file)', () => {
-    expect(loadConfig(env({ TENANT_ID: TENANT.toUpperCase() })).tenantId).toBe(TENANT);
-    const cfg = write('config.json', { tenantId: TENANT.toUpperCase() });
-    expect(loadConfig(env({ CONFIG_FILE: cfg })).tenantId).toBe(TENANT);
-    const path = write('t.json', validDir({ tenant: { id: TENANT.toUpperCase() } }));
-    const config = loadConfig(env({ SEED_FILE: path }));
-    expect(config.tenantId).toBe(TENANT);
-    expect(config.issuer).toContain(`/${TENANT}/v2.0`);
+  it('keeps the spelling of an explicit tenant id and compares case-insensitively', () => {
+    const mixed = 'ABCDEF01-aaaa-4bbb-8ccc-0123456789AB';
+    expect(loadConfig(env({ TENANT_ID: mixed })).tenantId).toBe(mixed);
+    const cfg = write('config.json', { tenantId: mixed });
+    expect(loadConfig(env({ CONFIG_FILE: cfg })).tenantId).toBe(mixed);
+    const path = write('t.json', validDir({ tenant: { id: mixed.toLowerCase() } }));
+    // Explicit spelling wins; a file-supplied id is lower-case.
+    expect(loadConfig(env({ SEED_FILE: path, TENANT_ID: mixed })).tenantId).toBe(mixed);
+    expect(loadConfig(env({ SEED_FILE: path })).tenantId).toBe(mixed.toLowerCase());
   });
 
   it('keeps the default tenant when the file has no tenant.id', () => {

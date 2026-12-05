@@ -7,6 +7,7 @@ import addFormatsModule from 'ajv-formats';
 import { describe, expect, it } from 'vitest';
 import {
   DirectoryFileError,
+  findJsonErrorOffset,
   deterministicChildId,
   loadDirectoryFile,
   parseDirectory,
@@ -374,6 +375,20 @@ describe('directory file - validation errors name the JSON path', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('locates JSON syntax errors itself (Node versions omit the position)', () => {
+    const at = (text: string): number | undefined => findJsonErrorOffset(text);
+    expect(at('{"a": 1}')).toBeUndefined();
+    expect(at('[1, 2.5e3, "x\\u00e9", true, null, {}]')).toBeUndefined();
+    expect(at('{"a": 1,}')).toBe(8);
+    expect(at('{"a" 1}')).toBe(5);
+    expect(at('{"a": 1')).toBe(7);
+    expect(at('[1, x]')).toBe(4);
+    expect(at('{"a": "b\nc"}')).toBe(8);
+    expect(at('{} {}')).toBe(3);
+    const lines = ['{', '  "a": 1,', '  "b": nope', '}'].join(String.fromCharCode(10));
+    expect(at(lines)).toBe(lines.indexOf('nope'));
   });
 
   it('reports a clear error for unreadable or invalid files', () => {

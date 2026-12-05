@@ -97,7 +97,14 @@ const s256 = (v: string): string => createHash('sha256').update(v, 'ascii').dige
 /** Account-picker sign-in for `userId` against a public client; returns the authorization code. */
 async function signIn(
   app: FastifyInstance,
-  opts: { clientId: string; redirectUri: string; scope: string; userId: string; verifier: string },
+  opts: {
+    clientId: string;
+    redirectUri: string;
+    scope: string;
+    userId: string;
+    verifier: string;
+    tenant?: string;
+  },
 ): Promise<string> {
   const params = new URLSearchParams({
     client_id: opts.clientId,
@@ -107,7 +114,8 @@ async function signIn(
     code_challenge: s256(opts.verifier),
     code_challenge_method: 'S256',
   });
-  const page = await app.inject({ method: 'GET', url: `${AUTHORIZE_PATH}?${params.toString()}` });
+  const authorizePath = `/${opts.tenant ?? T}/oauth2/v2.0/authorize`;
+  const page = await app.inject({ method: 'GET', url: `${authorizePath}?${params.toString()}` });
   expect(page.statusCode).toBe(200);
   const m = /name="__el_state" value="([^"]*)"/.exec(page.body);
   if (!m) throw new Error('signed state not found');
@@ -117,7 +125,7 @@ async function signIn(
     .replace(/&quot;/g, '"');
   const submit = await app.inject({
     method: 'POST',
-    url: AUTHORIZE_PATH,
+    url: authorizePath,
     headers: FORM_HEADERS,
     payload: form({ __el_state: signedState, __el_user: opts.userId }),
   });
@@ -129,11 +137,11 @@ async function signIn(
 
 async function redeem(
   app: FastifyInstance,
-  opts: { clientId: string; redirectUri: string; code: string; verifier: string },
+  opts: { clientId: string; redirectUri: string; code: string; verifier: string; tenant?: string },
 ) {
   return app.inject({
     method: 'POST',
-    url: TOKEN_PATH,
+    url: `/${opts.tenant ?? T}/oauth2/v2.0/token`,
     headers: FORM_HEADERS,
     payload: form({
       grant_type: 'authorization_code',
@@ -197,6 +205,76 @@ describe('boot with a directory file', () => {
       app.store.db.prepare('SELECT COUNT(*) AS n FROM directory_applied').get() as { n: number }
     ).n;
     expect(n).toBe(0);
+  });
+});
+
+describe('tenant id spelling', () => {
+  const MIXED = 'ABCDEF01-aaaa-4bbb-8ccc-0123456789AB';
+  const override = (tenantId: string): Partial<Config> => ({
+    tenantId,
+    issuer: `http://localhost:8443/${tenantId}/v2.0`,
+  });
+
+  /** Sign in and redeem a token, proving the tenant row, keys and user lookups all agree. */
+  async function proveIssuance(
+    app: FastifyInstance,
+    tenant: string,
+    user: { clientId: string; redirectUri: string; userId: string },
+  ): Promise<void> {
+    const verifier = 'tenant-case-verifier-0123456789-0123456789-0123456789';
+    const code = await signIn(app, {
+      ...user,
+      scope: 'openid profile',
+      verifier,
+      tenant,
+    });
+    const res = await redeem(app, { ...user, code, verifier, tenant });
+    expect(res.statusCode).toBe(200);
+    const claims = decodeJwt((res.json() as { id_token: string }).id_token);
+    expect(claims.tid).toBe(tenant);
+    expect(claims.oid).toBe(user.userId);
+  }
+
+  const builtIn = {
+    clientId: SEED.appSpaId,
+    redirectUri: SEED.spaRedirectUri,
+    userId: SEED.userAliceId,
+  };
+  const fileUser = { clientId: SPA, redirectUri: 'http://localhost:5173/', userId: ADA };
+
+  it.each([MIXED, MIXED.toLowerCase()])(
+    'without SEED_FILE a database created with %s keeps working on restart (unchanged)',
+    async (tenant) => {
+      const dbPath = newDbPath();
+      const first = await boot(dbPath, undefined, override(tenant));
+      await proveIssuance(first, tenant, builtIn);
+      await stop(first);
+      const again = await boot(dbPath, undefined, override(tenant));
+      await proveIssuance(again, tenant, builtIn);
+    },
+  );
+
+  it.each([MIXED, MIXED.toLowerCase()])(
+    'with SEED_FILE a database created with %s keeps working on restart',
+    async (tenant) => {
+      const dir = { ...(example() as object), tenant: { id: MIXED } };
+      const dbPath = newDbPath();
+      const first = await boot(dbPath, dir, override(tenant));
+      await proveIssuance(first, tenant, fileUser);
+      await stop(first);
+      const again = await boot(dbPath, dir, override(tenant));
+      expect(again.store.tenants.count()).toBe(1);
+      await proveIssuance(again, tenant, fileUser);
+    },
+  );
+
+  it('with SEED_FILE refuses a restart whose tenant spelling differs only in case', async () => {
+    const dir = { ...(example() as object), tenant: { id: MIXED } };
+    const dbPath = newDbPath();
+    await stop(await boot(dbPath, dir, override(MIXED)));
+    await expect(boot(dbPath, dir, override(MIXED.toLowerCase()))).rejects.toThrow(
+      /differ only in case.*set TENANT_ID/s,
+    );
   });
 });
 
@@ -302,15 +380,6 @@ describe('start-up failures', () => {
     const app = await boot(dbPath, dir);
     expect(app.store.users.getById(alice.id)).toBeUndefined();
     expect(app.store.users.getById(ADA)!.displayName).toBe('Alice from the file');
-  });
-
-  it('keeps working when TENANT_ID differs only in case on restart', async () => {
-    const dbPath = newDbPath();
-    const upper = TEST_TENANT_ID.toUpperCase();
-    await stop(await boot(dbPath, example(), { tenantId: upper.toLowerCase() }));
-    const again = await boot(dbPath, example(), { tenantId: upper.toLowerCase() });
-    expect(again.store.tenants.count()).toBe(1);
-    expect(again.store.users.count()).toBe(2);
   });
 
   it('exits with code 1 and the conflict message when the file cannot be applied', async () => {
@@ -547,13 +616,13 @@ describe('protocol flows against file-declared apps', () => {
           grant_type: 'client_credentials',
           client_id: DAEMON,
           client_secret: secret,
-          scope: 'api://example-api/.default',
+          scope: `${API}/.default`,
         }),
       });
     const ok = await request('example-dev-secret-not-for-production');
     expect(ok.statusCode).toBe(200);
     const claims = decodeJwt((ok.json() as { access_token: string }).access_token);
-    expect(claims.aud).toBe('api://example-api');
+    expect(claims.aud).toBe(API);
     expect(claims.roles).toEqual(['Jobs.Run']);
     expect(claims.azp).toBe(DAEMON);
 
