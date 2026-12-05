@@ -1,7 +1,9 @@
-import type { ResolvedDirectory } from '../config/directoryFile.js';
+import { resolveTenantDomain, type ResolvedDirectory } from '../config/directoryFile.js';
+import type { CustomAttributeValue, UserIdentity } from './types.js';
 import type { Database } from './db.js';
 import { transaction } from './db.js';
 import { verifySecret } from './hashing.js';
+import { deleteGrants, deleteUserCascade } from './userDeletion.js';
 import type { Repositories } from './repositories/index.js';
 import type { Clock, Row } from './util.js';
 import { optStr, reqStr } from './util.js';
@@ -61,6 +63,25 @@ export interface ApplyDirectoryOptions {
 }
 
 type Kind = 'user' | 'group' | 'app';
+
+/** Order-independent equality of two attribute maps. */
+function sameAttributes(
+  a: Record<string, CustomAttributeValue>,
+  b: Record<string, CustomAttributeValue>,
+): boolean {
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]);
+}
+
+/** Order-independent, case-insensitive equality of two identity lists. */
+function sameIdentities(a: readonly UserIdentity[], b: readonly UserIdentity[]): boolean {
+  const key = (i: UserIdentity): string =>
+    [i.signInType, i.issuer.toLowerCase(), i.issuerAssignedId.toLowerCase()].join('\u0000');
+  const ka = a.map(key).sort();
+  const kb = b.map(key).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
+}
 
 const emptyCounts = (): DirectoryKindCounts => ({ created: 0, updated: 0, adopted: 0, pruned: 0 });
 
@@ -155,17 +176,9 @@ function run(
 
   // authorization_codes / refresh_tokens / device_codes reference users and apps without
   // ON DELETE CASCADE; sessions, memberships and app children cascade.
-  const deleteGrants = (column: 'user_id' | 'app_id', id: string): void => {
-    for (const table of ['authorization_codes', 'refresh_tokens', 'device_codes']) {
-      db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id);
-    }
-  };
-  const deleteUserRow = (id: string): boolean => {
-    deleteGrants('user_id', id);
-    return repos.users.delete(id);
-  };
+  const deleteUserRow = (id: string): boolean => deleteUserCascade(db, repos, id);
   const deleteAppRow = (id: string): boolean => {
-    deleteGrants('app_id', id);
+    deleteGrants(db, 'app_id', id);
     return repos.apps.delete(id);
   };
 
@@ -244,6 +257,48 @@ function run(
       );
     }
   }
+  // Declared users' identities are made equal to the file. Identities that change are dropped
+  // here (so an identity may move between two declared users) and re-added in the users loop.
+  const tenantDomain = resolveTenantDomain(directory, tenantId);
+  const wantedIdentities = new Map<string, UserIdentity[]>(
+    directory.users.map((u) => [
+      u.id,
+      u.identities.map((i) => ({
+        signInType: i.signInType,
+        issuer: i.issuer ?? tenantDomain,
+        issuerAssignedId: i.issuerAssignedId,
+      })),
+    ]),
+  );
+  // Identities that omit the issuer may only have collided with explicit ones once the tenant
+  // domain is known (parse cannot tell when neither tenant.domain nor tenant.id is in the file).
+  const seenIdentities = new Map<string, string>();
+  for (const [userId, list] of wantedIdentities) {
+    for (const i of list) {
+      const key = `${i.issuer.toLowerCase()}\u0000${i.issuerAssignedId.toLowerCase()}`;
+      const other = seenIdentities.get(key);
+      if (other !== undefined) {
+        throw new DirectoryConflictError(
+          `Cannot apply directory file ${src}: identity '${i.issuerAssignedId}' (issuer ${i.issuer}) is ` +
+            (other === userId
+              ? `declared twice for user ${userId}`
+              : `declared for users ${other} and ${userId}`) +
+            `. Fix: make the identities distinct, or set ` +
+            `tenant.domain so the default issuer is explicit.`,
+        );
+      }
+      seenIdentities.set(key, userId);
+    }
+  }
+  const identitiesChanged = new Set<string>();
+  for (const u of directory.users) {
+    const wanted = wantedIdentities.get(u.id)!;
+    const have = repos.users.getById(u.id) ? repos.users.listIdentities(u.id) : [];
+    if (!sameIdentities(have, wanted)) {
+      identitiesChanged.add(u.id);
+      if (have.length > 0) repos.users.replaceIdentities(u.id, []);
+    }
+  }
   const staleChildren = new Set<string>(); // appIds whose children were dropped here
   for (const a of directory.apps) {
     if (!repos.apps.getByAppId(a.appId)) continue;
@@ -274,6 +329,7 @@ function run(
     }
 
     const existing = repos.users.getById(u.id);
+    let changed = false; // fields, password or identities were rewritten
     if (!existing) {
       repos.users.create({
         id: u.id,
@@ -285,6 +341,7 @@ function run(
         mail: u.mail,
         password: u.password ?? null,
         accountEnabled: u.accountEnabled,
+        customAttributes: u.customAttributes,
       });
       result.users.created++;
     } else {
@@ -295,7 +352,8 @@ function run(
         existing.givenName !== u.givenName ||
         existing.surname !== u.surname ||
         existing.mail !== u.mail ||
-        existing.accountEnabled !== u.accountEnabled;
+        existing.accountEnabled !== u.accountEnabled ||
+        !sameAttributes(existing.customAttributes, u.customAttributes);
       const passwordChanged =
         u.password !== undefined && !repos.users.verifyPassword(u.id, u.password);
       if (fieldsChanged || passwordChanged) {
@@ -306,11 +364,32 @@ function run(
           surname: u.surname,
           mail: u.mail,
           accountEnabled: u.accountEnabled,
+          customAttributes: u.customAttributes,
           ...(passwordChanged ? { password: u.password } : {}),
         });
-        if (trackedUsers.has(u.id)) result.users.updated++;
+        changed = true;
       }
     }
+
+    if (identitiesChanged.has(u.id)) {
+      const wanted = wantedIdentities.get(u.id)!;
+      // A non-file user holding a declared identity is replaced, like a natural-key (UPN) clash.
+      for (const ident of wanted) {
+        const holder = repos.users.findByIdentity(ident.issuer, ident.issuerAssignedId);
+        if (holder && holder.id !== u.id && !declaredUsers.has(holder.id)) {
+          deleteUserRow(holder.id);
+          result.replaced.push({
+            kind: 'user',
+            key: ident.issuerAssignedId,
+            oldId: holder.id,
+            newId: u.id,
+          });
+        }
+      }
+      repos.users.replaceIdentities(u.id, wanted);
+      changed = true;
+    }
+    if (existing && changed && trackedUsers.has(u.id)) result.users.updated++;
     track.run('user', u.id, now);
   }
 

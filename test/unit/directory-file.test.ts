@@ -470,6 +470,22 @@ describe('directory file - JSON Schema agrees with zod', () => {
     ['scopes without appIdUri', mutate((d) => delete d.apps[0].appIdUri)],
     ['unknown optionalClaims key', mutate((d) => (d.apps[0].optionalClaims.saml = []))],
     ['bad secret expiry', mutate((d) => (d.apps[3].secrets[0].expiresAt = 'tomorrow'))],
+    ['customAttributes without extensionAppId', mutate((d) => delete d.extensionAppId)],
+    ['bad extensionAppId', mutate((d) => (d.extensionAppId = 'x'))],
+    ['bad custom attribute dataType', mutate((d) => (d.customAttributes[0].dataType = 'float'))],
+    ['unknown custom attribute key', mutate((d) => (d.customAttributes[0].nope = 1))],
+    ['bad custom attribute name', mutate((d) => (d.customAttributes[0].name = '1x'))],
+    ['bad identity signInType', mutate((d) => (d.users[0].identities[0].signInType = 'federated'))],
+    [
+      'identity without issuerAssignedId',
+      mutate((d) => delete d.users[0].identities[0].issuerAssignedId),
+    ],
+    ['unknown identity key', mutate((d) => (d.users[0].identities[0].nope = 1))],
+    ['non-scalar user custom attribute', mutate((d) => (d.users[0].customAttributes.Company = {}))],
+    ['unknown user flow key', mutate((d) => (d.userFlows[0].nope = 1))],
+    ['user flow without displayName', mutate((d) => delete d.userFlows[0].displayName)],
+    ['bad user flow application id', mutate((d) => (d.userFlows[0].applications[0] = 'x'))],
+    ['unknown tenant key', mutate((d) => (d.tenant.nope = 1))],
   ];
 
   it.each(cases)('rejects in both: %s', (_name, doc) => {

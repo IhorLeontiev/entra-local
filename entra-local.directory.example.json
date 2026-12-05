@@ -4,8 +4,23 @@
   "includeBuiltInSeed": false,
   "tenant": {
     "id": "11111111-1111-1111-1111-111111111111",
-    "displayName": "Example Tenant"
+    "displayName": "Example Tenant",
+    "domain": "example.onmicrosoft.com"
   },
+  "extensionAppId": "dddddddd-1111-0000-0000-000000000001",
+  "customAttributes": [
+    { "name": "Company", "dataType": "string" },
+    { "name": "LoyaltyPoints", "dataType": "int64" },
+    { "name": "AcceptedTerms", "dataType": "boolean" }
+  ],
+  "userFlows": [
+    {
+      "id": "signup-signin",
+      "displayName": "Sign up and sign in",
+      "applications": ["cccccccc-1111-0000-0000-000000000002"],
+      "attributes": ["givenName", "surname", "Company", "AcceptedTerms"]
+    }
+  ],
   "users": [
     {
       "id": "aaaaaaaa-1111-0000-0000-000000000001",
@@ -14,7 +29,16 @@
       "displayName": "Ada Lovelace",
       "givenName": "Ada",
       "surname": "Lovelace",
-      "password": "Password1!"
+      "password": "Password1!",
+      "identities": [
+        { "signInType": "emailAddress", "issuerAssignedId": "ada@example.dev" },
+        { "signInType": "userName", "issuerAssignedId": "ada" }
+      ],
+      "customAttributes": {
+        "Company": "Analytical Engines",
+        "LoyaltyPoints": 42,
+        "AcceptedTerms": true
+      }
     },
     {
       "id": "aaaaaaaa-1111-0000-0000-000000000002",

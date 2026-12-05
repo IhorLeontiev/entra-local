@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest, RouteHandlerMethod } from 'fastify';
 import type { Config } from '../config/schema.js';
 import { extractBearer } from '../identity/bearer.js';
+import { extensionName } from '../identity/userFlows.js';
 import { graphMetadataContextUrl, graphPublicUrl } from '../http/pathmap.js';
 import type { Group, User } from '../store/types.js';
 import type { Store } from '../store/store.js';
@@ -43,6 +44,10 @@ interface GraphUser {
   givenName: string | null;
   surname: string | null;
   accountEnabled: boolean;
+  /** Only when `$select` names `identities`. */
+  identities?: { signInType: string; issuer: string; issuerAssignedId: string }[];
+  /** `extension_<appId>_<Name>` values, only when `$select` names them. */
+  [extension: `extension_${string}`]: string | boolean | number;
 }
 
 /** Graph `microsoft.graph.group` subset returned by this emulator. */
@@ -78,6 +83,19 @@ function sendGraphError(
     .code(status)
     .type('application/json')
     .send({ error: { code, message } } satisfies GraphErrorBody);
+}
+
+/** The lower-cased property names a request's `$select` names. */
+function selectedProperties(request: FastifyRequest): Set<string> {
+  const raw = firstValue(
+    (request.query as Record<string, string | string[] | undefined>)['$select'],
+  );
+  return new Set(
+    (raw ?? '')
+      .split(',')
+      .map((p) => p.trim().toLowerCase())
+      .filter((p) => p !== ''),
+  );
 }
 
 /** Map a store user to the curated Graph user shape (optionally with the `$entity` context). */
@@ -206,6 +224,23 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
     return result.claims;
   }
 
+  /**
+   * Graph shape of `user` for this request: the fixed default shape, plus `identities` and
+   * `extension_*` properties only when `$select` names them.
+   */
+  function userShape(request: FastifyRequest, user: User, context?: string): GraphUser {
+    const out = toGraphUser(user, context);
+    const select = selectedProperties(request);
+    if (select.has('identities')) out.identities = store.users.listIdentities(user.id);
+    for (const [name, value] of Object.entries(user.customAttributes)) {
+      const wire = extensionName(config, name);
+      if (wire !== undefined && select.has(wire.toLowerCase())) {
+        out[wire as `extension_${string}`] = value;
+      }
+    }
+    return out;
+  }
+
   return {
     async me(request, reply) {
       const claims = await authenticate(request, reply);
@@ -227,7 +262,7 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
       void reply
         .code(200)
         .type('application/json')
-        .send(toGraphUser(user, odataContext(config, 'users/$entity')));
+        .send(userShape(request, user, odataContext(config, 'users/$entity')));
     },
 
     async meMemberOf(request, reply) {
@@ -256,7 +291,7 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
       const claims = await authenticate(request, reply);
       if (!claims) return;
       sendCollection(request, reply, config, 'users', store.users.count(), (skip, top) =>
-        store.users.list({ skip, top }).map((u) => toGraphUser(u)),
+        store.users.list({ skip, top }).map((u) => userShape(request, u)),
       );
     },
 
@@ -277,7 +312,7 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
       void reply
         .code(200)
         .type('application/json')
-        .send(toGraphUser(user, odataContext(config, 'users/$entity')));
+        .send(userShape(request, user, odataContext(config, 'users/$entity')));
     },
 
     async getUserMemberOf(request, reply) {
@@ -343,7 +378,7 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
       }
       const members = store.groups.listMembers(id);
       sendCollection(request, reply, config, 'directoryObjects', members.length, (skip, top) =>
-        members.slice(skip, skip + top).map((u) => toGraphUser(u)),
+        members.slice(skip, skip + top).map((u) => userShape(request, u)),
       );
     },
   };

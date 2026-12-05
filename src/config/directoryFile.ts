@@ -3,10 +3,17 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import {
   GROUP_MEMBERSHIP_CLAIMS_VALUES,
+  type CustomAttributeValue,
   type GroupMembershipClaims,
   type OptionalClaim,
 } from '../store/types.js';
 import { isSupportedOptionalClaim } from '../tokens/tokenConfig.js';
+import {
+  BUILT_IN_ATTRIBUTES,
+  CUSTOM_ATTRIBUTE_DATA_TYPES,
+  isValueOfType,
+  type CustomAttributeDataType,
+} from './customAttributes.js';
 import { GUID_RE } from './schema.js';
 
 /**
@@ -50,6 +57,32 @@ const zOptionalClaim = z
   })
   .strict();
 
+const zCustomAttributeDecl = z
+  .object({
+    name: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must start with a letter and use letters, digits or _'),
+    dataType: z.enum(CUSTOM_ATTRIBUTE_DATA_TYPES),
+  })
+  .strict();
+
+const zIdentity = z
+  .object({
+    signInType: z.enum(['emailAddress', 'userName']),
+    issuer: z.string().min(1).optional(),
+    issuerAssignedId: z.string().min(1),
+  })
+  .strict();
+
+const zUserFlow = z
+  .object({
+    id: z.string().min(1).optional(),
+    displayName: z.string().min(1),
+    applications: z.array(zGuid).default([]),
+    attributes: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
+
 const zUser = z
   .object({
     id: zGuid,
@@ -60,6 +93,10 @@ const zUser = z
     surname: z.string().optional(),
     password: z.string().min(1).optional(),
     accountEnabled: z.boolean().optional(),
+    identities: z.array(zIdentity).default([]),
+    customAttributes: z
+      .record(z.string(), z.union([z.string(), z.boolean(), z.number()]))
+      .default({}),
   })
   .strict();
 
@@ -148,9 +185,16 @@ export const DirectoryFileSchema = z
     version: z.literal(DIRECTORY_FILE_VERSION),
     includeBuiltInSeed: z.boolean().default(false),
     tenant: z
-      .object({ id: zGuid.optional(), displayName: z.string().min(1).optional() })
+      .object({
+        id: zGuid.optional(),
+        displayName: z.string().min(1).optional(),
+        domain: z.string().min(1).optional(),
+      })
       .strict()
       .default({}),
+    extensionAppId: zGuid.optional(),
+    customAttributes: z.array(zCustomAttributeDecl).default([]),
+    userFlows: z.array(zUserFlow).default([]),
     users: z.array(zUser).default([]),
     groups: z.array(zGroup).default([]),
     apps: z.array(zApp).default([]),
@@ -171,6 +215,13 @@ export interface ResolvedUser {
   /** Plaintext dev password; `undefined` keeps any existing hash. */
   password: string | undefined;
   accountEnabled: boolean;
+  /** Sign-in identities; an omitted `issuer` is the tenant domain (resolved when applied). */
+  identities: {
+    signInType: 'emailAddress' | 'userName';
+    issuer: string | null;
+    issuerAssignedId: string;
+  }[];
+  customAttributes: Record<string, CustomAttributeValue>;
 }
 
 export interface ResolvedGroup {
@@ -215,16 +266,50 @@ export interface ResolvedApp {
   groupOverageLimit: number | null;
 }
 
+/** An attribute a user flow collects, with its declared type (built-ins are `string`). */
+export interface ResolvedFlowAttribute {
+  name: string;
+  dataType: CustomAttributeDataType;
+  /** `true` for a declared custom attribute, `false` for givenName / surname / displayName. */
+  custom: boolean;
+}
+
+export interface ResolvedUserFlow {
+  id: string;
+  displayName: string;
+  /** Lower-cased app ids (each app is in at most one flow). */
+  applications: string[];
+  /** All required; the e-mail address is implicit and not listed. */
+  attributes: ResolvedFlowAttribute[];
+}
+
+export interface ResolvedCustomAttribute {
+  name: string;
+  dataType: CustomAttributeDataType;
+}
+
 export interface ResolvedDirectory {
   /** Absolute path the file was read from (informational). */
   sourcePath: string;
   includeBuiltInSeed: boolean;
-  tenant: { id?: string; displayName?: string };
+  tenant: { id?: string; displayName?: string; domain?: string };
+  /** Lower-cased app id that owns the custom attributes (`extension_<id>_<Name>`). */
+  extensionAppId: string | null;
+  customAttributes: ResolvedCustomAttribute[];
+  userFlows: ResolvedUserFlow[];
   users: ResolvedUser[];
   groups: ResolvedGroup[];
   apps: ResolvedApp[];
   /** Non-fatal findings (for example unsupported optional claim names). */
   warnings: string[];
+}
+
+/** The tenant's domain: `tenant.domain` from the file, else `<tenantId>.onmicrosoft.com`. */
+export function resolveTenantDomain(
+  directory: Pick<ResolvedDirectory, 'tenant'> | undefined,
+  tenantId: string,
+): string {
+  return directory?.tenant.domain ?? `${tenantId}.onmicrosoft.com`;
 }
 
 // --- deterministic ids ---------------------------------------------------------------------------
@@ -280,7 +365,34 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     issues.push({ path, message });
   };
 
-  // Users
+  // Custom attribute declarations
+  const extensionAppId = file.extensionAppId?.toLowerCase() ?? null;
+  if (file.customAttributes.length > 0 && extensionAppId === null) {
+    add('extensionAppId', 'is required when customAttributes are declared');
+  }
+  const builtIns = new Set<string>(BUILT_IN_ATTRIBUTES.map((n) => n.toLowerCase()));
+  const customByName = new Map<string, CustomAttributeDataType>();
+  const customNames = new Set<string>();
+  const customAttributes: ResolvedCustomAttribute[] = file.customAttributes.map((c, i) => {
+    const key = c.name.toLowerCase();
+    const path = `customAttributes[${i}].name`;
+    if (builtIns.has(key)) add(path, `'${c.name}' is a built-in attribute`);
+    if (customNames.has(key)) add(path, `duplicate custom attribute '${c.name}'`);
+    customNames.add(key);
+    customByName.set(c.name, c.dataType);
+    return { name: c.name, dataType: c.dataType };
+  });
+
+  // Users. An identity without an issuer uses the tenant domain; when neither tenant.domain nor
+  // tenant.id is in the file the default depends on the configured tenant id, which only the apply
+  // step knows (it re-checks uniqueness then), so a placeholder that no explicit issuer can equal
+  // stands in here.
+  const defaultIssuer =
+    file.tenant.domain ??
+    (file.tenant.id !== undefined
+      ? `${file.tenant.id.toLowerCase()}.onmicrosoft.com`
+      : '\u0000default-issuer');
+  const identityKeys = new Set<string>();
   const userIds = new Set<string>();
   const upns = new Set<string>();
   const users: ResolvedUser[] = file.users.map((u, i) => {
@@ -292,6 +404,24 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       add(`users[${i}].userPrincipalName`, `duplicate userPrincipalName '${u.userPrincipalName}'`);
     }
     upns.add(upn);
+
+    u.identities.forEach((ident, j) => {
+      const key = `${(ident.issuer ?? defaultIssuer).toLowerCase()}\u0000${ident.issuerAssignedId.toLowerCase()}`;
+      if (identityKeys.has(key)) {
+        add(
+          `users[${i}].identities[${j}]`,
+          `duplicate identity '${ident.issuerAssignedId}' (issuer + issuerAssignedId must be unique)`,
+        );
+      }
+      identityKeys.add(key);
+    });
+    for (const [name, value] of Object.entries(u.customAttributes)) {
+      const path = `users[${i}].customAttributes.${name}`;
+      const type = customByName.get(name);
+      if (type === undefined) add(path, `'${name}' is not a declared custom attribute`);
+      else if (!isValueOfType(type, value)) add(path, `must be a valid ${type} value`);
+    }
+
     return {
       id,
       userPrincipalName: u.userPrincipalName,
@@ -301,7 +431,28 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       surname: u.surname ?? null,
       password: u.password,
       accountEnabled: u.accountEnabled ?? true,
+      identities: u.identities.map((ident) => ({
+        signInType: ident.signInType,
+        issuer: ident.issuer ?? null,
+        issuerAssignedId: ident.issuerAssignedId,
+      })),
+      customAttributes: u.customAttributes,
     };
+  });
+
+  // An identity must not equal another user's UPN: sign-in resolves the UPN first, so it would
+  // never be reachable.
+  const upnOwner = new Map(users.map((u, i) => [u.userPrincipalName.toLowerCase(), i]));
+  file.users.forEach((u, i) => {
+    u.identities.forEach((ident, j) => {
+      const owner = upnOwner.get(ident.issuerAssignedId.toLowerCase());
+      if (owner !== undefined && owner !== i) {
+        add(
+          `users[${i}].identities[${j}].issuerAssignedId`,
+          `'${ident.issuerAssignedId}' is the userPrincipalName of users[${owner}]`,
+        );
+      }
+    });
   });
 
   // Groups
@@ -447,6 +598,48 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     };
   });
 
+  // User flows (reference apps, so after them)
+  const flowIds = new Set<string>();
+  const appFlow = new Map<string, string>();
+  const userFlows: ResolvedUserFlow[] = file.userFlows.map((f, i) => {
+    const base = `userFlows[${i}]`;
+    const id = f.id ?? f.displayName;
+    if (flowIds.has(id.toLowerCase())) add(`${base}.id`, `duplicate user flow id '${id}'`);
+    flowIds.add(id.toLowerCase());
+    const applications = f.applications.map((raw, j) => {
+      const appId = raw.toLowerCase();
+      const path = `${base}.applications[${j}]`;
+      if (!appIds.has(appId)) add(path, `unknown app id '${appId}' (not declared in apps)`);
+      const other = appFlow.get(appId);
+      if (other !== undefined) {
+        add(
+          path,
+          `app '${appId}' is already in user flow '${other}' (an app is in at most one flow)`,
+        );
+      }
+      appFlow.set(appId, id);
+      return appId;
+    });
+    const seen = new Set<string>();
+    const attributes = f.attributes.flatMap((name, j): ResolvedFlowAttribute[] => {
+      const path = `${base}.attributes[${j}]`;
+      const lower = name.toLowerCase();
+      if (seen.has(lower)) add(path, `duplicate attribute '${name}'`);
+      seen.add(lower);
+      const builtIn = BUILT_IN_ATTRIBUTES.find((b) => b.toLowerCase() === lower);
+      if (builtIn !== undefined) return [{ name: builtIn, dataType: 'string', custom: false }];
+      const custom = customAttributes.find((c) => c.name.toLowerCase() === lower);
+      if (custom !== undefined)
+        return [{ name: custom.name, dataType: custom.dataType, custom: true }];
+      add(
+        path,
+        `unknown attribute '${name}' (use givenName, surname, displayName or a declared custom attribute)`,
+      );
+      return [];
+    });
+    return { id, displayName: f.displayName, applications, attributes };
+  });
+
   if (issues.length > 0) throw new DirectoryFileError(issues);
 
   return {
@@ -455,7 +648,11 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     tenant: {
       ...(file.tenant.id !== undefined ? { id: file.tenant.id.toLowerCase() } : {}),
       ...(file.tenant.displayName !== undefined ? { displayName: file.tenant.displayName } : {}),
+      ...(file.tenant.domain !== undefined ? { domain: file.tenant.domain } : {}),
     },
+    extensionAppId,
+    customAttributes,
+    userFlows,
     users,
     groups,
     apps,
