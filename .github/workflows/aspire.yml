@@ -58,4 +58,25 @@ jobs:
 
       - name: Test
         working-directory: integrations/aspire
+        env:
+          # Pin the runtime (the runner also has Podman) and keep DCP's logs so a container that never gets
+          # healthy can be diagnosed from the uploaded artifact.
+          ASPIRE_CONTAINER_RUNTIME: docker
+          DCP_DIAGNOSTICS_LOG_LEVEL: debug
+          DCP_DIAGNOSTICS_LOG_FOLDER: ${{ runner.temp }}/dcp-logs
         run: dotnet test EntraLocal.Aspire.slnx --no-build -p:MiwVersion=${{ matrix.miw }}
+
+      - name: Container state on failure
+        if: failure()
+        run: |
+          docker ps -a
+          for c in $(docker ps -aq); do echo "=== $c"; docker logs --tail 50 "$c" 2>&1; done
+          podman ps -a 2>&1 || true
+
+      - name: Upload DCP logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dcp-logs-${{ matrix.miw }}
+          path: ${{ runner.temp }}/dcp-logs
+          if-no-files-found: ignore
