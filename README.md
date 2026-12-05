@@ -345,6 +345,29 @@ origin. Clients must trust it or relax verification **in dev only**:
   Never disable verification for anything but local development.
 - **Bring your own cert:** set `TLS_CERT` + `TLS_KEY` to use a custom pair (both or neither).
 
+### Declarative directory file
+
+Define your own tenant, users, groups and app registrations (fixed ids, scopes, app roles, secrets,
+redirect URIs, optional claims) in one JSON file and have the emulator apply it on every start:
+
+```bash
+SEED_FILE=./directory.json pnpm start      # or "seedFile" in entra-local.config.json
+```
+
+```bash
+# Docker: mount the file and point SEED_FILE at it
+docker run -p 8443:8443 -v entra-local-data:/app/data \
+  -v ./directory.json:/app/seed/directory.json:ro \
+  -e SEED_FILE=/app/seed/directory.json \
+  ghcr.io/cmaneu/entra-local
+```
+
+The file is authoritative for what it declares, entities removed from it are pruned, and entities created
+in the portal or by sign-up are left alone. Without `SEED_FILE` nothing changes. The file holds
+**plaintext dev credentials**, so use dev values only. Format, semantics and a JSON Schema:
+[docs/directory-file.md](docs/directory-file.md) and
+[`entra-local.directory.example.json`](entra-local.directory.example.json).
+
 ### Point MSAL at the emulator
 
 ```jsonc

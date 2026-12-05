@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ResolvedDirectory } from './directoryFile.js';
 
 /** RFC 4122 GUID (any version), case-insensitive. */
 export const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -82,6 +83,7 @@ export const RawConfigSchema = z
     tlsCertDir: z.string().min(1),
     requirePassword: zBool,
     seedOnStart: zBool.optional(),
+    seedFile: z.string().min(1).optional(),
     tokenLifetimeAuthCode: zInt(1),
     tokenLifetimeId: zInt(1),
     tokenLifetimeAccess: zInt(1),
@@ -148,6 +150,10 @@ export interface Config {
   };
   readonly requirePassword: boolean;
   readonly seedOnStart?: boolean;
+  /** Absolute path of the declarative directory file (`SEED_FILE`), when configured. */
+  readonly seedFile?: string;
+  /** The validated, normalized directory file (present iff `seedFile` is set). */
+  readonly directory?: ResolvedDirectory;
   readonly tokenLifetimes: {
     readonly authCode: number;
     readonly idToken: number;
@@ -165,7 +171,7 @@ export interface Config {
 }
 
 /** Assemble + freeze the public Config from a validated raw config, deriving issuer/origins. */
-export function assembleConfig(raw: RawConfig): Config {
+export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): Config {
   const scheme: 'https' | 'http' = raw.tlsEnabled ? 'https' : 'http';
 
   // Per-surface origin precedence: explicit per-surface override > legacy PUBLIC_ORIGIN
@@ -203,6 +209,8 @@ export function assembleConfig(raw: RawConfig): Config {
     }),
     requirePassword: raw.requirePassword,
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
+    ...(raw.seedFile !== undefined ? { seedFile: raw.seedFile } : {}),
+    ...(directory !== undefined ? { directory } : {}),
     tokenLifetimes: Object.freeze({
       authCode: raw.tokenLifetimeAuthCode,
       idToken: raw.tokenLifetimeId,

@@ -1,0 +1,336 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/cmaneu/entra-local/schemas/directory.v1.schema.json",
+  "title": "Entra Local directory file (version 1)",
+  "description": "Declarative directory applied by Entra Local on start (SEED_FILE). The file holds plaintext dev credentials (user passwords, app secret values): only put development values in it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "includeBuiltInSeed": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also seed the built-in demo directory when the database is empty."
+    },
+    "tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid",
+          "description": "Tenant id. Used when TENANT_ID / config tenantId are unset; a mismatch is an error."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "users": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/user"
+      }
+    },
+    "groups": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/group"
+      }
+    },
+    "apps": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/app"
+      }
+    }
+  },
+  "definitions": {
+    "guid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "userPrincipalName", "displayName"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid",
+          "description": "User object id (oid claim)."
+        },
+        "userPrincipalName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mail": {
+          "type": "string",
+          "format": "email"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "givenName": {
+          "type": "string"
+        },
+        "surname": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plaintext dev password. Omit to keep the existing password."
+        },
+        "accountEnabled": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "displayName"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "members": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/definitions/guid"
+          },
+          "description": "Ids of users declared in this file."
+        }
+      }
+    },
+    "secret": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["displayName"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid",
+          "description": "Defaults to a GUID derived from SHA-256 of appId:secret:displayName (never from the value)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Plaintext dev secret. Omit to keep the existing secret."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "redirectUri": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri", "type"],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:",
+          "description": "Absolute URI. Custom schemes such as myapp://auth are allowed."
+        },
+        "type": {
+          "enum": ["spa", "web", "native"]
+        }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid",
+          "description": "Defaults to a GUID derived from SHA-256 of appId:scope:value."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adminConsentDisplayName": {
+          "type": "string"
+        },
+        "isEnabled": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "appRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "displayName", "allowedMemberTypes"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/guid",
+          "description": "Defaults to a GUID derived from SHA-256 of appId:role:value."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowedMemberTypes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": ["User", "Application"]
+          }
+        },
+        "isEnabled": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "optionalClaim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "essential": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": ["string", "null"]
+        },
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["appId", "displayName"],
+      "properties": {
+        "appId": {
+          "$ref": "#/definitions/guid",
+          "description": "Application (client) id."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "isConfidential": {
+          "type": "boolean",
+          "default": false
+        },
+        "appIdUri": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required when the app declares scopes."
+        },
+        "secrets": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/secret"
+          }
+        },
+        "redirectUris": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/redirectUri"
+          }
+        },
+        "scopes": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/scope"
+          }
+        },
+        "appRoles": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/appRole"
+          }
+        },
+        "optionalClaims": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idToken": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/optionalClaim"
+              }
+            },
+            "accessToken": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "$ref": "#/definitions/optionalClaim"
+              }
+            }
+          }
+        },
+        "groupMembershipClaims": {
+          "enum": ["None", "SecurityGroup", "DirectoryRole", "ApplicationGroup", "All"],
+          "default": "None"
+        },
+        "groupOverageLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestedAccessTokenVersion": {
+          "const": 2
+        }
+      },
+      "if": {
+        "required": ["scopes"],
+        "properties": {
+          "scopes": {
+            "minItems": 1
+          }
+        }
+      },
+      "then": {
+        "required": ["appIdUri"]
+      }
+    }
+  }
+}
