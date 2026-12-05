@@ -119,12 +119,15 @@ assume Iterations 1-2 are ✅ (every documented endpoint and config option exist
 | 23 | API, configuration & troubleshooting reference | Endpoint reference, config/env reference, claims reference, cert-trust troubleshooting, security disclaimer | – | 1, 4, 5, 6, 9, 10, 11, 15 | ⬜ |
 
 ## Iteration 5 — External ID parity & tooling
-**Outcome:** projects can describe their own directory declaratively and reproducibly, and the
-emulator grows the tooling needed to stand in for a real tenant in local development.
+**Outcome:** projects describe their own directory declaratively and reproducibly, and the emulator
+covers the Entra External ID (CIAM) journeys needed to stand in for a real tenant in local development.
+Feature numbers in this iteration are placeholders until upstream issues exist.
 
 | # | Feature | Description | UI | Dependencies | Status |
 |---|---------|-------------|----|--------------|--------|
 | 29 | Declarative directory file | `SEED_FILE` JSON file (`version: 1`, JSON Schema shipped) declaring tenant, users, groups and app registrations with fixed ids, scopes, app roles, secrets, redirect URIs and optional claims; applied on start and on admin seed/reset, with tracking so entities removed from the file are pruned. Spec number is a placeholder. | – | 2, 11 | ✅ |
+| 30 | Self-service sign-up | `SELF_SERVICE_SIGNUP`: "No account? Create one" + `prompt=create`; e-mail → simulated 6-digit code → profile (+ password) → signed in; default off | ✓ | 6, 16 | ✅ |
+| 31 | Password reset | `PASSWORD_RESET` (with `REQUIRE_PASSWORD`): "Forgot password?" → e-mail → simulated code → new password → signed in; default off; dev-only account-takeover warning | ✓ | 16, 30 | ✅ |
 
 ## Deferred
 | Feature | Rationale |
