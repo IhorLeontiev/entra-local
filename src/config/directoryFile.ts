@@ -462,12 +462,119 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
   };
 }
 
-/** " at line L, column C" for a JSON.parse error, derived from its position; never file content. */
+/**
+ * Offset of the first JSON syntax error in `text` (or `text.length` when it ends early), found by
+ * a minimal validating scan. Needed because newer V8 versions omit the position from the
+ * `JSON.parse` message. Returns `undefined` when no error is found.
+ */
+export function findJsonErrorOffset(text: string): number | undefined {
+  let i = 0;
+  const ws = (): void => {
+    while (i < text.length && ' \t\n\r'.includes(text[i]!)) i++;
+  };
+  const literal = (word: string): boolean => {
+    if (text.startsWith(word, i)) {
+      i += word.length;
+      return true;
+    }
+    return false;
+  };
+  const string = (): boolean => {
+    i++; // opening quote
+    while (i < text.length) {
+      const c = text[i]!;
+      if (c === '"') {
+        i++;
+        return true;
+      }
+      if (c < ' ') return false;
+      if (c === '\\') {
+        const n = text[i + 1];
+        if (n === 'u') {
+          if (!/^[0-9a-fA-F]{4}$/.test(text.slice(i + 2, i + 6))) return false;
+          i += 6;
+        } else if (n !== undefined && '"\\/bfnrt'.includes(n)) i += 2;
+        else return false;
+      } else i++;
+    }
+    return false;
+  };
+  const number = (): boolean => {
+    const m = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(text.slice(i));
+    if (!m) return false;
+    i += m[0].length;
+    return true;
+  };
+  const value = (): boolean => {
+    ws();
+    const c = text[i];
+    if (c === '{') {
+      i++;
+      ws();
+      if (text[i] === '}') {
+        i++;
+        return true;
+      }
+      for (;;) {
+        ws();
+        if (text[i] !== '"' || !string()) return false;
+        ws();
+        if (text[i] !== ':') return false;
+        i++;
+        if (!value()) return false;
+        ws();
+        if (text[i] === ',') {
+          i++;
+          continue;
+        }
+        if (text[i] === '}') {
+          i++;
+          return true;
+        }
+        return false;
+      }
+    }
+    if (c === '[') {
+      i++;
+      ws();
+      if (text[i] === ']') {
+        i++;
+        return true;
+      }
+      for (;;) {
+        if (!value()) return false;
+        ws();
+        if (text[i] === ',') {
+          i++;
+          continue;
+        }
+        if (text[i] === ']') {
+          i++;
+          return true;
+        }
+        return false;
+      }
+    }
+    if (c === '"') return string();
+    if (c === 't') return literal('true');
+    if (c === 'f') return literal('false');
+    if (c === 'n') return literal('null');
+    return number();
+  };
+  const ok = value();
+  if (ok) {
+    ws();
+    return i < text.length ? i : undefined;
+  }
+  return i;
+}
+
+/** " at line L, column C" for a JSON syntax error, from its offset; never file content. */
 function jsonErrorLocation(text: string, err: unknown): string {
-  const m = /position (\d+)/.exec(err instanceof Error ? err.message : '');
-  if (!m) return '';
-  const pos = Math.min(Number(m[1]), text.length);
-  const before = text.slice(0, pos).split('\n');
+  const fromMessage = /position ([0-9]+)/.exec(err instanceof Error ? err.message : '');
+  const offset = fromMessage ? Number(fromMessage[1]) : findJsonErrorOffset(text);
+  if (offset === undefined) return '';
+  const before = text.slice(0, Math.min(offset, text.length)).split('\n');
   return ` at line ${before.length}, column ${before[before.length - 1]!.length + 1}`;
 }
 

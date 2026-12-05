@@ -476,6 +476,35 @@ describe('applyDirectory - adoption and conflicts', () => {
     expect(tracked('app')).toContain(API);
   });
 
+  it('replaces every case-variant row that holds the natural key', () => {
+    t = buildTestStore();
+    ensureTenant();
+    const mk = (upn: string) =>
+      t.store.users.create({ tenantId: TEST_TENANT_ID, userPrincipalName: upn, displayName: upn });
+    const u1 = mk('Ada@x.dev');
+    const u2 = mk('ADA@X.DEV');
+    const a1 = t.store.apps.create({
+      tenantId: TEST_TENANT_ID,
+      displayName: 'a1',
+      appIdUri: 'api://API',
+    });
+    const a2 = t.store.apps.create({
+      tenantId: TEST_TENANT_ID,
+      displayName: 'a2',
+      appIdUri: 'Api://Api',
+    });
+
+    const r = apply();
+    expect(r.replaced.map((x) => x.oldId).sort()).toEqual(
+      [u1.id, u2.id, a1.appId, a2.appId].sort(),
+    );
+    expect(t.store.users.getById(u1.id)).toBeUndefined();
+    expect(t.store.users.getById(u2.id)).toBeUndefined();
+    expect(t.store.apps.getByAppId(a1.appId)).toBeUndefined();
+    expect(t.store.apps.getByAppId(a2.appId)).toBeUndefined();
+    expect(t.store.users.getByUpn('ada@x.dev')!.id).toBe(U1);
+  });
+
   it('lets natural keys move between declared entities in one apply', () => {
     t = buildTestStore();
     apply();
@@ -577,14 +606,16 @@ describe('applyDirectory - adoption and conflicts', () => {
 });
 
 describe('tenant id case', () => {
-  it('reuses an existing upper-case tenant row for a lower-case configured id', () => {
+  it('rejects a spelling that differs only in case from the persisted tenant', () => {
     t = buildTestStore();
-    const upper = TEST_TENANT_ID.replace(/1/g, 'A').toUpperCase();
-    t.store.tenants.upsert({ id: upper, displayName: 'Old', issuer: opts.issuer });
-    const dir = dirOf();
-    applyDirectory(t.db, () => t.now, t.store, dir, { ...opts, tenantId: upper.toLowerCase() });
+    const stored = 'ABCDEF01-aaaa-4bbb-8ccc-0123456789AB';
+    t.store.tenants.upsert({ id: stored, displayName: 'Old', issuer: opts.issuer });
+    const run = (tenantId: string) =>
+      applyDirectory(t.db, () => t.now, t.store, dirOf(), { ...opts, tenantId });
+    expect(() => run(stored.toLowerCase())).toThrow(/differ only in case/);
+    expect(() => run(stored)).not.toThrow();
     expect(t.store.tenants.count()).toBe(1);
-    expect(t.store.users.getById(U1)!.tenantId).toBe(upper);
+    expect(t.store.users.getById(U1)!.tenantId).toBe(stored);
   });
 });
 

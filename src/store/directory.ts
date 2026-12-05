@@ -67,13 +67,23 @@ const emptyCounts = (): DirectoryKindCounts => ({ created: 0, updated: 0, adopte
 /**
  * Fail when the persisted tenant row differs from the configured tenant. (Without this check
  * `tenants.getDefault()` silently returns the oldest row and issued tokens would carry the wrong
- * `tid`.) A database with no tenant row passes.
+ * `tid`.) A database with no tenant row passes. Ids that differ only in case are rejected too.
  */
 export function assertTenantMatches(db: Database, tenantId: string, source: string): void {
   const rows = db.prepare('SELECT id FROM tenants ORDER BY created_at, id').all() as Row[];
   if (rows.length === 0) return;
   const ids = rows.map((r) => reqStr(r, 'id'));
-  if (ids.some((id) => id.toLowerCase() === tenantId.toLowerCase())) return;
+  if (ids.includes(tenantId)) return;
+  // The configured spelling is used verbatim at runtime (issuer, tid, FKs, comparisons), so a
+  // spelling that differs only in case from the persisted row would break sign-in. Refuse it.
+  const sameId = ids.find((id) => id.toLowerCase() === tenantId.toLowerCase());
+  if (sameId !== undefined) {
+    throw new DirectoryConflictError(
+      `The database tenant is spelled ${sameId} but the configured tenant is spelled ${tenantId} ` +
+        `(directory file ${source}); they differ only in case, which breaks sign-in. Fix: set TENANT_ID ` +
+        `(or the config tenantId) to exactly ${sameId}, or start with a new database.`,
+    );
+  }
   throw new DirectoryConflictError(
     `The database already belongs to tenant ${ids.join(', ')}, but the configured tenant is ` +
       `${tenantId} (directory file ${source}). Fix: set TENANT_ID / the file's tenant.id to ` +
@@ -112,11 +122,8 @@ function run(
 
   // --- tenant ----------------------------------------------------------------------------------
   assertTenantMatches(db, options.tenantId, src);
-  // Tenant ids compare case-insensitively; keep an existing row's spelling for FKs.
-  const tenantRow = db
-    .prepare('SELECT id FROM tenants WHERE lower(id) = lower(?)')
-    .get(options.tenantId) as Row | undefined;
-  const tenantId = tenantRow ? reqStr(tenantRow, 'id') : options.tenantId;
+  // assertTenantMatches guarantees the configured spelling is the persisted one (or no row yet).
+  const tenantId = options.tenantId;
   const tenant = repos.tenants.get(tenantId);
   if (!tenant) {
     db.prepare(
@@ -194,15 +201,15 @@ function run(
    * created). Rows whose id the file also declares are not clashes: they are reconciled by their own
    * entry in this same apply (a key may move between two declared entities).
    */
-  const userClash = (upn: string, id: string): string | undefined =>
+  const userClash = (upn: string, id: string): string[] =>
     (
       db
         .prepare('SELECT id FROM users WHERE lower(user_principal_name) = lower(?) AND id != ?')
         .all(upn, id) as Row[]
     )
       .map((r) => reqStr(r, 'id'))
-      .find((other) => !declaredUsers.has(other));
-  const appClash = (appIdUri: string, appId: string): string | undefined =>
+      .filter((other) => !declaredUsers.has(other));
+  const appClash = (appIdUri: string, appId: string): string[] =>
     (
       db
         .prepare(
@@ -211,7 +218,7 @@ function run(
         .all(appIdUri, appId) as Row[]
     )
       .map((r) => reqStr(r, 'app_id'))
-      .find((other) => !declaredApps.has(other));
+      .filter((other) => !declaredApps.has(other));
   /** A child id (scope/role/secret PK) held by another app cannot be claimed. */
   const childClash = (table: string, id: string, appId: string, what: string): void => {
     const other = db
@@ -259,15 +266,10 @@ function run(
 
   // --- users -----------------------------------------------------------------------------------
   for (const u of directory.users) {
-    const clashingUser = userClash(u.userPrincipalName, u.id);
-    if (clashingUser !== undefined) {
-      deleteUserRow(clashingUser);
-      result.replaced.push({
-        kind: 'user',
-        key: u.userPrincipalName,
-        oldId: clashingUser,
-        newId: u.id,
-      });
+    // Every non-file row holding the key (case variants included) is replaced.
+    for (const oldId of userClash(u.userPrincipalName, u.id)) {
+      deleteUserRow(oldId);
+      result.replaced.push({ kind: 'user', key: u.userPrincipalName, oldId, newId: u.id });
     }
 
     const existing = repos.users.getById(u.id);
@@ -353,15 +355,9 @@ function run(
 
   // --- apps ------------------------------------------------------------------------------------
   for (const a of directory.apps) {
-    const clashingApp = a.appIdUri === null ? undefined : appClash(a.appIdUri, a.appId);
-    if (clashingApp !== undefined) {
-      deleteAppRow(clashingApp);
-      result.replaced.push({
-        kind: 'app',
-        key: a.appIdUri as string,
-        oldId: clashingApp,
-        newId: a.appId,
-      });
+    for (const oldId of a.appIdUri === null ? [] : appClash(a.appIdUri, a.appId)) {
+      deleteAppRow(oldId);
+      result.replaced.push({ kind: 'app', key: a.appIdUri as string, oldId, newId: a.appId });
     }
 
     const existing = repos.apps.getByAppId(a.appId);
