@@ -23,13 +23,14 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting" Version="13.3.5" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Dvigunity.EntraLocal.Aspire.Hosting.Tests" />
   </ItemGroup>
 
   <Target Name="GenerateEntraLocalImageDefaults" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <_ImageDefaultsFile>$(IntermediateOutputPath)EntraLocalImageDefaults.g.cs</_ImageDefaultsFile>
     </PropertyGroup>
-    <WriteLinesToFile File="$(_ImageDefaultsFile)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="// &lt;auto-generated /&gt;;namespace Aspire.Hosting%3B;/// &lt;summary&gt;Default emulator container image, pinned at pack time (never `latest`).&lt;/summary&gt;;public static class EntraLocalContainerImageTags;{;    /// &lt;summary&gt;Registry host.&lt;/summary&gt;;    public const string Registry = &quot;ghcr.io&quot;%3B;    /// &lt;summary&gt;Image repository.&lt;/summary&gt;;    public const string Image = &quot;ihorleontiev/entra-local&quot;%3B;    /// &lt;summary&gt;Image tag.&lt;/summary&gt;;    public const string Tag = &quot;$(EntraLocalImageTag)&quot;%3B;}" />
+    <WriteLinesToFile File="$(_ImageDefaultsFile)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="// &lt;auto-generated /&gt;;namespace Aspire.Hosting%3B;/// &lt;summary&gt;Default emulator container image, pinned at pack time (never `latest`).&lt;/summary&gt;;internal static class EntraLocalContainerImageTags;{;    /// &lt;summary&gt;Registry host.&lt;/summary&gt;;    public const string Registry = &quot;ghcr.io&quot;%3B;    /// &lt;summary&gt;Image repository.&lt;/summary&gt;;    public const string Image = &quot;ihorleontiev/entra-local&quot;%3B;    /// &lt;summary&gt;Image tag.&lt;/summary&gt;;    public const string Tag = &quot;$(EntraLocalImageTag)&quot;%3B;}" />
     <ItemGroup>
       <Compile Include="$(_ImageDefaultsFile)" />
       <FileWrites Include="$(_ImageDefaultsFile)" />

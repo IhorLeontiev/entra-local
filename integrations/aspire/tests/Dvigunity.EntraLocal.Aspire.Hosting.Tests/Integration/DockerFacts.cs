@@ -53,7 +53,13 @@ internal static class DockerEnvironment
     {
         if (Run("docker", ["image", "inspect", Image], TimeSpan.FromSeconds(60)).ExitCode == 0) return;
         if (Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE") is { Length: > 0 })
-            throw new InvalidOperationException($"Image '{Image}' (ENTRA_LOCAL_TEST_IMAGE) does not exist locally.");
+        {
+            // An explicitly named image (for example the published ghcr.io one) is pulled, never built.
+            var pull = Run("docker", ["pull", Image], TimeSpan.FromMinutes(10));
+            if (pull.ExitCode != 0)
+                throw new InvalidOperationException($"Image '{Image}' (ENTRA_LOCAL_TEST_IMAGE) is not local and could not be pulled: {pull.Output}");
+            return;
+        }
 
         var root = FindRepoRoot();
         var build = Run("docker", ["build", "-t", Image, root], TimeSpan.FromMinutes(15));

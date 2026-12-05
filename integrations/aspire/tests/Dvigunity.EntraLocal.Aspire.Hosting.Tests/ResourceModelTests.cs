@@ -1,3 +1,4 @@
+#pragma warning disable ASPIRECERTIFICATES001 // asserting on the (experimental) certificate annotations
 using Aspire.Hosting;
 using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -287,6 +288,102 @@ public class ResourceModelTests : IDisposable
         Assert.DoesNotContain(env.Keys, k => k.Contains("Instance", StringComparison.OrdinalIgnoreCase));
     }
 
+
+    [Fact]
+    public void Tenant_id_is_normalised_to_lowercase()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", tenantId: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE");
+        Assert.Equal("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", entra.Resource.TenantId);
+    }
+
+    [Theory]
+    [InlineData("11111111111111111111111111111111")]
+    [InlineData("{11111111-1111-1111-1111-111111111111}")]
+    [InlineData("(11111111-1111-1111-1111-111111111111)")]
+    [InlineData(" 11111111-1111-1111-1111-111111111111")]
+    public void Only_the_hyphenated_guid_form_is_accepted(string tenantId) =>
+        Assert.Throws<ArgumentException>(() => NewBuilder().AddEntraLocal("entra", tenantId: tenantId));
+
+    [Fact]
+    public void Seed_file_is_parsed_as_strict_json()
+    {
+        var withComment = WriteFile("comment.json", "{ // c\n \"tenant\": { \"id\": \"" + FileTenant + "\" } }");
+        var trailingComma = WriteFile("comma.json", "{ \"tenant\": { \"id\": \"" + FileTenant + "\", } }");
+
+        Assert.Throws<InvalidOperationException>(() => NewBuilder().AddEntraLocal("entra").WithSeedFile(withComment));
+        Assert.Throws<InvalidOperationException>(() => NewBuilder().AddEntraLocal("entra").WithSeedFile(trailingComma));
+    }
+
+    [Fact]
+    public void Seed_file_tenant_id_must_be_hyphenated()
+    {
+        var seed = WriteFile("directory.json", "{ \"tenant\": { \"id\": \"22222222222222222222222222222222\" } }");
+        Assert.Throws<InvalidOperationException>(() => NewBuilder().AddEntraLocal("entra").WithSeedFile(seed));
+    }
+
+    [Fact]
+    public void Calling_WithSeedFile_twice_replaces_the_previous_file_and_tenant()
+    {
+        var first = WriteFile("first.json", "{ \"tenant\": { \"id\": \"" + FileTenant + "\" } }");
+        var second = WriteFile("second.json", "{ \"users\": [] }");
+        var entra = NewBuilder().AddEntraLocal("entra").WithSeedFile(first).WithSeedFile(second);
+
+        var mount = Assert.Single(entra.Resource.Annotations.OfType<ContainerMountAnnotation>());
+        Assert.Equal(second, mount.Source);
+        Assert.Equal(DefaultTenant, entra.Resource.TenantId);
+    }
+
+    [Fact]
+    public void Calling_WithTlsCertificate_twice_replaces_the_previous_files()
+    {
+        var cert1 = WriteFile("a.pem", "1");
+        var key1 = WriteFile("a.key", "1");
+        var cert2 = WriteFile("b.pem", "2");
+        var key2 = WriteFile("b.key", "2");
+        var entra = NewBuilder().AddEntraLocal("entra").WithTlsCertificate(cert1, key1).WithTlsCertificate(cert2, key2);
+
+        var mounts = entra.Resource.Annotations.OfType<ContainerMountAnnotation>().ToList();
+        Assert.Equal(2, mounts.Count);
+        Assert.Contains(mounts, m => m.Source == cert2 && m.Target == "/app/tls/tls.crt");
+        Assert.Contains(mounts, m => m.Source == key2 && m.Target == "/app/tls/tls.key");
+    }
+
+    [Fact]
+    public void Relative_paths_resolve_against_the_AppHost_directory()
+    {
+        WriteFile("directory.json", "{ \"users\": [] }");
+        WriteFile("tls.pem", "c");
+        WriteFile("tls.key", "k");
+        var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions { ProjectDirectory = _dir });
+        Assert.Equal(Path.GetFullPath(_dir), Path.GetFullPath(builder.AppHostDirectory));
+
+        var entra = builder.AddEntraLocal("entra").WithSeedFile("directory.json").WithTlsCertificate("tls.pem", "tls.key");
+
+        var sources = entra.Resource.Annotations.OfType<ContainerMountAnnotation>().Select(m => m.Source).ToList();
+        Assert.Contains(Path.Combine(Path.GetFullPath(_dir), "directory.json"), sources);
+        Assert.Contains(Path.Combine(Path.GetFullPath(_dir), "tls.pem"), sources);
+        Assert.Contains(Path.Combine(Path.GetFullPath(_dir), "tls.key"), sources);
+    }
+
+    [Fact]
+    public async Task Consumer_helpers_do_nothing_in_publish_mode()
+    {
+        var builder = DistributedApplication.CreateBuilder(new DistributedApplicationOptions
+        {
+            Args = ["--publisher", "manifest", "--output-path", Path.Combine(_dir, "manifest.json")],
+        });
+        Assert.True(builder.ExecutionContext.IsPublishMode);
+
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img")
+            .WithEntraLocalIdentityWeb(entra, "client-1")
+            .WithEntraLocalEnvironment(entra, "A", "B", "C", "D");
+        var env = await EnvAsync(api.Resource);
+
+        Assert.DoesNotContain(env.Values, v => v.Contains("localhost"));
+        Assert.DoesNotContain("AzureAd__Instance", env.Keys);
+        Assert.DoesNotContain("A", env.Keys);
+    }
     [Fact]
     public async Task Environment_helper_can_set_the_instance()
     {
