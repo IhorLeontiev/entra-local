@@ -35,13 +35,13 @@ describe('resolveClientCredentialScope', () => {
     }
   });
 
-  it('resolves an app_id_uri .default to aud=<uri string> + the resource app', () => {
+  it('resolves an app_id_uri .default to aud=<appId GUID, not the URI> + the resource app', () => {
     ts = buildTestStore();
     ts.store.seed();
     const r = resolveClientCredentialScope(`${DAEMON_URI}/.default`, CONFIG, ts.store);
     expect(r.ok).toBe(true);
     if (r.ok) {
-      expect(r.resolved.aud).toBe(DAEMON_URI);
+      expect(r.resolved.aud).toBe(DAEMON);
       expect(r.resolved.resourceApp?.appId).toBe(DAEMON);
     }
   });
