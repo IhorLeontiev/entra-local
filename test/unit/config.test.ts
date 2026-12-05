@@ -42,6 +42,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.requirePassword).toBe(false);
     expect(config.selfServiceSignUp).toBe(false);
     expect(config.passwordReset).toBe(false);
+    expect(config.logoutRedirect).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
@@ -224,6 +225,12 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     expect(loadConfig(baseEnv({ CONFIG_FILE: file, PASSWORD_RESET: 'false' })).passwordReset).toBe(
       false,
     );
+  });
+
+  it('loads logoutRedirect=true from LOGOUT_REDIRECT env and from the config file', () => {
+    expect(loadConfig(baseEnv({ LOGOUT_REDIRECT: 'true' })).logoutRedirect).toBe(true);
+    const file = writeConfigFile({ logoutRedirect: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).logoutRedirect).toBe(true);
   });
 
   it('absent config file is not an error', () => {

@@ -13,6 +13,7 @@
   "requirePassword": false,
   "selfServiceSignUp": false,
   "passwordReset": false,
+  "logoutRedirect": false,
   "tokenLifetimes": {
     "authCode": 300,
     "idToken": 3600,
