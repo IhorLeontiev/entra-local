@@ -19,6 +19,7 @@ export const DEFAULTS = {
   tlsCertDir: './data/tls',
   requirePassword: false,
   selfServiceSignUp: false,
+  passwordReset: false,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,
