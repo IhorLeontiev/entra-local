@@ -91,7 +91,12 @@ removes identities with the user (cascade).
   written; keep values small.
 - `$select` adds `identities` / `extension_*` but does not narrow the rest of the response.
 - The hosted self-service sign-up still creates users without an identity; native authentication will use
-  `createUserFromFlow`.
+  `createUserFromFlow`. Its duplicate check (`src/identity/selfService.ts`) also ignores identities, so a user
+  whose only match is an `emailAddress` identity (GUID UPN, no `mail`) can be duplicated through hosted sign-up.
+- Graph returns `identities: []` for a user without identities; External ID always includes a
+  `userPrincipalName` identity as well.
+- An identity change that is only in letter case (`Ada` → `ada`) does not rewrite the stored value, because
+  identities are compared case-insensitively; Graph shows the old casing.
 - `deleted_items` has no writer yet (Graph deletes will record into it).
 - A file identity may not equal another user's UPN (rejected at load); identities of users that are not in the
   file are not checked against file UPNs until applied (the declared entity then replaces the clashing user).
