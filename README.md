@@ -41,6 +41,8 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🪪 **Real RS256-signed JWTs** — ID and access tokens validatable against a working JWKS
   endpoint.
 - 👥 **Minimal Microsoft Graph** — read `/me`, `/users`, `/groups`.
+- 🆕 **Self-service sign-up (opt-in)** — `SELF_SERVICE_SIGNUP=true` adds External ID-style account
+  creation with a simulated e-mail code; see [docs/self-service.md](docs/self-service.md).
 - 🖥️ **Web portal** — register users, groups, and app registrations; copy ready-to-paste
   MSAL config snippets.
 - 💾 **SQLite persistence** — state survives restarts; deterministic seed data for CI.
@@ -409,6 +411,8 @@ self-signed cert) lives under `data/` (gitignored).
   `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
 - 🔌 **[MSAL client configuration](docs/msal-client-config.md)** — per-platform authority,
   `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
+- 🆕 **[Self-service sign-up](docs/self-service.md)** — `SELF_SERVICE_SIGNUP`: "No account? Create one",
+  `prompt=create`, and a simulated e-mail verification code (off by default).
 - 🎫 **[Token configuration](docs/token-configuration.md)** — optional claims & group claims:
   ID-token vs access-token ownership, supported claims, group overage, and portal steps.
 - 🤝 **[Contributing](CONTRIBUTING.md)** — how to propose changes (open an issue first) and the

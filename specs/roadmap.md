@@ -118,6 +118,14 @@ assume Iterations 1-2 are ✅ (every documented endpoint and config option exist
 | 22 | Getting started & MSAL integration guides | Install/run, trust the cert, and per-platform "point MSAL here" guides (JS, React, Node, .NET, Python) + the full-stack SPA→API walkthrough | ✓ | 18, 19, 20, 21, 24 | ⬜ |
 | 23 | API, configuration & troubleshooting reference | Endpoint reference, config/env reference, claims reference, cert-trust troubleshooting, security disclaimer | – | 1, 4, 5, 6, 9, 10, 11, 15 | ⬜ |
 
+## Iteration 5 — External ID parity & tooling
+**Outcome:** the Entra External ID (CIAM) journeys and project tooling needed to reuse the emulator
+as a local identity provider. Feature numbers in this iteration are placeholders until upstream issues exist.
+
+| # | Feature | Description | UI | Dependencies | Status |
+|---|---------|-------------|----|--------------|--------|
+| 30 | Self-service sign-up | `SELF_SERVICE_SIGNUP`: "No account? Create one" + `prompt=create`; e-mail → simulated 6-digit code → profile (+ password) → signed in; default off | ✓ | 6, 16 | ✅ |
+
 ## Deferred
 | Feature | Rationale |
 |---------|-----------|
