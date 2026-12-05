@@ -206,9 +206,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 
   const issues: { key: string; message: string }[] = [];
-  // The configured tenant id keeps the spelling the operator used (existing databases store it
-  // verbatim); only comparisons against the directory file are case-insensitive.
-  const lowerTenant = (v: unknown): unknown => (typeof v === 'string' ? v.toLowerCase() : v);
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
   // fails fast with the JSON path of each problem. An empty value counts as unset.
@@ -233,19 +230,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   // tenant.id supplies the tenant id only when neither TENANT_ID nor config tenantId is set;
-  // when both are set they must agree.
+  // when both are set they must agree. The configured tenant id keeps the spelling the operator
+  // used (existing databases store it verbatim); only this comparison is case-insensitive.
   const fileTenantId = directory?.tenant.id;
   if (fileTenantId !== undefined) {
-    const explicit = lowerTenant(envValues.tenantId ?? fileValues.tenantId);
+    const explicit = envValues.tenantId ?? fileValues.tenantId;
     if (explicit === undefined) {
       merged.tenantId = fileTenantId;
-    } else if (String(explicit).toLowerCase() !== fileTenantId) {
-      issues.push({
-        key: 'SEED_FILE:tenant.id',
-        message:
-          `'${fileTenantId}' does not match the configured tenant id '${String(explicit)}' ` +
-          '(TENANT_ID / config tenantId); remove one of them or make them equal',
-      });
+    } else {
+      const configured = String(explicit).toLowerCase();
+      if (configured !== fileTenantId) {
+        issues.push({
+          key: 'SEED_FILE:tenant.id',
+          message:
+            `'${fileTenantId}' does not match the configured tenant id '${configured}' ` +
+            '(TENANT_ID / config tenantId); remove one of them or make them equal',
+        });
+      }
     }
   }
 

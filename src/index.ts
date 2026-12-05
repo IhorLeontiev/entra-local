@@ -28,8 +28,7 @@ async function startServer(): Promise<void> {
     server = await createServer(config);
   } catch (err) {
     if (err instanceof DirectoryConflictError) {
-      process.stderr.write(`${err.message}
-`);
+      process.stderr.write(`${err.message}\n`);
       process.exit(1);
     }
     throw err;

@@ -155,16 +155,17 @@ function run(
 
   // authorization_codes / refresh_tokens / device_codes reference users and apps without
   // ON DELETE CASCADE; sessions, memberships and app children cascade.
+  const deleteGrants = (column: 'user_id' | 'app_id', id: string): void => {
+    for (const table of ['authorization_codes', 'refresh_tokens', 'device_codes']) {
+      db.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id);
+    }
+  };
   const deleteUserRow = (id: string): boolean => {
-    db.prepare('DELETE FROM authorization_codes WHERE user_id = ?').run(id);
-    db.prepare('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
-    db.prepare('DELETE FROM device_codes WHERE user_id = ?').run(id);
+    deleteGrants('user_id', id);
     return repos.users.delete(id);
   };
   const deleteAppRow = (id: string): boolean => {
-    db.prepare('DELETE FROM authorization_codes WHERE app_id = ?').run(id);
-    db.prepare('DELETE FROM refresh_tokens WHERE app_id = ?').run(id);
-    db.prepare('DELETE FROM device_codes WHERE app_id = ?').run(id);
+    deleteGrants('app_id', id);
     return repos.apps.delete(id);
   };
 
@@ -288,7 +289,7 @@ function run(
       result.users.created++;
     } else {
       if (!trackedUsers.has(u.id)) result.users.adopted++;
-      let changed =
+      const fieldsChanged =
         existing.userPrincipalName !== u.userPrincipalName ||
         existing.displayName !== u.displayName ||
         existing.givenName !== u.givenName ||
@@ -297,8 +298,7 @@ function run(
         existing.accountEnabled !== u.accountEnabled;
       const passwordChanged =
         u.password !== undefined && !repos.users.verifyPassword(u.id, u.password);
-      changed ||= passwordChanged;
-      if (changed) {
+      if (fieldsChanged || passwordChanged) {
         repos.users.update(u.id, {
           userPrincipalName: u.userPrincipalName,
           displayName: u.displayName,
@@ -355,9 +355,11 @@ function run(
 
   // --- apps ------------------------------------------------------------------------------------
   for (const a of directory.apps) {
-    for (const oldId of a.appIdUri === null ? [] : appClash(a.appIdUri, a.appId)) {
-      deleteAppRow(oldId);
-      result.replaced.push({ kind: 'app', key: a.appIdUri as string, oldId, newId: a.appId });
+    if (a.appIdUri !== null) {
+      for (const oldId of appClash(a.appIdUri, a.appId)) {
+        deleteAppRow(oldId);
+        result.replaced.push({ kind: 'app', key: a.appIdUri, oldId, newId: a.appId });
+      }
     }
 
     const existing = repos.apps.getByAppId(a.appId);
@@ -399,14 +401,12 @@ function run(
     // Redirect URIs: exactly the file.
     const wantedUris = new Map(a.redirectUris.map((r) => [r.uri, r.type]));
     for (const cur of repos.apps.listRedirectUris(a.appId)) {
-      if (!wantedUris.has(cur.uri)) {
+      const wantedType = wantedUris.get(cur.uri);
+      if (wantedType === undefined) {
         repos.apps.removeRedirectUri(a.appId, cur.uri);
         changed = true;
-      } else if (wantedUris.get(cur.uri) !== cur.type) {
-        db.prepare('UPDATE app_redirect_uris SET type = ? WHERE id = ?').run(
-          wantedUris.get(cur.uri) as string,
-          cur.id,
-        );
+      } else if (wantedType !== cur.type) {
+        db.prepare('UPDATE app_redirect_uris SET type = ? WHERE id = ?').run(wantedType, cur.id);
         changed = true;
       }
     }

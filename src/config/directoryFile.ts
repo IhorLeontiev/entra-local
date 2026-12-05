@@ -254,7 +254,8 @@ export function deterministicChildId(appId: string, kind: DirectoryChildKind, ke
 export function formatPath(path: readonly (string | number)[]): string {
   let out = '';
   for (const seg of path) {
-    out += typeof seg === 'number' ? `[${seg}]` : out === '' ? seg : `.${seg}`;
+    if (typeof seg === 'number') out += `[${seg}]`;
+    else out += out === '' ? seg : `.${seg}`;
   }
   return out;
 }

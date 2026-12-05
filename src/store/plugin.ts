@@ -42,7 +42,7 @@ export function registerStore(app: FastifyInstance): void {
         }
         for (const r of applied.replaced) {
           app.log.info(
-            { kind: r.kind, key: r.key, oldId: r.oldId, newId: r.newId },
+            r,
             `Directory file replaced an existing ${r.kind} that was not applied from the file`,
           );
         }
