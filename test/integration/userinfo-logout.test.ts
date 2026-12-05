@@ -491,11 +491,54 @@ describe('Logout redirect flag (LOGOUT_REDIRECT, spec #32)', () => {
     await expectSessionCleared(res, tokens.sessionId);
   });
 
-  it('flag on + no client_id and no hint → signed-out page (no tenant-wide match)', async () => {
+  it('flag on + no client identified + URI registered by any app → 302 (msal-browser shape), session cleared', async () => {
     ctx = await buildTestApp({ logoutRedirect: true });
+    const tokens = await signInAndToken(ctx);
+    const res = await logout(
+      ctx,
+      { post_logout_redirect_uri: REDIRECT, logout_hint: 'alice@entralocal.dev', state: 's2' },
+      tokens.cookie,
+    );
+    expect(res.statusCode).toBe(302);
+    const loc = new URL(res.headers.location as string);
+    expect(`${loc.origin}${loc.pathname}`.replace(/\/$/, '')).toBe(REDIRECT);
+    expect(loc.searchParams.get('state')).toBe('s2');
+    await expectSessionCleared(res, tokens.sessionId);
+  });
+
+  it('flag on + no client identified + unknown URI → signed-out page', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    const res = await logout(ctx, { post_logout_redirect_uri: 'https://evil.example/callback' });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.body).not.toContain('Return to application');
+  });
+
+  it('flag on + unresolvable id_token_hint + registered URI → tenant-wide 302', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    const res = await logout(ctx, { post_logout_redirect_uri: REDIRECT, id_token_hint: 'garbage' });
+    expect(res.statusCode).toBe(302);
+  });
+
+  it('flag on + client identified → no fallback to other apps URIs', async () => {
+    ctx = await buildTestApp({ logoutRedirect: true });
+    // REDIRECT belongs to the SPA app; claim a different (real) client that does not own it.
+    const other = ctx.app.store.apps.list().find((a) => a.appId !== SPA);
+    expect(other).toBeDefined();
+    const res = await logout(ctx, {
+      post_logout_redirect_uri: REDIRECT,
+      client_id: (other as { appId: string }).appId,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers.location).toBeUndefined();
+  });
+
+  it('flag off + no client identified → signed-out page (no tenant-wide match)', async () => {
+    ctx = await buildTestApp();
     const res = await logout(ctx, { post_logout_redirect_uri: REDIRECT });
     expect(res.statusCode).toBe(200);
     expect(res.headers.location).toBeUndefined();
+    expect(res.body).not.toContain('Return to application');
   });
 
   it('flag on + registered non-http(s) URI → signed-out page', async () => {
