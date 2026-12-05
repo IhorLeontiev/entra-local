@@ -96,6 +96,7 @@ export interface SealedStateCodec<T> {
 
 const SEAL_IV_BYTES = 12;
 const SEAL_TAG_BYTES = 16;
+const SEAL_HEADER_BYTES = SEAL_IV_BYTES + SEAL_TAG_BYTES;
 
 /**
  * Create a sealed-state codec: AES-256-GCM with a random 12-byte IV and `aad` as additional
@@ -121,13 +122,13 @@ export function createSealedStateCodec<T>(
     },
     open(token: string): T | undefined {
       const raw = Buffer.from(token, 'base64url');
-      if (raw.length < SEAL_IV_BYTES + SEAL_TAG_BYTES + 1) return undefined;
+      if (raw.length < SEAL_HEADER_BYTES + 1) return undefined;
       try {
         const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, SEAL_IV_BYTES));
         decipher.setAAD(aadBuf);
-        decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_IV_BYTES + SEAL_TAG_BYTES));
+        decipher.setAuthTag(raw.subarray(SEAL_IV_BYTES, SEAL_HEADER_BYTES));
         const plain = Buffer.concat([
-          decipher.update(raw.subarray(SEAL_IV_BYTES + SEAL_TAG_BYTES)),
+          decipher.update(raw.subarray(SEAL_HEADER_BYTES)),
           decipher.final(),
         ]).toString('utf8');
         const parsed: unknown = JSON.parse(plain);

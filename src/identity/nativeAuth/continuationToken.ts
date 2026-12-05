@@ -13,7 +13,9 @@ import { createSealedStateCodec } from '../authState.js';
 export const CONTINUATION_TTL_MS = 15 * 60_000;
 
 export type NativeFlow = 'signin';
-export type SignInStep = 'initiated' | 'password' | 'oob';
+
+const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
+export type SignInStep = (typeof SIGN_IN_STEPS)[number];
 
 export interface ContinuationState {
   v: 1;
@@ -37,8 +39,6 @@ export interface ContinuationTokens {
   open(token: string, clientId: string): OpenResult;
 }
 
-const STEPS: readonly string[] = ['initiated', 'password', 'oob'];
-
 export function createContinuationTokens(
   opts: { key?: Buffer; now?: () => number } = {},
 ): ContinuationTokens {
@@ -57,7 +57,7 @@ export function createContinuationTokens(
         !state ||
         state.v !== 1 ||
         state.flow !== 'signin' ||
-        !STEPS.includes(state.step) ||
+        !SIGN_IN_STEPS.includes(state.step) ||
         typeof state.userId !== 'string' ||
         typeof state.exp !== 'number' ||
         state.clientId !== clientId

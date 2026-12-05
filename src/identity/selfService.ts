@@ -177,6 +177,19 @@ function html(status: number, body: string): SelfServiceOutcome {
   return { kind: 'html', status, html: body };
 }
 
+/** The 400 "Invalid request" error page with `message`. */
+function invalidRequest(base: SelfServiceBase, message: string): SelfServiceOutcome {
+  return html(
+    400,
+    renderErrorPage({
+      title: 'Invalid request',
+      message,
+      tenantId: base.tenantId,
+      issuer: base.issuer,
+    }),
+  );
+}
+
 /**
  * Run one self-service step for the (verified) authorize state. `body` is the parsed form POST.
  * The caller has already verified `__el_state` and re-validated client + redirect URI.
@@ -197,16 +210,7 @@ export async function runSelfServiceStep(
     ...extra,
   });
   const reset = flow === 'reset';
-  const failed = (message: string): SelfServiceOutcome =>
-    html(
-      400,
-      renderErrorPage({
-        title: 'Invalid request',
-        message,
-        tenantId: base.tenantId,
-        issuer: base.issuer,
-      }),
-    );
+  const failed = (message: string): SelfServiceOutcome => invalidRequest(base, message);
 
   if (step === 'signin') {
     // Password sign-in matches the UPN exactly, so hint with the matched account's stored UPN
@@ -249,7 +253,7 @@ export async function runSelfServiceStep(
           }),
         );
       }
-      return await issueCode(deps, base, {
+      return issueCode(deps, base, {
         flow,
         email,
         exp: now + STATE_TTL_MS,
@@ -259,7 +263,7 @@ export async function runSelfServiceStep(
     if (findUserByEmail(store, email)) {
       return html(200, renderSignUpExists({ ...page(), email }));
     }
-    return await issueCode(deps, base, { flow, email, exp: now + STATE_TTL_MS });
+    return issueCode(deps, base, { flow, email, exp: now + STATE_TTL_MS });
   }
 
   // Every remaining step needs a valid, unexpired, correctly-signed `__el_ss`.
@@ -276,7 +280,7 @@ export async function runSelfServiceStep(
     if (state.step !== 'code') {
       return failed(UNVERIFIED);
     }
-    return await issueCode(deps, base, {
+    return issueCode(deps, base, {
       flow,
       email: state.email,
       exp: state.exp,
@@ -383,7 +387,7 @@ export async function runSelfServiceStep(
   return failed(UNVERIFIED);
 }
 
-/** Issue a fresh code for `partial`, log the simulated e-mail and render the verify page. */
+/** Issue a fresh code for `partial`, deliver it and render the verify page. */
 async function issueCode(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
@@ -407,15 +411,7 @@ async function issueCode(
     ...(base.locale !== undefined ? { locale: base.locale } : {}),
   });
   if (!delivery.delivered) {
-    return html(
-      400,
-      renderErrorPage({
-        title: 'Invalid request',
-        message: 'We could not send the verification code. Please try again.',
-        tenantId: base.tenantId,
-        issuer: base.issuer,
-      }),
-    );
+    return invalidRequest(base, 'We could not send the verification code. Please try again.');
   }
   return html(
     200,
