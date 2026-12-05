@@ -16,3 +16,4 @@ samples/
 docs/
 test/compat/
 deployment/helm/
+integrations/
