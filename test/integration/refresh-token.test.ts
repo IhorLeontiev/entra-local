@@ -424,9 +424,14 @@ describe('disabled or deleted user', () => {
     ctx.app.store.users.update(SEED.userAliceId, { accountEnabled: false });
     const denied = await redeem(ctx, { refresh_token: token, client_id: SPA });
     expect(denied.statusCode).toBe(400);
-    const deniedBody = denied.json() as RefreshBody & { error_description?: string };
+    const deniedBody = denied.json() as RefreshBody & {
+      error_description?: string;
+      error_codes?: number[];
+    };
     expect(deniedBody.error).toBe('invalid_grant');
-    expect(deniedBody.error_description).toContain('no longer exists or is disabled');
+    expect(deniedBody.error_codes).toEqual([50057]);
+    expect(deniedBody.error_description).toContain('AADSTS50057');
+    expect(deniedBody.error_description).toContain('account is disabled');
     expect(deniedBody.access_token).toBeUndefined();
 
     ctx.app.store.users.update(SEED.userAliceId, { accountEnabled: true });
@@ -446,6 +451,17 @@ describe('disabled or deleted user', () => {
     ctx.app.store.db.exec('PRAGMA foreign_keys = ON;');
     const res = await redeem(ctx, { refresh_token: token, client_id: SPA });
     expect(res.statusCode).toBe(400);
-    expect((res.json() as RefreshBody).error).toBe('invalid_grant');
+    const body = res.json() as RefreshBody & { error_description?: string; error_codes?: number[] };
+    expect(body.error).toBe('invalid_grant');
+    expect(body.error_codes).toEqual([50034]);
+    expect(body.error_description).toContain('AADSTS50034');
+
+    // The rejected redemption did not consume the token (no rotation, not revoked).
+    const row = ctx.app.store.refreshTokens.getByHash(sha256(token));
+    expect(row?.revoked).toBe(false);
+    const successors = ctx.app.store.db
+      .prepare('SELECT COUNT(*) AS c FROM refresh_tokens WHERE rotated_from = ?')
+      .get(sha256(token)) as { c: number };
+    expect(successors.c).toBe(0);
   });
 });
