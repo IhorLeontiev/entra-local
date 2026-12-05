@@ -103,7 +103,7 @@ Field names match the admin API and the token-configuration manifest shape
 Checked while loading the configuration; a failure stops start-up with the JSON path of every problem
 (for example `SEED_FILE:apps[0].scopes[1].value: duplicate scope value 'x'`). Enforced: unique user ids,
 user principal names (case-insensitive), group ids, app ids, `appIdUri`s, per-app scope values, role
-values, secret display names and redirect URIs; group members must be users in the file; `appIdUri` is
+values, secret display names and redirect URIs, and explicit child ids across all apps; group members must be users in the file; `appIdUri` is
 required when scopes are declared.
 
 ## Semantics
@@ -132,10 +132,18 @@ Entra Local records which users, groups and apps it applied from the file (table
   stay.
 - **Adoption.** An existing row that was not applied from the file but has a declared id is updated to the
   file's values and tracked from then on.
-- **Conflicts.** A row that matches only on the natural key (user principal name, app `appIdUri`) but has a
-  different id cannot be adopted, because ids are token `oid`/`aud` values. Start-up fails (exit code 1) and
-  the admin seed/reset routes answer `409`, naming the row and the fix: use the existing id in the file,
-  delete the row, or reset the database.
+- **Replacement.** A declared user or app that matches a row not applied from the file only on the natural key
+  (user principal name, case-insensitive; app `appIdUri`) but has a different id **replaces** that row: it is
+  deleted with its dependents (tokens, codes, sessions, memberships, app children) and the declared entity is
+  created. This is how a signed-up or portal-made user is turned into the file's user. One info line per
+  replacement is logged (kind, key, old and new id). Ids are token `oid`/`aud` values, so tokens of the
+  replaced row stop validating against the directory.
+- **Adopted rows are pruned later.** Adoption (same id) and replacement make the row a tracked file entity, so it is
+  deleted when it later leaves the file, even if it was originally created in the portal or by the built-in seed.
+- **Conflicts.** Only two cases remain: an explicit scope, app role or secret `id` already held by another app
+  in the database (child ids are global), and a tenant mismatch. Start-up fails (exit code 1) and the admin
+  seed/reset routes answer `409`, naming the row and the fix. Seed and reset with a file are atomic, so a
+  `409` leaves the database unchanged.
 - **Tenant.** A database that already belongs to a different tenant than the configured one fails start-up.
 
 ## Notes for contributors

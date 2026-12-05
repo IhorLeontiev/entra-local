@@ -420,42 +420,171 @@ describe('applyDirectory - adoption and conflicts', () => {
     expect(t.store.users.getById(U1)).toBeUndefined();
   });
 
-  it('fails when a row only matches the UPN with a different id, naming row and fix', () => {
+  it('replaces a non-file user that only matches the UPN, with its dependents', () => {
     t = buildTestStore();
     ensureTenant();
-    const existing = t.store.users.create({
+    const portal = t.store.users.create({
       tenantId: TEST_TENANT_ID,
       userPrincipalName: 'ADA@x.dev',
-      displayName: 'Portal Ada',
+      displayName: 'Signed-up Ada',
     });
-    try {
-      apply();
-      throw new Error('expected conflict');
-    } catch (err) {
-      expect(err).toBeInstanceOf(DirectoryConflictError);
-      const msg = (err as Error).message;
-      expect(msg).toContain('ada@x.dev');
-      expect(msg).toContain(existing.id);
-      expect(msg).toContain(U1);
-      expect(msg).toMatch(/reset|delete/i);
-    }
-    // Rolled back: nothing from the file was applied.
-    expect(t.store.users.getById(U2)).toBeUndefined();
-    expect(tracked('user')).toEqual([]);
-    expect(t.store.tenants.get(TEST_TENANT_ID)!.displayName).toBe('Pre-existing');
+    t.store.groups.create({ id: G1, tenantId: TEST_TENANT_ID, displayName: 'Old Ops' });
+    t.store.groups.addMember(G1, portal.id);
+    t.store.sessions.create({ userId: portal.id, expiresAt: t.now + 1000 });
+    t.store.refreshTokens.insert({
+      token: 'rt-portal',
+      appId: t.store.apps.create({ tenantId: TEST_TENANT_ID, displayName: 'Other' }).appId,
+      userId: portal.id,
+      scopes: 'openid',
+      expiresAt: t.now + 1000,
+    });
+
+    const r = apply();
+    expect(r.replaced).toEqual([{ kind: 'user', key: 'ada@x.dev', oldId: portal.id, newId: U1 }]);
+    expect(t.store.users.getById(portal.id)).toBeUndefined();
+    expect(t.store.users.getByUpn('ada@x.dev')!.id).toBe(U1);
+    expect(tracked('user')).toContain(U1);
+    const count = (table: string): number =>
+      (t.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    expect(count('sessions')).toBe(0);
+    expect(count('refresh_tokens')).toBe(0);
+    // The file's group now has exactly the file's members.
+    expect(
+      t.store.groups
+        .listMembers(G1)
+        .map((u) => u.id)
+        .sort(),
+    ).toEqual([U1, U2]);
   });
 
-  it('fails when an app only matches appIdUri with a different appId', () => {
+  it('replaces a non-file app that only matches the appIdUri, with its children', () => {
     t = buildTestStore();
     ensureTenant();
     const other = t.store.apps.create({
       tenantId: TEST_TENANT_ID,
-      displayName: 'Someone elses',
+      displayName: 'Portal API',
       appIdUri: 'api://api',
     });
-    expect(() => apply()).toThrow(DirectoryConflictError);
-    expect(() => apply()).toThrow(new RegExp(other.appId));
+    t.store.apps.addScope(other.appId, { value: 'legacy' });
+    t.store.apps.addRedirectUri(other.appId, 'http://legacy', 'web');
+
+    const r = apply();
+    expect(r.replaced).toEqual([{ kind: 'app', key: 'api://api', oldId: other.appId, newId: API }]);
+    expect(t.store.apps.getByAppId(other.appId)).toBeUndefined();
+    expect(t.store.apps.listScopes(other.appId)).toEqual([]);
+    expect(t.store.apps.getByAppIdUri('api://api')!.appId).toBe(API);
+    expect(tracked('app')).toContain(API);
+  });
+
+  it('lets natural keys move between declared entities in one apply', () => {
+    t = buildTestStore();
+    apply();
+    // Swap the UPNs of the two users and the appIdUri of two apps.
+    const swapped = dirOf({
+      users: [
+        { id: U1, userPrincipalName: 'grace@x.dev', displayName: 'Ada' },
+        { id: U2, userPrincipalName: 'ada@x.dev', displayName: 'Grace' },
+      ],
+      apps: [
+        { appId: API, displayName: 'API', appIdUri: 'api://daemon' },
+        { appId: DAEMON, displayName: 'Daemon', isConfidential: true, appIdUri: 'api://api' },
+      ],
+    });
+    const r = apply(swapped);
+    expect(r.replaced).toEqual([]);
+    expect(r.users.pruned + r.apps.pruned).toBe(0);
+    expect(t.store.users.getById(U1)!.userPrincipalName).toBe('grace@x.dev');
+    expect(t.store.users.getById(U2)!.userPrincipalName).toBe('ada@x.dev');
+    expect(t.store.apps.getByAppId(API)!.appIdUri).toBe('api://daemon');
+    expect(t.store.apps.getByAppId(DAEMON)!.appIdUri).toBe('api://api');
+  });
+
+  it('moves a scope id between declared apps in one apply', () => {
+    t = buildTestStore();
+    const sid = 'dddddddd-0000-0000-0000-0000000000bb';
+    const withScope = (owner: string) =>
+      dirOf({
+        apps: [
+          {
+            appId: API,
+            displayName: 'API',
+            appIdUri: 'api://api',
+            scopes: owner === API ? [{ id: sid, value: 's' }] : [],
+          },
+          {
+            appId: DAEMON,
+            displayName: 'Daemon',
+            appIdUri: 'api://daemon',
+            scopes: owner === DAEMON ? [{ id: sid, value: 's' }] : [],
+          },
+        ],
+      });
+    apply(withScope(API));
+    apply(withScope(DAEMON));
+    expect(t.store.apps.listScopes(API)).toEqual([]);
+    expect(t.store.apps.listScopes(DAEMON).map((x) => x.id)).toEqual([sid]);
+  });
+
+  it('fails with a DirectoryConflictError (not a SQLite error) on a child id held by another app', () => {
+    t = buildTestStore();
+    ensureTenant();
+    const other = t.store.apps.create({ tenantId: TEST_TENANT_ID, displayName: 'Portal' });
+    const sid = 'dddddddd-0000-0000-0000-0000000000cc';
+    t.store.apps.addScope(other.appId, { id: sid, value: 'taken' });
+    const dir = dirOf({
+      apps: [
+        {
+          appId: API,
+          displayName: 'API',
+          appIdUri: 'api://api',
+          scopes: [{ id: sid, value: 's' }],
+        },
+      ],
+    });
+    expect(() => apply(dir)).toThrow(DirectoryConflictError);
+    expect(() => apply(dir)).toThrow(new RegExp(other.appId));
     expect(t.store.apps.getByAppId(API)).toBeUndefined();
+  });
+
+  it('deletes device codes of pruned users and apps', () => {
+    t = buildTestStore();
+    apply();
+    const insertCode = (hash: string, userCode: string, appId: string) =>
+      t.store.deviceCodes.insert({
+        deviceCode: hash,
+        userCode,
+        appId,
+        scopes: 'openid',
+        interval: 5,
+        expiresAt: t.now + 1000,
+      });
+    insertCode('dc-app', 'AAAA-AAAA', DAEMON);
+    insertCode('dc-user', 'BBBB-BBBB', API);
+    t.store.deviceCodes.approve('BBBB-BBBB', U2);
+
+    const r = apply(
+      dirOf({
+        users: [{ id: U1, userPrincipalName: 'ada@x.dev', displayName: 'Ada' }],
+        groups: [],
+        apps: [{ appId: API, displayName: 'API', appIdUri: 'api://api' }],
+      }),
+    );
+    expect(r.users.pruned).toBe(1);
+    expect(r.apps.pruned).toBe(1);
+    const n = (t.db.prepare('SELECT COUNT(*) AS n FROM device_codes').get() as { n: number }).n;
+    expect(n).toBe(0);
+  });
+});
+
+describe('tenant id case', () => {
+  it('reuses an existing upper-case tenant row for a lower-case configured id', () => {
+    t = buildTestStore();
+    const upper = TEST_TENANT_ID.replace(/1/g, 'A').toUpperCase();
+    t.store.tenants.upsert({ id: upper, displayName: 'Old', issuer: opts.issuer });
+    const dir = dirOf();
+    applyDirectory(t.db, () => t.now, t.store, dir, { ...opts, tenantId: upper.toLowerCase() });
+    expect(t.store.tenants.count()).toBe(1);
+    expect(t.store.users.getById(U1)!.tenantId).toBe(upper);
   });
 });
 

@@ -1,5 +1,6 @@
 import type { ResolvedDirectory } from '../config/directoryFile.js';
 import type { Database } from './db.js';
+import { transaction } from './db.js';
 import { applyDirectory, assertTenantMatches, type DirectoryApplyResult } from './directory.js';
 import type { Repositories } from './repositories/index.js';
 import { createRepositories } from './repositories/index.js';
@@ -57,9 +58,12 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
 
   const seedAll = (): SeedResult => {
     if (!directory) return seed(db, clock, seedOptions);
-    assertDirectoryTenant();
-    const builtIn = directory.includeBuiltInSeed ? seed(db, clock, seedOptions) : { inserted: 0 };
-    return { inserted: builtIn.inserted + applyFile().created };
+    // One transaction (nested calls become savepoints): a conflict leaves the DB as it was.
+    return transaction(db, () => {
+      assertDirectoryTenant();
+      const builtIn = directory.includeBuiltInSeed ? seed(db, clock, seedOptions) : { inserted: 0 };
+      return { inserted: builtIn.inserted + applyFile().created };
+    });
   };
 
   return {
@@ -71,11 +75,13 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
         if (repositories.tenants.getDefault() === undefined) seed(db, clock, seedOptions);
         return undefined;
       }
-      assertDirectoryTenant();
-      if (directory.includeBuiltInSeed && repositories.tenants.getDefault() === undefined) {
-        seed(db, clock, seedOptions);
-      }
-      return applyFile();
+      return transaction(db, () => {
+        assertDirectoryTenant();
+        if (directory.includeBuiltInSeed && repositories.tenants.getDefault() === undefined) {
+          seed(db, clock, seedOptions);
+        }
+        return applyFile();
+      });
     },
     assertDirectoryTenant,
     reset: (opts) => {
@@ -85,9 +91,12 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
       }
       // Clear, then re-seed through the composed path (built-in if allowed + file). The tracking
       // table is cleared with the data it describes.
-      reset(db, clock, { ...opts, ...seedOptions, reseed: false });
-      db.exec('DELETE FROM directory_applied;');
-      if (opts?.reseed ?? true) seedAll();
+      // All in one transaction so a failing apply rolls the reset back too.
+      transaction(db, () => {
+        reset(db, clock, { ...opts, ...seedOptions, reseed: false });
+        db.exec('DELETE FROM directory_applied;');
+        if (opts?.reseed ?? true) seedAll();
+      });
     },
     close: () => db.close(),
   };

@@ -324,6 +324,12 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
 
   // Apps
   const appIds = new Set<string>();
+  // Child ids are primary keys of app_scopes / app_roles / app_secrets: unique across ALL apps.
+  const globalChildIds: Record<DirectoryChildKind, Set<string>> = {
+    scope: new Set(),
+    role: new Set(),
+    secret: new Set(),
+  };
   const appIdUris = new Set<string>();
   const apps: ResolvedApp[] = file.apps.map((a, i) => {
     const appId = a.appId.toLowerCase();
@@ -343,9 +349,16 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     }
 
     const childIds = new Set<string>();
-    const claimId = (path: string, id: string): void => {
+    const claimId = (kind: DirectoryChildKind, path: string, id: string): void => {
       if (childIds.has(id)) add(path, `duplicate id '${id}' within app '${appId}'`);
       childIds.add(id);
+      if (globalChildIds[kind].has(id)) {
+        add(
+          path,
+          `id '${id}' is already used by a ${kind} of another app (ids must be unique across apps)`,
+        );
+      }
+      globalChildIds[kind].add(id);
     };
 
     const secretNames = new Set<string>();
@@ -356,7 +369,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       }
       secretNames.add(s.displayName);
       const id = s.id?.toLowerCase() ?? deterministicChildId(appId, 'secret', s.displayName);
-      claimId(`${path}.id`, id);
+      claimId('secret', `${path}.id`, id);
       return {
         id,
         displayName: s.displayName,
@@ -379,7 +392,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       if (scopeValues.has(s.value)) add(`${path}.value`, `duplicate scope value '${s.value}'`);
       scopeValues.add(s.value);
       const id = s.id?.toLowerCase() ?? deterministicChildId(appId, 'scope', s.value);
-      claimId(`${path}.id`, id);
+      claimId('scope', `${path}.id`, id);
       return {
         id,
         value: s.value,
@@ -394,7 +407,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       if (roleValues.has(r.value)) add(`${path}.value`, `duplicate app role value '${r.value}'`);
       roleValues.add(r.value);
       const id = r.id?.toLowerCase() ?? deterministicChildId(appId, 'role', r.value);
-      claimId(`${path}.id`, id);
+      claimId('role', `${path}.id`, id);
       return {
         id,
         value: r.value,
@@ -449,6 +462,15 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
   };
 }
 
+/** " at line L, column C" for a JSON.parse error, derived from its position; never file content. */
+function jsonErrorLocation(text: string, err: unknown): string {
+  const m = /position (\d+)/.exec(err instanceof Error ? err.message : '');
+  if (!m) return '';
+  const pos = Math.min(Number(m[1]), text.length);
+  const before = text.slice(0, pos).split('\n');
+  return ` at line ${before.length}, column ${before[before.length - 1]!.length + 1}`;
+}
+
 /** Read, JSON-parse and validate a directory file. Throws {@link DirectoryFileError}. */
 export function loadDirectoryFile(path: string): ResolvedDirectory {
   let text: string;
@@ -463,8 +485,10 @@ export function loadDirectoryFile(path: string): ResolvedDirectory {
   try {
     raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch (err) {
+    // V8's message can quote a snippet of the file (which may hold credentials): report the
+    // position only.
     throw new DirectoryFileError([
-      { path: '', message: `invalid JSON in ${path}: ${(err as Error).message}` },
+      { path: '', message: `invalid JSON in ${path}${jsonErrorLocation(text, err)}` },
     ]);
   }
   return parseDirectory(raw, path);

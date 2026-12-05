@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AjvModule from 'ajv';
 import addFormatsModule from 'ajv-formats';
@@ -279,6 +281,44 @@ describe('directory file - validation errors name the JSON path', () => {
     );
   });
 
+  it('requires explicit child ids to be unique across apps', () => {
+    const sharedScope = 'dddddddd-0000-0000-0000-0000000000d1';
+    const sharedRole = 'dddddddd-0000-0000-0000-0000000000d2';
+    const sharedSecret = 'dddddddd-0000-0000-0000-0000000000d3';
+    const paths = issuesOf({
+      version: 1,
+      apps: [
+        {
+          appId: A1,
+          displayName: 'a',
+          appIdUri: 'api://a',
+          isConfidential: true,
+          scopes: [{ id: sharedScope, value: 's' }],
+          appRoles: [
+            { id: sharedRole, value: 'r', displayName: 'r', allowedMemberTypes: ['User'] },
+          ],
+          secrets: [{ id: sharedSecret, displayName: 'd', value: 'v' }],
+        },
+        {
+          appId: A2,
+          displayName: 'b',
+          appIdUri: 'api://b',
+          isConfidential: true,
+          scopes: [{ id: sharedScope, value: 's' }],
+          appRoles: [
+            { id: sharedRole, value: 'r', displayName: 'r', allowedMemberTypes: ['User'] },
+          ],
+          secrets: [{ id: sharedSecret, displayName: 'd', value: 'v' }],
+        },
+      ],
+    }).map((i) => i.path);
+    expect([...paths].sort()).toEqual([
+      'apps[1].appRoles[0].id',
+      'apps[1].scopes[0].id',
+      'apps[1].secrets[0].id',
+    ]);
+  });
+
   it('allows the same scope value on different apps', () => {
     expect(() =>
       parseDirectory({
@@ -310,6 +350,30 @@ describe('directory file - validation errors name the JSON path', () => {
     expect(issues).toEqual([
       { path: 'apps[0].appIdUri', message: 'is required when the app declares scopes' },
     ]);
+  });
+
+  it('reports JSON syntax errors by line and column without echoing file content', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'el-dir-'));
+    try {
+      const path = join(dir, 'bad.json');
+      const lines = [
+        '{',
+        '  "version": 1,',
+        '  "users": [ {"password": "SuperSecret1!" "x": 1} ]',
+        '}',
+      ];
+      writeFileSync(path, lines.join(String.fromCharCode(10)));
+      let message = '';
+      try {
+        loadDirectoryFile(path);
+      } catch (err) {
+        message = (err as DirectoryFileError).message;
+      }
+      expect(message).toMatch(/invalid JSON in .* at line 3, column [0-9]+/);
+      expect(message).not.toContain('SuperSecret1!');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('reports a clear error for unreadable or invalid files', () => {
