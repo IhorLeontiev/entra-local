@@ -213,6 +213,47 @@ describe('password sign-in by identity', () => {
   });
 });
 
+describe('device-code approval sign-in by identity', () => {
+  it('accepts a userName identity on the device-code password form', async () => {
+    const app = await boot(newDbPath(), example(), { requirePassword: true });
+    const device = await app.inject({
+      method: 'POST',
+      url: `/${T}/oauth2/v2.0/devicecode`,
+      headers: FORM_HEADERS,
+      payload: form({ client_id: SPA, scope: 'openid' }),
+    });
+    const { user_code: userCode } = device.json() as { user_code: string };
+    const verify = `/${T}/oauth2/v2.0/devicecode/verify`;
+    const lookup = await app.inject({
+      method: 'POST',
+      url: verify,
+      headers: FORM_HEADERS,
+      payload: form({ __el_step: 'lookup', user_code: userCode }),
+    });
+    const state = /name="__el_state" value="([^"]*)"/
+      .exec(lookup.body)![1]!
+      .replace(/&amp;/g, '&')
+      .replace(/&#39;/g, "'")
+      .replace(/&quot;/g, '"');
+    const signIn = (name: string, password: string) =>
+      app.inject({
+        method: 'POST',
+        url: verify,
+        headers: FORM_HEADERS,
+        payload: form({
+          __el_step: 'signin',
+          __el_state: state,
+          __el_username: name,
+          __el_password: password,
+        }),
+      });
+    expect((await signIn('ada', 'wrong')).body).not.toContain('Approve sign-in');
+    const ok = await signIn('ADA', 'Password1!');
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toContain('Approve sign-in');
+  });
+});
+
 describe('Graph $select of identities and extension attributes', () => {
   async function token(app: FastifyInstance, oid: string): Promise<string> {
     const now = Math.floor(Date.now() / 1000);

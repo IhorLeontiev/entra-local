@@ -270,6 +270,23 @@ function run(
       })),
     ]),
   );
+  // Identities that omit the issuer may only have collided with explicit ones once the tenant
+  // domain is known (parse cannot tell when neither tenant.domain nor tenant.id is in the file).
+  const seenIdentities = new Map<string, string>();
+  for (const [userId, list] of wantedIdentities) {
+    for (const i of list) {
+      const key = `${i.issuer.toLowerCase()}\u0000${i.issuerAssignedId.toLowerCase()}`;
+      const other = seenIdentities.get(key);
+      if (other !== undefined && other !== userId) {
+        throw new DirectoryConflictError(
+          `Cannot apply directory file ${src}: identity '${i.issuerAssignedId}' (issuer ${i.issuer}) is ` +
+            `declared for users ${other} and ${userId}. Fix: make the identities distinct, or set ` +
+            `tenant.domain so the default issuer is explicit.`,
+        );
+      }
+      seenIdentities.set(key, userId);
+    }
+  }
   const identitiesChanged = new Set<string>();
   for (const u of directory.users) {
     const wanted = wantedIdentities.get(u.id)!;
