@@ -41,8 +41,9 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🪪 **Real RS256-signed JWTs** — ID and access tokens validatable against a working JWKS
   endpoint.
 - 👥 **Minimal Microsoft Graph** — read `/me`, `/users`, `/groups`.
-- 🆕 **Self-service sign-up (opt-in)** — `SELF_SERVICE_SIGNUP=true` adds External ID-style account
-  creation with a simulated e-mail code; see [docs/self-service.md](docs/self-service.md).
+- 🆕 **Self-service sign-up & password reset (opt-in)** — `SELF_SERVICE_SIGNUP=true` and
+  `PASSWORD_RESET=true` add External ID-style account creation and password recovery with a simulated
+  e-mail code; see [docs/self-service.md](docs/self-service.md).
 - 🖥️ **Web portal** — register users, groups, and app registrations; copy ready-to-paste
   MSAL config snippets.
 - 💾 **SQLite persistence** — state survives restarts; deterministic seed data for CI.
@@ -411,8 +412,9 @@ self-signed cert) lives under `data/` (gitignored).
   `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
 - 🔌 **[MSAL client configuration](docs/msal-client-config.md)** — per-platform authority,
   `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
-- 🆕 **[Self-service sign-up](docs/self-service.md)** — `SELF_SERVICE_SIGNUP`: "No account? Create one",
-  `prompt=create`, and a simulated e-mail verification code (off by default).
+- 🆕 **[Self-service sign-up & password reset](docs/self-service.md)** — `SELF_SERVICE_SIGNUP`
+  ("No account? Create one", `prompt=create`) and `PASSWORD_RESET` ("Forgot password?"), both with a
+  simulated e-mail verification code (off by default; `PASSWORD_RESET` is dev-only account takeover).
 - 🎫 **[Token configuration](docs/token-configuration.md)** — optional claims & group claims:
   ID-token vs access-token ownership, supported claims, group overage, and portal steps.
 - 🤝 **[Contributing](CONTRIBUTING.md)** — how to propose changes (open an issue first) and the
@@ -439,6 +441,8 @@ design** so it stays easy to run and reset:
   fully open to anyone who can reach the port.
 - **Publicly known, seeded credentials** — fixed users, passwords, and app secrets ship in the
   source (listed below) so flows are reproducible in CI.
+- **`PASSWORD_RESET=true` is account takeover by design** — when enabled, anyone who can reach the port
+  can reset any account's password (the code is shown on the page).
 - **Self-signed TLS** — a certificate you must explicitly trust or bypass, in dev only.
 - **Signing keys stored unencrypted** on disk, to keep a stable `kid` across restarts.
 - **No MFA, Conditional Access, consent, rate limiting, or audit** — the sign-in page even

@@ -125,6 +125,7 @@ as a local identity provider. Feature numbers in this iteration are placeholders
 | # | Feature | Description | UI | Dependencies | Status |
 |---|---------|-------------|----|--------------|--------|
 | 30 | Self-service sign-up | `SELF_SERVICE_SIGNUP`: "No account? Create one" + `prompt=create`; e-mail → simulated 6-digit code → profile (+ password) → signed in; default off | ✓ | 6, 16 | ✅ |
+| 31 | Password reset | `PASSWORD_RESET` (with `REQUIRE_PASSWORD`): "Forgot password?" → e-mail → simulated code → new password → signed in; default off; dev-only account-takeover warning | ✓ | 16, 30 | ✅ |
 
 ## Deferred
 | Feature | Rationale |
