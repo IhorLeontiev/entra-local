@@ -145,6 +145,10 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
 ```
 
 - **`tenant.domain`** is the default `issuer` of user identities. Without it, `<tenant id>.onmicrosoft.com`.
+  Setting it is recommended: identity uniqueness is **per issuer** (an identity without an issuer and one
+  that names the default issuer explicitly are the same identity, compared case-insensitively), and an explicit
+  domain keeps files readable and independent of the tenant id. If the file has neither `tenant.domain` nor
+  `tenant.id`, such a clash is detected when the file is applied and stops start-up.
 - **`customAttributes`** declare extension attributes. Names start with a letter (letters, digits, `_`), are
   unique case-insensitively and cannot be `givenName`, `surname` or `displayName`. Their wire (Graph) name is
   `extension_<extensionAppId without dashes>_<Name>`. `int64` values must be integers within the int64 range
@@ -156,8 +160,10 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
   Flows are read from the loaded file at runtime (there are no tables); they are used by native
   authentication and the shared create-user-from-flow helper (`src/identity/userFlows.ts`).
 - **`users[].identities`** are sign-in identities (`emailAddress` or `userName`). `(issuer, issuerAssignedId)` is
-  unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password form accepts
-  the user principal name **or** any identity's `issuerAssignedId` (the exact UPN wins).
+  unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password forms (sign-in
+  and device-code approval) accept the user principal name (case-insensitive; the exact-case match wins) **or**
+  any identity's `issuerAssignedId`. The UPN is tried first, so an identity may not equal another user's UPN
+  (rejected when the file is loaded).
 
 For a declared user the file is authoritative for identities and custom attributes, like other child
 collections: a user that omits them has them removed on the next apply. An identity can move between two

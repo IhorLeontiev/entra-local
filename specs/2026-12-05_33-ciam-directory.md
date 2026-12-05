@@ -42,8 +42,8 @@ from the attributes a flow collects.
 
 - Native authentication, Graph user writes, restore / permanent delete of deleted items, OTP callout (later
   branches; `deleted_items` only exists here).
-- Using identities in the account picker, the device-code approval page or the self-service pages (they keep
-  UPN / mail matching).
+- Using identities in the account picker or the self-service pages (they keep UPN / mail matching). The
+  device-code approval password form does use them.
 - Narrowing Graph responses by `$select` in general.
 
 ## Contract
@@ -73,15 +73,28 @@ removes identities with the user (cascade).
 
 ### Runtime
 
-- `findBySignInName(name)`: exact UPN first, then any identity's `issuerAssignedId`, case-insensitively.
+- `findBySignInName(name)`: UPN first (case-insensitive, an exact-case match wins), then any identity's
+  `issuerAssignedId`, case-insensitively. `findByEmail(email)`: UPN or `mail`, case-insensitively.
 - `createUserFromFlow(store, config, flow, { email, attributes, password? })`: validates, then in one
   transaction creates the user (UPN = mail = lower-cased e-mail; custom attributes; built-ins) and an
   `emailAddress` identity (issuer = `tenant.domain`, else `<tenantId>.onmicrosoft.com`). Throws
-  `UserFlowAttributesError` (`invalid`, `missing`) or `UserAlreadyExistsError` (precheck and mapped UNIQUE
-  violation, so a replayed final step is not a 500).
+  `InvalidEmailError`, `UserFlowAttributesError` (`invalid`, `missing`) or `UserAlreadyExistsError` (precheck
+  on UPN, `mail` and identities in any case, plus the UNIQUE violation mapped by SQLite error code 2067, so a
+  replayed final step is not a 500).
 - `validateAttributes(flow, values)`: every flow attribute is required; a required boolean must be `true`;
   types are checked; attributes the flow does not collect are `invalid`.
 - Graph: `identities` and `extension_<appId>_<Name>` only when `$select` names them.
+
+## Known differences and follow-ups
+
+- `int64` values are JSON numbers: integers beyond 2^53 lose precision, and the exact int64 maximum cannot be
+  written; keep values small.
+- `$select` adds `identities` / `extension_*` but does not narrow the rest of the response.
+- The hosted self-service sign-up still creates users without an identity; native authentication will use
+  `createUserFromFlow`.
+- `deleted_items` has no writer yet (Graph deletes will record into it).
+- A file identity may not equal another user's UPN (rejected at load); identities of users that are not in the
+  file are not checked against file UPNs until applied (the declared entity then replaces the clashing user).
 
 ## Acceptance criteria
 
