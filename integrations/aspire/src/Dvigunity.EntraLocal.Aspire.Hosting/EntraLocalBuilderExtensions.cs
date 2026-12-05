@@ -8,7 +8,8 @@ public static class EntraLocalBuilderExtensions
 {
     private const string DataPath = "/app/data";
     private const string SeedContainerPath = "/app/seed/directory.json";
-    private const string TlsContainerDir = "/app/tls";
+    private const string TlsCertContainerPath = "/app/tls/tls.crt";
+    private const string TlsKeyContainerPath = "/app/tls/tls.key";
 
     /// <summary>
     /// Adds the Entra Local emulator container. It is published on https://localhost:<paramref name="port"/>
@@ -81,9 +82,10 @@ public static class EntraLocalBuilderExtensions
 
         var fileTenantId = ReadTenantId(full);
         var resource = builder.Resource;
+        // Both ids are already normalised to lowercase, so an ordinal comparison is enough.
         if (fileTenantId is not null
             && resource.ExplicitTenantId is not null
-            && !Guid.Parse(resource.ExplicitTenantId).Equals(Guid.Parse(fileTenantId)))
+            && resource.ExplicitTenantId != fileTenantId)
         {
             throw new InvalidOperationException(
                 $"Entra Local resource '{resource.Name}' was given tenant id '{resource.ExplicitTenantId}' but the seed file '{full}' " +
@@ -120,12 +122,12 @@ public static class EntraLocalBuilderExtensions
         foreach (var callback in builder.Resource.Annotations.OfType<HttpsCertificateConfigurationCallbackAnnotation>().ToList())
             builder.Resource.Annotations.Remove(callback);
         // Calling WithTlsCertificate again replaces the previous files.
-        RemoveMounts(builder.Resource, $"{TlsContainerDir}/tls.crt", $"{TlsContainerDir}/tls.key");
+        RemoveMounts(builder.Resource, TlsCertContainerPath, TlsKeyContainerPath);
         return builder
-            .WithBindMount(cert, $"{TlsContainerDir}/tls.crt", isReadOnly: true)
-            .WithBindMount(key, $"{TlsContainerDir}/tls.key", isReadOnly: true)
-            .WithEnvironment("TLS_CERT", $"{TlsContainerDir}/tls.crt")
-            .WithEnvironment("TLS_KEY", $"{TlsContainerDir}/tls.key");
+            .WithBindMount(cert, TlsCertContainerPath, isReadOnly: true)
+            .WithBindMount(key, TlsKeyContainerPath, isReadOnly: true)
+            .WithEnvironment("TLS_CERT", TlsCertContainerPath)
+            .WithEnvironment("TLS_KEY", TlsKeyContainerPath);
     }
 
     /// <summary>Sets <c>SELF_SERVICE_SIGNUP</c> (needs an emulator image with the sign-up feature).</summary>
