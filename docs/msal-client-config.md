@@ -51,6 +51,17 @@ passes when the authority uses the GUID.
 `x5c` is intentionally **omitted** from the JWKS — all four MSAL stacks verify RS256 from `n`/`e`/`kid`.
 (If a future validator ever hard-requires `x5c`, the fix lives in the JWKS construction of feature #3.)
 
+### Sign-out and `post_logout_redirect_uri`
+
+`logoutRedirect` / `pca.logout` send the browser to `<origin>/<tenantId>/oauth2/v2.0/logout` with
+`post_logout_redirect_uri` (and `client_id` / `id_token_hint`). The emulator always clears its SSO session
+first. By default it then shows a "signed out" page with a "Return to application" link when the URI
+exactly matches one of the client's registered redirect URIs. Set **`LOGOUT_REDIRECT=true`** (or
+`"logoutRedirect": true` in the config file) to make it answer `302` to that URI instead, like Entra
+(`state` is appended when supplied). Requirements either way: the URI must be registered as a redirect
+URI of the client, use `http`/`https`, and the client must be identifiable from `client_id` or the
+`id_token_hint` (`aud`/`azp`).
+
 ## Worked examples
 
 The runnable references live in:
