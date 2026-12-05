@@ -1,0 +1,82 @@
+# Fork-only (not part of any upstream PR): publishes Dvigunity.EntraLocal.Aspire.Hosting to nuget.org.
+# Tag format: aspire-v<package version>, e.g. aspire-v0.1.0-dvigunity.1. The version must be a prerelease and the
+# tagged commit must be on the dvigunity branch. The default emulator image tag is read from the package csproj
+# (single source), checked to exist publicly, and the test suite runs against that exact image before pushing.
+name: Aspire publish
+
+on:
+  push:
+    tags: ['aspire-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'IhorLeontiev/entra-local'
+    runs-on: ubuntu-latest
+    env:
+      CSPROJ: integrations/aspire/src/Dvigunity.EntraLocal.Aspire.Hosting/Dvigunity.EntraLocal.Aspire.Hosting.csproj
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and image, check the tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#aspire-v}"
+          if [[ "$VERSION" != *-* ]]; then
+            echo "::error::Version '$VERSION' has no prerelease suffix; only prereleases are published."
+            exit 1
+          fi
+          git fetch --no-tags origin dvigunity
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/dvigunity; then
+            echo "::error::The tagged commit is not on the dvigunity branch."
+            exit 1
+          fi
+          IMAGE_TAG="$(sed -n 's#.*<EntraLocalImageTag[^>]*>\([^<]*\)</EntraLocalImageTag>.*#\1#p' "$CSPROJ" | head -n1)"
+          if [[ -z "$IMAGE_TAG" || "$IMAGE_TAG" == "latest" ]]; then
+            echo "::error::Could not read a pinned EntraLocalImageTag from $CSPROJ."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/ihorleontiev/entra-local:$IMAGE_TAG" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      # Anonymous on purpose: consumers pull the image without credentials, so it must be public.
+      - name: Verify the pinned image exists and is public
+        run: |
+          mkdir -p "$RUNNER_TEMP/anon-docker"
+          DOCKER_CONFIG="$RUNNER_TEMP/anon-docker" docker manifest inspect "$IMAGE" > /dev/null
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Create and trust the ASP.NET dev certificate
+        run: |
+          dotnet dev-certs https
+          dotnet dev-certs https --export-path "$RUNNER_TEMP/devcert.pem" --format Pem --no-password
+          cat "$RUNNER_TEMP/devcert.pem" /etc/ssl/certs/ca-certificates.crt > "$RUNNER_TEMP/ca-bundle.pem"
+          echo "SSL_CERT_FILE=$RUNNER_TEMP/ca-bundle.pem" >> "$GITHUB_ENV"
+
+      - name: Test against the pinned image
+        working-directory: integrations/aspire
+        env:
+          ENTRA_LOCAL_TEST_IMAGE: ${{ env.IMAGE }}
+          ENTRA_LOCAL_TEST_IMAGE_HAS_SEED_FILE: '1'
+        run: dotnet test EntraLocal.Aspire.slnx
+
+      - name: Pack
+        working-directory: integrations/aspire
+        run: >
+          dotnet pack src/Dvigunity.EntraLocal.Aspire.Hosting -c Release
+          -p:Version="$VERSION" -p:EntraLocalImageTag="$IMAGE_TAG" -o artifacts
+
+      - name: Push to nuget.org
+        working-directory: integrations/aspire
+        run: >
+          dotnet nuget push "artifacts/*.nupkg"
+          --api-key "${{ secrets.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate

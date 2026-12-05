@@ -1,0 +1,61 @@
+name: Aspire integration
+
+on:
+  push:
+    branches: [main, dvigunity]
+    paths:
+      - 'integrations/aspire/**'
+      - 'Dockerfile'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'portal/**'
+      - 'scripts/**'
+      - 'src/**'
+      - '.github/workflows/aspire.yml'
+  pull_request:
+    paths:
+      - 'integrations/aspire/**'
+      - 'Dockerfile'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'portal/**'
+      - 'scripts/**'
+      - 'src/**'
+      - '.github/workflows/aspire.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Microsoft.Identity.Web versions the smoke test runs against (ParcelWave / Carruko).
+        miw: ['4.3.0', '4.14.2']
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build emulator image
+        run: docker build -t entra-local:aspire-test .
+
+      # The tests talk to the emulator over TLS and Aspire health-checks it, so the ASP.NET dev cert must be
+      # trusted. On Linux .NET reads SSL_CERT_FILE, so export the cert and point it there.
+      - name: Create and trust the ASP.NET dev certificate
+        run: |
+          dotnet dev-certs https
+          dotnet dev-certs https --export-path "$RUNNER_TEMP/devcert.pem" --format Pem --no-password
+          cat "$RUNNER_TEMP/devcert.pem" /etc/ssl/certs/ca-certificates.crt > "$RUNNER_TEMP/ca-bundle.pem"
+          echo "SSL_CERT_FILE=$RUNNER_TEMP/ca-bundle.pem" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: integrations/aspire
+        run: dotnet build EntraLocal.Aspire.slnx -p:MiwVersion=${{ matrix.miw }}
+
+      - name: Test
+        working-directory: integrations/aspire
+        run: dotnet test EntraLocal.Aspire.slnx --no-build -p:MiwVersion=${{ matrix.miw }}

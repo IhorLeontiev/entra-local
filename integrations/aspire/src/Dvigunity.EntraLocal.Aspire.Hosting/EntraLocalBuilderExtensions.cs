@@ -1,0 +1,247 @@
+using System.Text.Json;
+using Aspire.Hosting.ApplicationModel;
+
+namespace Aspire.Hosting;
+
+/// <summary>Extension methods for running the Entra Local emulator from an Aspire AppHost.</summary>
+public static class EntraLocalBuilderExtensions
+{
+    private const string DataPath = "/app/data";
+    private const string SeedContainerPath = "/app/seed/directory.json";
+    private const string TlsContainerDir = "/app/tls";
+
+    /// <summary>
+    /// Adds the Entra Local emulator container. It is published on https://localhost:<paramref name="port"/>
+    /// (compat origin: issuer, discovery and token URLs all use that origin) and served with the ASP.NET Core
+    /// developer certificate (run <c>dotnet dev-certs https --trust</c> once), or use
+    /// <see cref="WithTlsCertificate"/> to supply your own PEM files.
+    /// </summary>
+    /// <param name="builder">The AppHost builder.</param>
+    /// <param name="name">Resource name.</param>
+    /// <param name="port">Host port; the container keeps listening on 8443 internally.</param>
+    /// <param name="tenantId">Tenant id; defaults to <see cref="EntraLocalResource.DefaultTenantId"/> unless a seed file with <c>tenant.id</c> is added.</param>
+    public static IResourceBuilder<EntraLocalResource> AddEntraLocal(
+        this IDistributedApplicationBuilder builder, string name, int port = 8443, string? tenantId = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
+        if (tenantId is not null) tenantId = EntraLocalResource.NormalizeTenantId(tenantId, nameof(tenantId));
+
+        var resource = new EntraLocalResource(name, port, tenantId);
+
+        return builder.AddResource(resource)
+            .WithImage(EntraLocalContainerImageTags.Image)
+            .WithImageRegistry(EntraLocalContainerImageTags.Registry)
+            .WithImageTag(EntraLocalContainerImageTags.Tag)
+            .WithHttpsEndpoint(port: port, targetPort: EntraLocalResource.ContainerPort,
+                name: EntraLocalResource.HttpsEndpointName, isProxied: false)
+            .WithEnvironment("HOST", "0.0.0.0")
+            .WithEnvironment("PORT", EntraLocalResource.ContainerPort.ToString())
+            .WithEnvironment("ORIGIN_MODE", "compat")
+            .WithEnvironment(ctx =>
+            {
+                ctx.EnvironmentVariables["PUBLIC_ORIGIN"] = resource.Origin;
+                ctx.EnvironmentVariables["TENANT_ID"] = resource.TenantId;
+            })
+            .WithHttpsDeveloperCertificate()
+            .WithHttpsCertificateConfiguration(ctx =>
+            {
+                ctx.EnvironmentVariables["TLS_CERT"] = ctx.CertificatePath;
+                ctx.EnvironmentVariables["TLS_KEY"] = ctx.KeyPath;
+                return Task.CompletedTask;
+            })
+            .WithHttpHealthCheck("/health", endpointName: EntraLocalResource.HttpsEndpointName)
+            .ExcludeFromManifest();
+    }
+
+    /// <summary>Persists the emulator database (and generated state) in a Docker volume mounted at /app/data.</summary>
+    public static IResourceBuilder<EntraLocalResource> WithDataVolume(
+        this IResourceBuilder<EntraLocalResource> builder, string? name = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithVolume(name ?? VolumeNameGenerator.Generate(builder, "data"), DataPath);
+    }
+
+    /// <summary>
+    /// Mounts a declarative directory file read-only at /app/seed/directory.json and sets <c>SEED_FILE</c>.
+    /// The file is read now; if it has <c>tenant.id</c> that value becomes the resource's tenant id.
+    /// Needs an emulator image that supports <c>SEED_FILE</c>.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithSeedFile(
+        this IResourceBuilder<EntraLocalResource> builder, string path)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        var full = Path.GetFullPath(path, builder.ApplicationBuilder.AppHostDirectory);
+        if (!File.Exists(full))
+            throw new FileNotFoundException($"Entra Local seed file not found: {full}", full);
+
+        var fileTenantId = ReadTenantId(full);
+        var resource = builder.Resource;
+        if (fileTenantId is not null
+            && resource.ExplicitTenantId is not null
+            && !Guid.Parse(resource.ExplicitTenantId).Equals(Guid.Parse(fileTenantId)))
+        {
+            throw new InvalidOperationException(
+                $"Entra Local resource '{resource.Name}' was given tenant id '{resource.ExplicitTenantId}' but the seed file '{full}' " +
+                $"declares tenant.id '{fileTenantId}'. Remove one of them: the seed file is the single source of the tenant id.");
+        }
+        // Calling WithSeedFile again replaces the previous file (and its tenant id).
+        resource.TenantId = fileTenantId ?? resource.ExplicitTenantId ?? EntraLocalResource.DefaultTenantId;
+        RemoveMounts(resource, SeedContainerPath);
+
+        return builder
+            .WithBindMount(full, SeedContainerPath, isReadOnly: true)
+            .WithEnvironment("SEED_FILE", SeedContainerPath);
+    }
+
+    /// <summary>
+    /// Serves TLS with your own PEM certificate and key instead of the ASP.NET developer certificate
+    /// (<c>TLS_CERT</c>/<c>TLS_KEY</c>). The key must be readable by the container user (<c>node</c>).
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithTlsCertificate(
+        this IResourceBuilder<EntraLocalResource> builder, string certPemPath, string keyPemPath)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(certPemPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(keyPemPath);
+
+        var baseDir = builder.ApplicationBuilder.AppHostDirectory;
+        var cert = Path.GetFullPath(certPemPath, baseDir);
+        var key = Path.GetFullPath(keyPemPath, baseDir);
+        if (!File.Exists(cert)) throw new FileNotFoundException($"TLS certificate not found: {cert}", cert);
+        if (!File.Exists(key)) throw new FileNotFoundException($"TLS key not found: {key}", key);
+
+        // Drop the developer-certificate wiring so the two sources never compete for TLS_CERT/TLS_KEY.
+        builder.WithoutHttpsCertificate();
+        foreach (var callback in builder.Resource.Annotations.OfType<HttpsCertificateConfigurationCallbackAnnotation>().ToList())
+            builder.Resource.Annotations.Remove(callback);
+        // Calling WithTlsCertificate again replaces the previous files.
+        RemoveMounts(builder.Resource, $"{TlsContainerDir}/tls.crt", $"{TlsContainerDir}/tls.key");
+        return builder
+            .WithBindMount(cert, $"{TlsContainerDir}/tls.crt", isReadOnly: true)
+            .WithBindMount(key, $"{TlsContainerDir}/tls.key", isReadOnly: true)
+            .WithEnvironment("TLS_CERT", $"{TlsContainerDir}/tls.crt")
+            .WithEnvironment("TLS_KEY", $"{TlsContainerDir}/tls.key");
+    }
+
+    /// <summary>Sets <c>SELF_SERVICE_SIGNUP</c> (needs an emulator image with the sign-up feature).</summary>
+    public static IResourceBuilder<EntraLocalResource> WithSelfServiceSignUp(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
+        builder.WithEnvironment("SELF_SERVICE_SIGNUP", Flag(enabled));
+
+    /// <summary>Sets <c>REQUIRE_PASSWORD</c>: sign-in asks for a password instead of an account picker.</summary>
+    public static IResourceBuilder<EntraLocalResource> WithPasswordSignIn(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
+        builder.WithEnvironment("REQUIRE_PASSWORD", Flag(enabled));
+
+    /// <summary>
+    /// Sets <c>PASSWORD_RESET</c> (needs an emulator image with the feature). Anyone who can reach the port
+    /// can take over any account while this is on; keep the emulator bound to localhost.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithPasswordReset(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
+        builder.WithEnvironment("PASSWORD_RESET", Flag(enabled));
+
+    /// <summary>
+    /// Passes the emulator settings to a Microsoft.Identity.Web consumer as <c>{section}__Instance</c>,
+    /// <c>{section}__TenantId</c> and <c>{section}__ClientId</c>. Does not add <c>WaitFor</c>; add it if
+    /// the consumer must start after the emulator is healthy.
+    /// </summary>
+    public static IResourceBuilder<T> WithEntraLocalIdentityWeb<T>(
+        this IResourceBuilder<T> builder, IResourceBuilder<EntraLocalResource> entraLocal,
+        string clientId, string section = "AzureAd") where T : IResourceWithEnvironment
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(entraLocal);
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(section);
+
+        // localhost values must never reach deployment output.
+        if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode) return builder;
+
+        var entra = entraLocal.Resource;
+        return builder.WithEnvironment(ctx =>
+        {
+            ctx.EnvironmentVariables[$"{section}__Instance"] = entra.Instance;
+            ctx.EnvironmentVariables[$"{section}__TenantId"] = entra.TenantId;
+            ctx.EnvironmentVariables[$"{section}__ClientId"] = clientId;
+        });
+    }
+
+    /// <summary>
+    /// Passes the emulator settings under caller-chosen environment variable names. A null name is skipped.
+    /// The authority is <c>https://localhost:{port}/{tenantId}</c>, the instance has a trailing slash and
+    /// known authorities is <c>localhost:{port}</c>.
+    /// </summary>
+    public static IResourceBuilder<T> WithEntraLocalEnvironment<T>(
+        this IResourceBuilder<T> builder, IResourceBuilder<EntraLocalResource> entraLocal,
+        string? authorityVar = null, string? instanceVar = null, string? tenantIdVar = null,
+        string? knownAuthoritiesVar = null) where T : IResourceWithEnvironment
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(entraLocal);
+
+        if (builder.ApplicationBuilder.ExecutionContext.IsPublishMode) return builder;
+
+        var entra = entraLocal.Resource;
+        return builder.WithEnvironment(ctx =>
+        {
+            if (authorityVar is not null) ctx.EnvironmentVariables[authorityVar] = entra.Authority;
+            if (instanceVar is not null) ctx.EnvironmentVariables[instanceVar] = entra.Instance;
+            if (tenantIdVar is not null) ctx.EnvironmentVariables[tenantIdVar] = entra.TenantId;
+            if (knownAuthoritiesVar is not null) ctx.EnvironmentVariables[knownAuthoritiesVar] = entra.KnownAuthority;
+        });
+    }
+
+    private static string Flag(bool value) => value ? "true" : "false";
+
+    private static void RemoveMounts(EntraLocalResource resource, params string[] targets)
+    {
+        foreach (var mount in resource.Annotations.OfType<ContainerMountAnnotation>()
+                     .Where(m => targets.Contains(m.Target)).ToList())
+            resource.Annotations.Remove(mount);
+    }
+
+    private static string? ReadTenantId(string file)
+    {
+        JsonDocument doc;
+        try
+        {
+            // Strict JSON, like the emulator: no comments, no trailing commas.
+            doc = JsonDocument.Parse(File.ReadAllText(file));
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidOperationException($"Seed file '{file}' is not valid JSON: {e.Message}", e);
+        }
+
+        using (doc)
+        {
+            return ReadTenantId(doc.RootElement, file);
+        }
+    }
+
+    private static string? ReadTenantId(JsonElement root, string file)
+    {
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("tenant", out var tenant)
+            && tenant.ValueKind == JsonValueKind.Object
+            && tenant.TryGetProperty("id", out var id))
+        {
+            var value = id.ValueKind == JsonValueKind.String ? id.GetString() : null;
+            try
+            {
+                return EntraLocalResource.NormalizeTenantId(value ?? "", "tenant.id");
+            }
+            catch (ArgumentException e)
+            {
+                throw new InvalidOperationException($"Seed file '{file}': {e.Message}", e);
+            }
+        }
+        return null;
+    }
+}

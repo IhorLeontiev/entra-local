@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Dvigunity.EntraLocal.Aspire.Hosting</PackageId>
+    <Version>0.1.0-dvigunity.1</Version>
+    <Description>.NET Aspire hosting integration for the Entra Local (Microsoft Entra ID / External ID) emulator: run the emulator container from the AppHost with the ASP.NET dev certificate and wire its settings into Microsoft.Identity.Web consumers.</Description>
+    <Authors>Dvigunity</Authors>
+    <PackageTags>aspire;integration;hosting;entra;entra-local;identity;emulator;oidc</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/IhorLeontiev/entra-local/tree/dvigunity/integrations/aspire</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/IhorLeontiev/entra-local</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <RootNamespace>Aspire.Hosting</RootNamespace>
+    <!-- The dev-certificate API (WithHttpsDeveloperCertificate and friends) is experimental in Aspire 13.3;
+         that is why this package ships as a prerelease. Consumers are not affected by the suppression. -->
+    <NoWarn>$(NoWarn);ASPIRECERTIFICATES001</NoWarn>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Default emulator image tag baked into the package at pack time: dotnet pack -p:EntraLocalImageTag=x.y.z -->
+    <EntraLocalImageTag Condition="'$(EntraLocalImageTag)' == ''">0.1.2-dvigunity.1</EntraLocalImageTag>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting" Version="13.3.5" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Dvigunity.EntraLocal.Aspire.Hosting.Tests" />
+  </ItemGroup>
+
+  <Target Name="GenerateEntraLocalImageDefaults" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_ImageDefaultsFile>$(IntermediateOutputPath)EntraLocalImageDefaults.g.cs</_ImageDefaultsFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ImageDefaultsFile)" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="// &lt;auto-generated /&gt;;namespace Aspire.Hosting%3B;/// &lt;summary&gt;Default emulator container image, pinned at pack time (never `latest`).&lt;/summary&gt;;internal static class EntraLocalContainerImageTags;{;    /// &lt;summary&gt;Registry host.&lt;/summary&gt;;    public const string Registry = &quot;ghcr.io&quot;%3B;    /// &lt;summary&gt;Image repository.&lt;/summary&gt;;    public const string Image = &quot;ihorleontiev/entra-local&quot;%3B;    /// &lt;summary&gt;Image tag.&lt;/summary&gt;;    public const string Tag = &quot;$(EntraLocalImageTag)&quot;%3B;}" />
+    <ItemGroup>
+      <Compile Include="$(_ImageDefaultsFile)" />
+      <FileWrites Include="$(_ImageDefaultsFile)" />
+    </ItemGroup>
+  </Target>
+
+</Project>
