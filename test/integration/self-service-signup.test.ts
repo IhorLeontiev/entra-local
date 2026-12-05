@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SEED } from '../../src/store/seed.js';
+import type { CodeSender } from '../../src/identity/codeDelivery.js';
 import { buildTestApp, type TestApp } from '../helpers/buildTestApp.js';
 import { TEST_TENANT_ID } from '../helpers/constants.js';
 
@@ -775,4 +776,22 @@ describe('code delivery seam', () => {
       surface: 'hosted',
     });
   });
+});
+
+describe('code delivery failure', () => {
+  const senders: [string, CodeSender][] = [
+    ['reports delivered:false', { send: () => Promise.resolve({ delivered: false, reason: 'x' }) }],
+    ['throws', { send: () => Promise.reject(new Error('network down')) }],
+  ];
+  for (const [label, sender] of senders) {
+    it(`shows the HTML error page when the sender ${label}`, async () => {
+      ctx = await buildTestApp({ selfServiceSignUp: true }, { codeSender: sender });
+      const { flow } = await startViaPrompt();
+      const res = await submitEmail(flow, 'Nora.Newuser@Example.test');
+      expect(res.statusCode).toBe(400);
+      expect(res.headers['content-type']).toContain('text/html');
+      expect(res.body).toContain('We could not send the verification code. Please try again.');
+      expect(res.body).not.toContain('el-simulated-code');
+    });
+  }
 });

@@ -127,6 +127,25 @@ describe('createCodeDelivery', () => {
     ]);
   });
 
+  it('treats a throwing sender as a failed delivery, warns and records nothing', async () => {
+    const logs: string[] = [];
+    const warns: string[] = [];
+    const sender: CodeSender = { send: () => Promise.reject(new Error('network down')) };
+    const delivery = createCodeDelivery({
+      log: (m) => logs.push(m),
+      warn: (m) => warns.push(m),
+      sender,
+    });
+    await expect(delivery.deliverCode(req())).resolves.toEqual({
+      delivered: false,
+      reason: 'network down',
+    });
+    expect(delivery.outbox()).toEqual([]);
+    expect(logs).toEqual([]);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('network down');
+  });
+
   it('keeps the last 100 entries and drops the oldest', async () => {
     const delivery = createCodeDelivery({ log: () => undefined });
     for (let i = 0; i < 105; i++) {
