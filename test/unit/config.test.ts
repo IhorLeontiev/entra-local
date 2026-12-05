@@ -41,6 +41,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.tls.certDir).toBe(DEFAULTS.tlsCertDir);
     expect(config.requirePassword).toBe(false);
     expect(config.selfServiceSignUp).toBe(false);
+    expect(config.passwordReset).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
@@ -214,6 +215,15 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     expect(
       loadConfig(baseEnv({ CONFIG_FILE: file, SELF_SERVICE_SIGNUP: 'false' })).selfServiceSignUp,
     ).toBe(false);
+  });
+
+  it('reads PASSWORD_RESET from env and passwordReset from the config file', () => {
+    expect(loadConfig(baseEnv({ PASSWORD_RESET: 'true' })).passwordReset).toBe(true);
+    const file = writeConfigFile({ passwordReset: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).passwordReset).toBe(true);
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file, PASSWORD_RESET: 'false' })).passwordReset).toBe(
+      false,
+    );
   });
 
   it('absent config file is not an error', () => {

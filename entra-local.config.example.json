@@ -12,6 +12,7 @@
   },
   "requirePassword": false,
   "selfServiceSignUp": false,
+  "passwordReset": false,
   "tokenLifetimes": {
     "authCode": 300,
     "idToken": 3600,
