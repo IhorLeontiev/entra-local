@@ -103,26 +103,23 @@ export function isPlausibleEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+$/.test(email);
 }
 
+/** Whether the user's UPN or mail equals the already lower-cased `lower`. */
+function hasEmail(user: User, lower: string): boolean {
+  return (
+    user.userPrincipalName.toLowerCase() === lower || (user.mail ?? '').toLowerCase() === lower
+  );
+}
+
 /** Find any user (enabled or not) whose UPN or mail equals `email`, case-insensitively. */
 export function findUserByEmail(store: Store, email: string): User | undefined {
   const lower = email.toLowerCase();
-  return store.users
-    .list({ top: 100_000 })
-    .find(
-      (u) => u.userPrincipalName.toLowerCase() === lower || (u.mail ?? '').toLowerCase() === lower,
-    );
+  return store.users.list({ top: 100_000 }).find((u) => hasEmail(u, lower));
 }
 
 /** Find an ENABLED user whose UPN or mail equals `email`, case-insensitively (password reset). */
 export function findEnabledUserByEmail(store: Store, email: string): User | undefined {
   const lower = email.toLowerCase();
-  return store.users
-    .list({ top: 100_000 })
-    .find(
-      (u) =>
-        u.accountEnabled &&
-        (u.userPrincipalName.toLowerCase() === lower || (u.mail ?? '').toLowerCase() === lower),
-    );
+  return store.users.list({ top: 100_000 }).find((u) => u.accountEnabled && hasEmail(u, lower));
 }
 
 /** Default display name: "given surname". */
