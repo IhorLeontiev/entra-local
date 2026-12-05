@@ -34,6 +34,9 @@ export const STATE_TTL_MS = 15 * 60 * 1000;
 /** Minimum password length for sign-up (password mode). */
 export const MIN_PASSWORD_LENGTH = 8;
 
+/** Error shown for a missing, tampered, wrong-flow or wrong-step `__el_ss`. */
+const UNVERIFIED = 'The sign-up request could not be verified. Please restart sign-in.';
+
 /** Self-service flow kinds. */
 export type SelfServiceFlow = 'signup';
 
@@ -73,9 +76,7 @@ export function checkCode(
   now: number,
 ): 'ok' | 'wrong' | 'expired' {
   if (now > state.codeExp) return 'expired';
-  const expected = Buffer.from(state.codeHash, 'hex');
-  const actual = Buffer.from(hashCode(state.flow, state.email, submitted.trim()), 'hex');
-  return expected.length === actual.length && expected.equals(actual) ? 'ok' : 'wrong';
+  return hashCode(state.flow, state.email, submitted.trim()) === state.codeHash ? 'ok' : 'wrong';
 }
 
 /** Password policy for the password-mode sign-up. Returns an error message, or `null` when valid. */
@@ -220,7 +221,7 @@ export function runSelfServiceStep(
   const token = field(body, SS_FIELDS.ss);
   const state = token ? signer.verify(token) : undefined;
   if (!state || state.flow !== 'signup' || typeof state.exp !== 'number') {
-    return failed('The sign-up request could not be verified. Please restart sign-in.');
+    return failed(UNVERIFIED);
   }
   if (now > state.exp) {
     return failed('This sign-up session has expired. Please restart sign-in.');
@@ -228,14 +229,14 @@ export function runSelfServiceStep(
 
   if (step === 'resend') {
     if (state.step !== 'code') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed(UNVERIFIED);
     }
     return issueCode(deps, base, { flow: 'signup', email: state.email, exp: state.exp });
   }
 
   if (step === 'code') {
     if (state.step !== 'code') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed(UNVERIFIED);
     }
     const result = checkCode(state, field(body, SS_FIELDS.code), now);
     if (result !== 'ok') {
@@ -262,7 +263,7 @@ export function runSelfServiceStep(
 
   if (step === 'profile') {
     if (state.step !== 'verified') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed(UNVERIFIED);
     }
     const givenName = field(body, SS_FIELDS.given).trim();
     const surname = field(body, SS_FIELDS.surname).trim();
@@ -303,14 +304,14 @@ export function runSelfServiceStep(
     return { kind: 'signedIn', user };
   }
 
-  return failed('The sign-up request could not be verified. Please restart sign-in.');
+  return failed(UNVERIFIED);
 }
 
 /** Issue a fresh code for `partial`, log the simulated e-mail and render the verify page. */
 function issueCode(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
-  partial: { flow: SelfServiceFlow; email: string; exp: number },
+  partial: Pick<SelfServiceState, 'flow' | 'email' | 'exp'>,
 ): SelfServiceOutcome {
   const now = deps.now();
   const code = generateCode();
