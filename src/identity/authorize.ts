@@ -420,7 +420,7 @@ function renderSignIn(
     continueTo: v.redirectUri,
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
-    ...(ctx.config.selfServiceSignUp ? { selfServiceSignUp: true } : {}),
+    selfServiceSignUp: ctx.config.selfServiceSignUp,
   };
   if (ctx.config.requirePassword) {
     sendHtml(
