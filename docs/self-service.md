@@ -34,7 +34,8 @@ picker mode the created account has no password.
    "No account?" on the account picker or password form. A `login_hint` pre-fills the e-mail.
 2. **E-mail.** The address is checked against existing users' user principal name **and** `mail`,
    case-insensitively. If it exists the page says "An account with this email address already exists." and
-   offers **Sign in instead**, which returns to sign-in with the address as the hint.
+   offers **Sign in instead**, which returns to sign-in with the matched account's stored user principal name as the
+   hint (password sign-in matches the UPN exactly, so `Alice@Contoso.com` is hinted as stored).
 3. **Verify your email.** A random 6-digit code is generated. It is shown in the simulated e-mail panel
    (`data-testid="el-simulated-code"` on the code element, handy for browser tests) and logged. It expires
    after 10 minutes; **Resend code** issues a new one. A wrong code asks you to resend.
@@ -49,9 +50,13 @@ The whole attempt must finish within 15 minutes.
 ## How it is protected
 
 Each step is a `POST` to `/authorize` carrying the original signed `__el_state` and a second signed state
-`__el_ss` (flow, e-mail, expiry, hash of the code, step marker). The step marker only becomes
+`__el_ss` (flow, e-mail, expiry, a hash that binds the code to the flow and e-mail, step marker). The step marker only becomes
 `verified` when the correct code is entered, so a state from the e-mail step cannot be replayed at the
 profile step. The client and redirect URI are re-checked at every step, duplicates are re-checked right
-before the user is created, and every echoed value is HTML-escaped.
+before the user is created, and every echoed value is HTML-escaped. The code itself is shown on the page by design, so the hash is
+not a secrecy measure, and `__el_ss` is not single-use or bound to the browser session (accepted for a
+development tool).
+
+The device-code approval pages offer neither sign-up nor password reset.
 
 Spec: [`specs/2026-12-05_30-self-service-signup.md`](../specs/2026-12-05_30-self-service-signup.md).

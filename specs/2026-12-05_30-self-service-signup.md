@@ -84,7 +84,9 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 
 - `email` is lower-cased and trimmed; after the e-mail step it is **only** read from the signed
   state — a changed e-mail field at later steps is ignored.
-- `codeHash` = SHA-256 of `flow \n email \n code`; the code itself is never stored.
+- `codeHash` = SHA-256 of `flow \n email \n code`. It is **not** a secrecy measure: the code is shown on
+  the page by design and an unsalted hash of a 10^6 code space is trivially reversible. It only binds the
+  code to the flow and e-mail it was issued for.
 - `codeExp` = issue time + 10 minutes; `exp` = first-step time + 15 minutes (whole attempt).
 - `step` is `code` when issued by the e-mail/resend steps and becomes `verified` **only** in the
   code-check branch; the `profile` step requires `verified`. A state signed at the e-mail step can
@@ -92,6 +94,10 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 - Any verification failure, tampered/missing `__el_ss`, or expired state renders the 400 error page.
 - Client and redirect URI are re-validated against the store at **every** step; a removed client or
   redirect URI yields 400 and creates nothing.
+
+- `__el_ss` is **not single-use** and **not bound to `__el_state`** (or to a browser session): a state can be
+  replayed within its 15-minute lifetime and combined with another valid `__el_state`. Accepted for a
+  development tool; the e-mail/duplicate checks and client/redirect re-validation still apply.
 
 ### Created user
 
@@ -103,8 +109,16 @@ with `state`).
 
 ### Security notes
 
+Device-code approval pages (#15) offer neither sign-up nor password reset.
+
 Every echoed value (e-mail, names, errors) is HTML-escaped. This is a development emulator: the code is
 visible on the page by design, so sign-up proves nothing about e-mail ownership; do not expose the port.
+
+## Designer follow-up
+
+The "Simulated e-mail" panel (dashed amber box, large monospaced code) and the link-style buttons were
+built from the existing DESIGN.md tokens without a designer pass. Ask the designer to review the panel
+and, if wanted, add it to DESIGN.md.
 
 ## Acceptance criteria
 
@@ -117,10 +131,11 @@ visible on the page by design, so sign-up proves nothing about e-mail ownership;
    the new user; in password mode the new password signs in via the password form.
 4. Duplicates are rejected on UPN and on mail, case-insensitively, at the e-mail step and again at the
    final step.
-5. Wrong code, expired code (10 min) and expired state (15 min) are rejected; resend issues a working code.
-6. Tampered `__el_ss`/`__el_state`, a state that skipped the code step, and a client/redirect URI removed
+5. "Sign in instead" prefills the matched account's stored UPN (which may differ in case, or from the mail).
+6. Wrong code, expired code (10 min) and expired state (15 min) are rejected; resend issues a working code.
+7. Tampered `__el_ss`/`__el_state`, a state that skipped the code step, and a client/redirect URI removed
    between steps are rejected with 400 and create no user; a changed e-mail at the profile step is ignored.
-7. Password policy (length, match) and required names are enforced.
-8. Real `@azure/msal-browser` `loginRedirect({ prompt: 'create' })` completes sign-up and receives
+8. Password policy (length, match) and required names are enforced.
+9. Real `@azure/msal-browser` `loginRedirect({ prompt: 'create' })` completes sign-up and receives
    JWKS-verifiable tokens (e2e).
-9. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.
+10. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.
