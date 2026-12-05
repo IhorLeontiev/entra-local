@@ -39,3 +39,9 @@ test/compat/python/.venv/
 .DS_Store
 .vscode/
 .idea/
+
+# .NET Aspire integration (integrations/aspire) build output
+integrations/**/bin/
+integrations/**/obj/
+integrations/**/TestResults/
+integrations/**/*.nupkg

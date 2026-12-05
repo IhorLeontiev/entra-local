@@ -14,6 +14,8 @@ export default tseslint.config(
       'data/**',
       'coverage/**',
       'samples/**',
+      // Standalone .NET integrations (own toolchain): not part of the TS lint surface.
+      'integrations/**',
       'docs/**',
       'scripts/**',
       // Cross-platform MSAL compat smoke-tests (#13): C#/Python projects + their build artifacts
