@@ -215,8 +215,22 @@ describe('password-reset renderers', () => {
     expect(on).toContain('name="__el_flow" value="reset"');
   });
 
-  it('is byte-identical to the previous output when the flag is off', () => {
-    expect(renderPasswordForm({ ...base, passwordReset: false })).toBe(renderPasswordForm(base));
+  it('with the flag off, the password form has none of the reset markup', () => {
+    for (const html of [
+      renderPasswordForm({ ...base, passwordReset: false }),
+      renderPasswordForm(base),
+    ]) {
+      for (const marker of [
+        'Forgot password',
+        'el-forgot-password',
+        'value="reset"',
+        '__el_flow',
+        'linkbtn',
+        'altform',
+      ]) {
+        expect(html, marker).not.toContain(marker);
+      }
+    }
   });
 
   it('puts the forgot link after the sign-in button so Enter still signs in', () => {

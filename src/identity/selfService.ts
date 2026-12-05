@@ -16,9 +16,10 @@ import {
 } from './signinPage.js';
 
 /**
- * Self-service sign-up (spec `2026-12-05_30-self-service-signup`): a small POST state machine on
- * `/authorize` — e-mail → duplicate check → simulated e-mail code → profile → create the user and
- * complete the original authorize request. The emulator never sends e-mail: the code is shown on
+ * Self-service sign-up and password reset (specs `2026-12-05_30-self-service-signup`, `..._31-password-reset`):
+ * a small POST state machine on `/authorize` — e-mail → (sign-up: duplicate check | reset: account
+ * lookup) → simulated e-mail code → (sign-up: profile + create user | reset: new password) → complete
+ * the original authorize request. The emulator never sends e-mail: the code is shown on
  * the page ("Simulated e-mail" panel) and logged.
  *
  * State: the original authorize snapshot travels in `__el_state` (verified by the caller, client +
