@@ -40,6 +40,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.tls.enabled).toBe(true);
     expect(config.tls.certDir).toBe(DEFAULTS.tlsCertDir);
     expect(config.requirePassword).toBe(false);
+    expect(config.logoutRedirect).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
