@@ -185,7 +185,7 @@ describe('real-MSAL client-credentials e2e (criterion 8)', () => {
 
     const jwks = await liveJwks();
     const { payload } = await jwtVerify(result!.accessToken, jwks);
-    expect(payload.aud).toBe(DAEMON_URI);
+    expect(payload.aud).toBe(DAEMON);
     expect(payload.sub).toBe(DAEMON);
     expect(payload.appid).toBe(DAEMON);
     expect(payload.azp).toBe(DAEMON);

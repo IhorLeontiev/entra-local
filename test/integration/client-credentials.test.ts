@@ -107,7 +107,7 @@ describe('app-only claims (criterion 2)', () => {
     expect(payload.sub).toBe(DAEMON);
     expect(payload.appid).toBe(DAEMON);
     expect(payload.azp).toBe(DAEMON);
-    expect(payload.aud).toBe(DAEMON_URI);
+    expect(payload.aud).toBe(DAEMON);
     expect(Array.isArray(payload.roles)).toBe(true);
     expect(payload.ver).toBe('2.0');
     expect(payload.tid).toBe(T);
@@ -314,9 +314,9 @@ describe('audience resolution (criterion 6)', () => {
     expect(await audFor(ctx, GRAPH_DEFAULT)).toBe(GRAPH);
   });
 
-  it('resolves api://<appId>/.default to aud=api://<appId> (the URI string)', async () => {
+  it('resolves api://<appId>/.default to aud=<appId> (the GUID, not the URI)', async () => {
     ctx = await buildTestApp();
-    expect(await audFor(ctx, DAEMON_DEFAULT)).toBe(DAEMON_URI);
+    expect(await audFor(ctx, DAEMON_DEFAULT)).toBe(DAEMON);
   });
 
   it('resolves bare <appId GUID>/.default to aud=<appId>', async () => {
