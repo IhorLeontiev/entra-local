@@ -61,7 +61,7 @@ export function createCodeDelivery(opts: {
 }): CodeDelivery {
   const sender = opts.sender ?? simulatedSender;
   const size = opts.outboxSize ?? DEFAULT_OUTBOX_SIZE;
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? ((): number => Date.now());
   // Oldest first internally; reversed on read.
   const entries: OutboxEntry[] = [];
 
