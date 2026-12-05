@@ -1,0 +1,101 @@
+# Feature #33 — CIAM directory model
+
+- **Roadmap ref:** Iteration 5 — External ID parity & tooling.
+- **Dependencies:** [#29](2026-12-05_29-directory-seed-file.md) (directory file and its tracking),
+  [#30](2026-12-05_30-self-service-signup.md) (sign-up path that stays as it is), [#16](roadmap.md)
+  (`REQUIRE_PASSWORD`).
+- **Status:** ✅ Complete.
+- **Numbering:** `33` is a **placeholder** — no upstream issue exists yet. Renumber when one is opened.
+  (`32` is reserved for a separate logout-redirect branch.)
+
+> Microsoft Entra External ID (CIAM) users have sign-in **identities** (an e-mail address or a user name),
+> tenant-declared **custom attributes** (`extension_<appId>_<Name>`) and **user flows** that say which
+> attributes an app collects at sign-up. This feature adds that data model to the directory and the file
+> that describes it. It is the foundation for native authentication, Graph user writes and the OTP callout,
+> which build on it; on its own it adds no endpoint and no environment flag.
+
+---
+
+## Goal / outcome
+
+A directory file can declare a tenant domain, custom attributes, user flows and per-user identities and
+attribute values. They are stored, applied with the file's usual track-and-prune semantics, usable for
+password sign-in (by user name), and readable through Graph `$select`. A shared helper can create a user
+from the attributes a flow collects.
+
+## Scope
+
+### In scope
+
+- Migration 004 (additive): `users.custom_attributes`, `user_identities`, `deleted_items`.
+- Directory file (still `version: 1`, all new fields optional): zod schema, JSON Schema, example, docs.
+- `src/identity/userFlows.ts`: `flowForApp`, `extensionName` / `parseExtensionName`, `validateAttributes`,
+  `createUserFromFlow`.
+- Store: `User.customAttributes`, `UserIdentity`, users repository identity methods, `deletedItems`
+  repository, `store.deleteUserCascade`.
+- Password sign-in resolves the user with `findBySignInName`; Graph `$select` of `identities` and
+  `extension_*`.
+- The admin `DELETE /admin/api/users/:id` uses `store.deleteUserCascade` (it previously failed with a foreign
+  key error for a user holding refresh tokens, authorization codes or device codes).
+
+### Out of scope
+
+- Native authentication, Graph user writes, restore / permanent delete of deleted items, OTP callout (later
+  branches; `deleted_items` only exists here).
+- Using identities in the account picker, the device-code approval page or the self-service pages (they keep
+  UPN / mail matching).
+- Narrowing Graph responses by `$select` in general.
+
+## Contract
+
+### Schema (migration 004)
+
+| Object | Definition |
+|---|---|
+| `users.custom_attributes` | `TEXT`, nullable JSON object keyed by short attribute name; `NULL` = none |
+| `user_identities` | `user_id` (FK → `users`, `ON DELETE CASCADE`), `sign_in_type` (`emailAddress` \| `userName`), `issuer`, `issuer_assigned_id`; `UNIQUE (issuer, issuer_assigned_id)`; both text columns `COLLATE NOCASE` |
+| `deleted_items` | `id` (PK), `kind`, `deleted_at` — no display name or UPN |
+
+### Directory file (additive, `version: 1`)
+
+See [docs/directory-file.md](../docs/directory-file.md#external-id-directory-model). Validation at load:
+`extensionAppId` required with `customAttributes`; unique, non-built-in attribute names; flow applications
+declared in `apps` and each app in at most one flow; flow attributes are built-ins or declared; identities unique
+(issuer defaults to `tenant.domain`, case-insensitive); user attribute values match declared types
+(`int64`: integer within the int64 range).
+
+### Apply semantics
+
+The file is authoritative for a declared user's identities and attributes (a user that omits them loses them).
+Identities that change are removed first and re-added, so an identity can move between declared users. A
+declared identity held by a user not applied from the file replaces that user (as for a UPN clash). Prune
+removes identities with the user (cascade).
+
+### Runtime
+
+- `findBySignInName(name)`: exact UPN first, then any identity's `issuerAssignedId`, case-insensitively.
+- `createUserFromFlow(store, config, flow, { email, attributes, password? })`: validates, then in one
+  transaction creates the user (UPN = mail = lower-cased e-mail; custom attributes; built-ins) and an
+  `emailAddress` identity (issuer = `tenant.domain`, else `<tenantId>.onmicrosoft.com`). Throws
+  `UserFlowAttributesError` (`invalid`, `missing`) or `UserAlreadyExistsError` (precheck and mapped UNIQUE
+  violation, so a replayed final step is not a 500).
+- `validateAttributes(flow, values)`: every flow attribute is required; a required boolean must be `true`;
+  types are checked; attributes the flow does not collect are `invalid`.
+- Graph: `identities` and `extension_<appId>_<Name>` only when `$select` names them.
+
+## Acceptance criteria
+
+1. Migration 004 upgrades a version-3 database in place and is idempotent; existing users read with empty
+   attributes and no identities.
+2. The example file (with the new fields) parses in zod and validates against the JSON Schema; the two agree on
+   the new invalid cases; type errors, an app in two flows and a missing `extensionAppId` are rejected with the
+   JSON path.
+3. Applying the file stores identities and attributes; edits, removals and pruning are reflected on restart;
+   non-file users keep theirs.
+4. Identity uniqueness is case-insensitive per issuer; `findBySignInName` prefers the exact UPN.
+5. Password sign-in succeeds with a `userName` identity (any case) and still rejects wrong passwords and
+   disabled users.
+6. Graph default user shape is unchanged; `$select` adds `identities` / selected `extension_*` properties.
+7. `deleteUserCascade` removes a user holding grants; the admin delete route returns 204 for such a user and
+   its refresh token then fails.
+8. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.

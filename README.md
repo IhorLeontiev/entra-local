@@ -44,6 +44,9 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🆕 **Self-service sign-up & password reset (opt-in)** — `SELF_SERVICE_SIGNUP=true` and
   `PASSWORD_RESET=true` add External ID-style account creation and password recovery with a simulated
   e-mail code; see [docs/self-service.md](docs/self-service.md).
+- 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
+  can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
+  password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
 - 🖥️ **Web portal** — register users, groups, and app registrations; copy ready-to-paste
   MSAL config snippets.
 - 💾 **SQLite persistence** — state survives restarts; deterministic seed data for CI.
