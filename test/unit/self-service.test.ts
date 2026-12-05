@@ -12,8 +12,9 @@ import {
 } from '../../src/identity/selfService.js';
 import {
   renderAccountPicker,
+  renderNewPassword,
   renderPasswordForm,
-  renderSignUpEmail,
+  renderSelfServiceEmail,
   renderSignUpExists,
   renderSignUpProfile,
   renderVerifyCode,
@@ -27,6 +28,7 @@ const base = {
   continueTo: 'https://app.test/cb',
   tenantId: 't',
   issuer: 'https://login.test/t/v2.0',
+  flow: 'signup' as const,
 };
 
 const user: User = {
@@ -154,7 +156,7 @@ describe('self-service renderers', () => {
 
   it('escape every echoed value', () => {
     for (const html of [
-      renderSignUpEmail(o),
+      renderSelfServiceEmail(o),
       renderSignUpExists(o),
       renderVerifyCode({ ...o, code: '123456', error: evil }),
       renderSignUpProfile({
@@ -200,5 +202,38 @@ describe('self-service renderers', () => {
     expect(html).toContain('name="__el_state" value="payload.sig"');
     expect(html).toContain('name="__el_ss" value="ss.sig"');
     expect(html).toContain('name="__el_flow" value="signup"');
+  });
+});
+
+describe('password-reset renderers', () => {
+  const reset = { ...base, flow: 'reset' as const };
+
+  it('shows "Forgot password?" only when passwordReset is on', () => {
+    expect(renderPasswordForm(base)).not.toContain('Forgot password?');
+    const on = renderPasswordForm({ ...base, passwordReset: true });
+    expect(on).toContain('data-testid="el-forgot-password"');
+    expect(on).toContain('name="__el_flow" value="reset"');
+  });
+
+  it('is byte-identical to the previous output when the flag is off', () => {
+    expect(renderPasswordForm({ ...base, passwordReset: false })).toBe(renderPasswordForm(base));
+  });
+
+  it('puts the forgot link after the sign-in button so Enter still signs in', () => {
+    const html = renderPasswordForm({ ...base, passwordReset: true });
+    expect(html.indexOf('>Sign in</button>')).toBeLessThan(html.indexOf('Forgot password?'));
+  });
+
+  it('renders the reset email and new-password pages with the reset flow marker, escaped', () => {
+    const evil = '<b>"x"</b>';
+    const email = renderSelfServiceEmail({ ...reset, email: evil, error: evil });
+    expect(email).toContain('Reset password');
+    expect(email).toContain('name="__el_flow" value="reset"');
+    expect(email).not.toContain('<b>');
+    const pw = renderNewPassword({ ...reset, ss: 'a.b', email: evil, error: evil });
+    expect(pw).toContain('name="__el_newpassword"');
+    expect(pw).toContain('name="__el_confirm"');
+    expect(pw).toContain('name="__el_ss_step" value="password"');
+    expect(pw).not.toContain('<b>');
   });
 });
