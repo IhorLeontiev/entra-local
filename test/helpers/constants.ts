@@ -33,6 +33,8 @@ export function makeTestConfig(dbPath: string): Config {
     dbPath,
     tls: Object.freeze({ enabled: false, certDir: './data/tls' }),
     requirePassword: false,
+    selfServiceSignUp: false,
+    passwordReset: false,
     tokenLifetimes: Object.freeze({
       authCode: 300,
       idToken: 3600,
