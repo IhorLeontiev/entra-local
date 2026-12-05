@@ -130,6 +130,8 @@ export interface AppsRepository {
 
   addRedirectUri(appId: string, uri: string, type?: string): RedirectUri;
   listRedirectUris(appId: string): RedirectUri[];
+  /** True when `uri` exactly matches a registered redirect URI of ANY app (tenant-wide lookup). */
+  findRedirectUriAnyApp(uri: string): RedirectUri | undefined;
   removeRedirectUri(appId: string, uri: string): boolean;
   removeRedirectUriById(appId: string, id: number): boolean;
 
@@ -169,6 +171,9 @@ export function createAppsRepository(db: Database, clock: Clock): AppsRepository
   );
   const selectRedirectByAppUri = db.prepare(
     'SELECT * FROM app_redirect_uris WHERE app_id = ? AND uri = ?',
+  );
+  const findRedirectAnyApp = db.prepare(
+    'SELECT * FROM app_redirect_uris WHERE uri = ? ORDER BY id LIMIT 1',
   );
   const listRedirects = db.prepare('SELECT * FROM app_redirect_uris WHERE app_id = ? ORDER BY id');
   const deleteRedirect = db.prepare('DELETE FROM app_redirect_uris WHERE app_id = ? AND uri = ?');
@@ -305,6 +310,10 @@ export function createAppsRepository(db: Database, clock: Clock): AppsRepository
     },
     listRedirectUris(appId) {
       return (listRedirects.all(appId) as Row[]).map(mapRedirectUri);
+    },
+    findRedirectUriAnyApp(uri) {
+      const row = findRedirectAnyApp.get(uri) as Row | undefined;
+      return row ? mapRedirectUri(row) : undefined;
     },
     removeRedirectUri(appId, uri) {
       return Number(deleteRedirect.run(appId, uri).changes) > 0;
