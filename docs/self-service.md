@@ -85,6 +85,10 @@ With `REQUIRE_PASSWORD=true` and `PASSWORD_RESET=true` the password sign-in form
 5. **Done.** The password is updated and the user is signed in: the original authorize request completes
    as after a normal sign-in. Existing refresh tokens and sessions are **not** revoked.
 
+> **Seed files.** If the account is declared in a directory seed file (the `SEED_FILE` feature) and the file
+> sets a password for it, that password is applied again on the next start and overwrites a password you
+> reset here.
+
 The same signed-state protections apply (a state from the e-mail step cannot skip the code, and a
 sign-up state cannot be replayed into the reset). Resetting the password of a seeded account changes
 the stored hash until the database is reset.
