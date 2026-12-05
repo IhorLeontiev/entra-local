@@ -46,6 +46,7 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
     tlsKeyPath: env.TLS_KEY,
     tlsCertDir: env.TLS_CERT_DIR,
     requirePassword: env.REQUIRE_PASSWORD,
+    selfServiceSignUp: env.SELF_SERVICE_SIGNUP,
     seedOnStart: env.SEED_ON_START,
     tokenLifetimeAuthCode: env.TOKEN_LIFETIME_AUTH_CODE_SECONDS,
     tokenLifetimeId: env.TOKEN_LIFETIME_ID_SECONDS,
@@ -85,6 +86,7 @@ const ConfigFileSchema = z
       .partial()
       .optional(),
     requirePassword: z.unknown(),
+    selfServiceSignUp: z.unknown(),
     seedOnStart: z.unknown(),
     tokenLifetimes: z
       .object({
@@ -138,6 +140,7 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
     tlsKeyPath: tls.keyPath,
     tlsCertDir: tls.certDir,
     requirePassword: file.requirePassword,
+    selfServiceSignUp: file.selfServiceSignUp,
     seedOnStart: file.seedOnStart,
     tokenLifetimeAuthCode: lifetimes.authCode,
     tokenLifetimeId: lifetimes.idToken,
@@ -170,6 +173,7 @@ const FLAT_TO_ENV: Record<string, string> = {
   tlsKeyPath: 'TLS_KEY',
   tlsCertDir: 'TLS_CERT_DIR',
   requirePassword: 'REQUIRE_PASSWORD',
+  selfServiceSignUp: 'SELF_SERVICE_SIGNUP',
   seedOnStart: 'SEED_ON_START',
   tokenLifetimeAuthCode: 'TOKEN_LIFETIME_AUTH_CODE_SECONDS',
   tokenLifetimeId: 'TOKEN_LIFETIME_ID_SECONDS',
