@@ -175,6 +175,47 @@ describe('applyDirectory - create', () => {
   });
 });
 
+describe('applyDirectory - identity uniqueness with the default issuer', () => {
+  const two = (first: Record<string, unknown>, second: Record<string, unknown>) =>
+    parseDirectory({
+      version: 1,
+      users: [
+        {
+          id: U1,
+          userPrincipalName: 'ada@x.dev',
+          displayName: 'Ada',
+          identities: [{ signInType: 'userName', ...first }],
+        },
+        {
+          id: U2,
+          userPrincipalName: 'grace@x.dev',
+          displayName: 'Grace',
+          identities: [{ signInType: 'userName', ...second }],
+        },
+      ],
+    });
+
+  it('fails with DirectoryConflictError when a default-issuer identity equals an explicit one', () => {
+    t = buildTestStore();
+    // Parse cannot tell (no tenant.domain / tenant.id in the file); the configured tenant id decides.
+    const dir = two(
+      { issuerAssignedId: 'ada' },
+      { issuer: `${TEST_TENANT_ID}.onmicrosoft.com`, issuerAssignedId: 'ADA' },
+    );
+    expect(() => applyDirectory(t.db, () => 1, t.store, dir, opts)).toThrow(DirectoryConflictError);
+    // Atomic: nothing was applied.
+    expect(t.store.users.count()).toBe(0);
+  });
+
+  it('applies when the issuers really differ', () => {
+    t = buildTestStore();
+    const dir = two({ issuerAssignedId: 'ada' }, { issuer: 'other.dev', issuerAssignedId: 'ada' });
+    applyDirectory(t.db, () => 1, t.store, dir, opts);
+    expect(t.store.users.listIdentities(U1)[0]!.issuer).toBe(`${TEST_TENANT_ID}.onmicrosoft.com`);
+    expect(t.store.users.listIdentities(U2)[0]!.issuer).toBe('other.dev');
+  });
+});
+
 describe('applyDirectory - update semantics', () => {
   it('keeps the password / secret hash when value is omitted and overwrites when present', () => {
     t = buildTestStore();

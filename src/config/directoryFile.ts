@@ -385,7 +385,15 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     return { name: c.name, dataType: c.dataType };
   });
 
-  // Users
+  // Users. An identity without an issuer uses the tenant domain; when neither tenant.domain nor
+  // tenant.id is in the file the default depends on the configured tenant id, which only the apply
+  // step knows (it re-checks uniqueness then), so a placeholder that no explicit issuer can equal
+  // stands in here.
+  const defaultIssuer =
+    file.tenant.domain ??
+    (file.tenant.id !== undefined
+      ? `${file.tenant.id.toLowerCase()}.onmicrosoft.com`
+      : '\u0000default-issuer');
   const identityKeys = new Set<string>();
   const userIds = new Set<string>();
   const upns = new Set<string>();
@@ -400,7 +408,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     upns.add(upn);
 
     u.identities.forEach((ident, j) => {
-      const key = `${(ident.issuer ?? '').toLowerCase()}\u0000${ident.issuerAssignedId.toLowerCase()}`;
+      const key = `${(ident.issuer ?? defaultIssuer).toLowerCase()}\u0000${ident.issuerAssignedId.toLowerCase()}`;
       if (identityKeys.has(key)) {
         add(
           `users[${i}].identities[${j}]`,
@@ -432,6 +440,21 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       })),
       customAttributes: u.customAttributes,
     };
+  });
+
+  // An identity must not equal another user's UPN: sign-in resolves the UPN first, so it would
+  // never be reachable.
+  const upnOwner = new Map(users.map((u, i) => [u.userPrincipalName.toLowerCase(), i]));
+  file.users.forEach((u, i) => {
+    u.identities.forEach((ident, j) => {
+      const owner = upnOwner.get(ident.issuerAssignedId.toLowerCase());
+      if (owner !== undefined && owner !== i) {
+        add(
+          `users[${i}].identities[${j}].issuerAssignedId`,
+          `'${ident.issuerAssignedId}' is the userPrincipalName of users[${owner}]`,
+        );
+      }
+    });
   });
 
   // Groups
