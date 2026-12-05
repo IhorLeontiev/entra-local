@@ -6,18 +6,33 @@ on:
     paths:
       - 'integrations/aspire/**'
       - 'Dockerfile'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'portal/**'
+      - 'scripts/**'
       - 'src/**'
       - '.github/workflows/aspire.yml'
   pull_request:
     paths:
       - 'integrations/aspire/**'
       - 'Dockerfile'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'portal/**'
+      - 'scripts/**'
       - 'src/**'
       - '.github/workflows/aspire.yml'
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Microsoft.Identity.Web versions the smoke test runs against (the two versions our consumers use).
+        miw: ['4.3.0', '4.14.2']
     steps:
       - uses: actions/checkout@v6
 
@@ -39,8 +54,8 @@ jobs:
 
       - name: Build
         working-directory: integrations/aspire
-        run: dotnet build EntraLocal.Aspire.slnx
+        run: dotnet build EntraLocal.Aspire.slnx -p:MiwVersion=${{ matrix.miw }}
 
       - name: Test
         working-directory: integrations/aspire
-        run: dotnet test EntraLocal.Aspire.slnx --no-build
+        run: dotnet test EntraLocal.Aspire.slnx --no-build -p:MiwVersion=${{ matrix.miw }}
