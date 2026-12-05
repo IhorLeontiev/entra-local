@@ -144,7 +144,7 @@ Entra Local records which users, groups and apps it applied from the file (table
   in the database (child ids are global), and a tenant mismatch. Start-up fails (exit code 1) and the admin
   seed/reset routes answer `409`, naming the row and the fix. Seed and reset with a file are atomic, so a
   `409` leaves the database unchanged.
-- **Tenant.** A database that already belongs to a different tenant than the configured one fails start-up.
+- **Tenant.** A database that already belongs to a different tenant than the configured one fails start-up. The configured spelling is kept as written; a persisted tenant id that differs only in case also fails start-up (set `TENANT_ID` to the persisted spelling).
 
 ## Notes for contributors
 
