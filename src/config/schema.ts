@@ -85,6 +85,7 @@ export const RawConfigSchema = z
     selfServiceSignUp: zBool,
     passwordReset: zBool,
     logoutRedirect: zBool,
+    nativeAuth: zBool,
     seedOnStart: zBool.optional(),
     seedFile: z.string().min(1).optional(),
     tokenLifetimeAuthCode: zInt(1),
@@ -158,6 +159,8 @@ export interface Config {
   readonly passwordReset: boolean;
   /** When true, /logout 302-redirects to a validated `post_logout_redirect_uri` (default false). */
   readonly logoutRedirect: boolean;
+  /** Entra External ID native authentication API (/initiate, /challenge, password and oob grants); default false. */
+  readonly nativeAuth: boolean;
   readonly seedOnStart?: boolean;
   /** Absolute path of the declarative directory file (`SEED_FILE`), when configured. */
   readonly seedFile?: string;
@@ -220,6 +223,7 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
     selfServiceSignUp: raw.selfServiceSignUp,
     passwordReset: raw.passwordReset,
     logoutRedirect: raw.logoutRedirect,
+    nativeAuth: raw.nativeAuth,
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
     ...(raw.seedFile !== undefined ? { seedFile: raw.seedFile } : {}),
     ...(directory !== undefined ? { directory } : {}),

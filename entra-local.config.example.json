@@ -14,6 +14,7 @@
   "selfServiceSignUp": false,
   "passwordReset": false,
   "logoutRedirect": false,
+  "nativeAuth": false,
   "tokenLifetimes": {
     "authCode": 300,
     "idToken": 3600,

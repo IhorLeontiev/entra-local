@@ -43,6 +43,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.selfServiceSignUp).toBe(false);
     expect(config.passwordReset).toBe(false);
     expect(config.logoutRedirect).toBe(false);
+    expect(config.nativeAuth).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
@@ -231,6 +232,12 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     expect(loadConfig(baseEnv({ LOGOUT_REDIRECT: 'true' })).logoutRedirect).toBe(true);
     const file = writeConfigFile({ logoutRedirect: true });
     expect(loadConfig(baseEnv({ CONFIG_FILE: file })).logoutRedirect).toBe(true);
+  });
+
+  it('loads nativeAuth=true from NATIVE_AUTH env and from the config file', () => {
+    expect(loadConfig(baseEnv({ NATIVE_AUTH: 'true' })).nativeAuth).toBe(true);
+    const file = writeConfigFile({ nativeAuth: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).nativeAuth).toBe(true);
   });
 
   it('absent config file is not an error', () => {

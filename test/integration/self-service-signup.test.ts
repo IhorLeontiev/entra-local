@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SEED } from '../../src/store/seed.js';
+import type { CodeSender } from '../../src/identity/codeDelivery.js';
 import { buildTestApp, type TestApp } from '../helpers/buildTestApp.js';
 import { TEST_TENANT_ID } from '../helpers/constants.js';
 
@@ -749,4 +750,48 @@ describe('"Sign in instead" prefills the matched account\'s stored UPN', () => {
     });
     expect(ok.statusCode).toBe(302);
   });
+});
+
+describe('code delivery seam', () => {
+  it('records the page code in the admin outbox as a hosted signUp entry', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    const { flow } = await startViaPrompt();
+    const verifyPage = await submitEmail(flow, 'Nora.Newuser@Example.test');
+    const code = simulatedCode(verifyPage.body);
+    expect(code).toMatch(/^\d{6}$/);
+
+    const outbox = await ctx.inject({
+      method: 'GET',
+      url: '/admin/api/outbox?to=nora.newuser@example.test',
+    });
+    expect(outbox.statusCode).toBe(200);
+    const { value } = outbox.json<{ value: Record<string, unknown>[] }>();
+    expect(value).toHaveLength(1);
+    expect(value[0]).toMatchObject({
+      requestType: 'signUp',
+      channel: 'email',
+      to: 'nora.newuser@example.test',
+      code,
+      clientId: SPA,
+      surface: 'hosted',
+    });
+  });
+});
+
+describe('code delivery failure', () => {
+  const senders: [string, CodeSender][] = [
+    ['reports delivered:false', { send: () => Promise.resolve({ delivered: false, reason: 'x' }) }],
+    ['throws', { send: () => Promise.reject(new Error('network down')) }],
+  ];
+  for (const [label, sender] of senders) {
+    it(`shows the HTML error page when the sender ${label}`, async () => {
+      ctx = await buildTestApp({ selfServiceSignUp: true }, { codeSender: sender });
+      const { flow } = await startViaPrompt();
+      const res = await submitEmail(flow, 'Nora.Newuser@Example.test');
+      expect(res.statusCode).toBe(400);
+      expect(res.headers['content-type']).toContain('text/html');
+      expect(res.body).toContain('We could not send the verification code. Please try again.');
+      expect(res.body).not.toContain('el-simulated-code');
+    });
+  }
 });
