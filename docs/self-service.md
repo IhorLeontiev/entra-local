@@ -1,17 +1,20 @@
-# Self-service sign-up
+# Self-service sign-up and password reset
 
-Microsoft Entra External ID lets people create their own account while signing in. Entra Local can
-emulate that journey so you can test first-sign-in provisioning and e-mail claiming locally.
+Microsoft Entra External ID lets people create their own account while signing in, and reset a
+forgotten password. Entra Local can emulate both journeys so you can test first-sign-in provisioning,
+e-mail claiming and password recovery locally.
 
-It is **off by default**: with the flag off the sign-in page and behaviour are exactly what they were
-before, and `prompt=create` is ignored.
+Both are **off by default**: with the flags off the sign-in page and behaviour are exactly what they
+were before, and `prompt=create` is ignored. [Password reset](#password-reset) is described below.
+
+## Sign-up
 
 > Entra Local **never sends e-mail**. The verification code is shown on the page in a panel labelled
 > "Simulated e-mail — Entra Local does not send e-mail" and is logged at `info` level. Self-service
 > sign-up therefore proves nothing about e-mail ownership. Keep the port on `localhost` or an isolated
 > container.
 
-## Enable it
+### Enable it
 
 | Environment variable | Config file key | Default |
 |---|---|---|
@@ -27,7 +30,7 @@ It works with both sign-in modes: the passwordless account picker (default) and 
 (`REQUIRE_PASSWORD=true`). In password mode the sign-up asks for a password and a confirmation; in
 picker mode the created account has no password.
 
-## The journey
+### The journey
 
 1. **Entry.** Either your app sends `prompt=create` (MSAL: `loginRedirect({ scopes, prompt: 'create' })`)
    — which goes straight to sign-up and skips single sign-on — or the user selects **Create one** under
@@ -47,7 +50,7 @@ picker mode the created account has no password.
 
 The whole attempt must finish within 15 minutes.
 
-## How it is protected
+### How it is protected
 
 Each step is a `POST` to `/authorize` carrying the original signed `__el_state` and a second signed state
 `__el_ss` (flow, e-mail, expiry, a hash that binds the code to the flow and e-mail, step marker). The step marker only becomes
@@ -60,3 +63,30 @@ development tool).
 The device-code approval pages offer neither sign-up nor password reset.
 
 Spec: [`specs/2026-12-05_30-self-service-signup.md`](../specs/2026-12-05_30-self-service-signup.md).
+
+## Password reset
+
+With `REQUIRE_PASSWORD=true` and `PASSWORD_RESET=true` the password sign-in form shows **Forgot password?**
+(never in the passwordless account-picker mode).
+
+| Environment variable | Config file key | Default |
+|---|---|---|
+| `PASSWORD_RESET` | `passwordReset` | `false` |
+
+> **Warning — development only.** With `PASSWORD_RESET=true`, anyone who can reach the emulator's port
+> can take over **any** account: the verification code is displayed on the page, so nothing proves
+> ownership of the e-mail address. Never enable it on a shared, exposed or long-lived instance.
+
+1. **Forgot password?** starts the flow; the e-mail field is prefilled with the username you typed.
+2. **E-mail.** Looked up among **enabled** accounts by user principal name or `mail`, case-insensitively.
+   An unknown address shows "We couldn't find an account with that email address."
+3. **Verify your email.** The same simulated e-mail panel and code as sign-up (6 digits, 10 minutes, resend).
+4. **New password** and confirmation (at least 8 characters, must match).
+5. **Done.** The password is updated and the user is signed in: the original authorize request completes
+   as after a normal sign-in. Existing refresh tokens and sessions are **not** revoked.
+
+The same signed-state protections apply (a state from the e-mail step cannot skip the code, and a
+sign-up state cannot be replayed into the reset). Resetting the password of a seeded account changes
+the stored hash until the database is reset.
+
+Spec: [`specs/2026-12-05_31-password-reset.md`](../specs/2026-12-05_31-password-reset.md).
