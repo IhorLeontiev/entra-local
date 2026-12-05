@@ -32,7 +32,13 @@ export type RedeemRefreshTokenResult =
       resource: string | null;
       newRefreshToken: string;
     }
-  | { ok: false; error: 'invalid_grant' | 'invalid_scope'; detail: string };
+  | {
+      ok: false;
+      error: 'invalid_grant' | 'invalid_scope';
+      detail: string;
+      /** Set when the grant failed because of the account, not the token. */
+      reason?: 'user_disabled' | 'user_not_found';
+    };
 
 export interface RefreshTokenService {
   issueRefreshToken(params: IssueRefreshTokenParams): string;
@@ -83,6 +89,19 @@ export function createRefreshTokenService(
       }
       if (row.expiresAt <= clock()) return invalidGrant('refresh token expired');
       if (row.appId !== params.appId) return invalidGrant('app_id mismatch');
+
+      // The user must still exist and be enabled (parity with authorize / device code / userinfo,
+      // Entra AADSTS50057). Checked before rotation so a rejected redemption does not consume the
+      // token: re-enabling the user makes it redeemable again.
+      const user = store.users.getById(row.userId);
+      if (!user || !user.accountEnabled) {
+        return {
+          ok: false,
+          error: 'invalid_grant',
+          detail: 'the user no longer exists or is disabled',
+          reason: user ? 'user_disabled' : 'user_not_found',
+        };
+      }
 
       const originalScopes = row.scopes.length > 0 ? row.scopes.split(' ') : [];
       let scopes = originalScopes;
