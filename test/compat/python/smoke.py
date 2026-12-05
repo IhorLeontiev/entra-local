@@ -102,7 +102,7 @@ def main() -> int:
             access_token,
             signing_key.key,
             algorithms=["RS256"],
-            audience=resource,
+            audience=daemon_id,  # real Entra v2.0: aud is the resource app's client id GUID
             issuer=expected_issuer,
             options={"verify_aud": True, "verify_iss": True},
         )

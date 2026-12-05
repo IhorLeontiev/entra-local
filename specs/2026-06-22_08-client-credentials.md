@@ -63,7 +63,7 @@ Daemon/service apps obtain **app-only** access tokens (no user) by authenticatin
 ### `.default` resource resolution (owned here)
 The single `scope` is `<resource>/.default`. Strip the `/.default` suffix → `<resource>`. Resolve `<resource>` in order:
 1. **Graph:** `<resource>` equals `GRAPH_RESOURCE_ID` (default `https://graph.microsoft.com`) → `aud` = `GRAPH_RESOURCE_ID`; resource app = (none registered) → `roles` empty.
-2. **Registered app by `app_id_uri`:** `<resource>` equals some app's `app_id_uri` (e.g. `api://<appId>`) → `aud` = that `app_id_uri`; resource app = that app.
+2. **Registered app by `app_id_uri`:** `<resource>` equals some app's `app_id_uri` (e.g. `api://<appId>`) → `aud` = that app's `app_id` GUID (as real Entra v2.0; not the URI string); resource app = that app.
 3. **Registered app by GUID `app_id`:** `<resource>` equals an `app_id` GUID → `aud` = that `app_id`; resource app = that app.
 4. Otherwise → `invalid_scope`.
 
@@ -140,7 +140,7 @@ Reads `app_registrations`, `app_secrets`, `app_roles`. No writes (app-only flow 
 3. **Role auto-grant (integration):** requesting the seeded daemon's own `<app_id_uri>/.default` returns `roles` containing `Tasks.Read.All`; Graph `.default` returns `roles=[]`.
 4. **Client auth (integration):** wrong secret → `invalid_client` (401); a **public** (SPA) app attempting client_credentials → `invalid_client`; both `client_secret_post` and `client_secret_basic` accepted.
 5. **Scope validation (integration):** missing `scope` → `invalid_request`; a non-`.default` scope, an unresolvable resource, or `.default` combined with `openid`/`offline_access` → `invalid_scope`.
-6. **Audience resolution (unit/integration):** `https://graph.microsoft.com/.default` → `aud=GRAPH_RESOURCE_ID`; `api://<appId>/.default` → `aud=api://<appId>`; bare `<appId GUID>/.default` → `aud=<appId>`.
+6. **Audience resolution (unit/integration):** `https://graph.microsoft.com/.default` → `aud=GRAPH_RESOURCE_ID`; `api://<appId>/.default` → `aud=<appId>` (GUID); bare `<appId GUID>/.default` → `aud=<appId>`.
 7. **No persistence (integration):** a client_credentials call writes no `refresh_tokens`/`authorization_codes`/`sessions` rows.
 8. **Real-MSAL e2e (`npm run test:e2e`):** an `@azure/msal-node` `ConfidentialClientApplication` (authority `<origin>/{tenant}`, `knownAuthorities`) calls `acquireTokenByClientCredential({ scopes:['<resource>/.default'] })` against the running emulator and receives a JWKS-verifiable app-only token with the expected `aud`/`roles`/`sub`.
 
