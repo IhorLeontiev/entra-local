@@ -5,10 +5,12 @@ import type { User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
 import {
   renderErrorPage,
-  renderSignUpEmail,
+  renderNewPassword,
+  renderSelfServiceEmail,
   renderSignUpExists,
   renderSignUpProfile,
   renderVerifyCode,
+  SIGNIN_FIELDS,
   SS_FIELDS,
   type SelfServicePageOptions,
 } from './signinPage.js';
@@ -35,7 +37,7 @@ export const STATE_TTL_MS = 15 * 60 * 1000;
 export const MIN_PASSWORD_LENGTH = 8;
 
 /** Self-service flow kinds. */
-export type SelfServiceFlow = 'signup';
+export type SelfServiceFlow = 'signup' | 'reset';
 
 /** Signed `__el_ss` payload. */
 export interface SelfServiceState {
@@ -50,6 +52,8 @@ export interface SelfServiceState {
   codeHash: string;
   /** Epoch ms after which the code is no longer accepted. */
   codeExp: number;
+  /** Reset flow only: the account whose password is being reset. */
+  userId?: string;
 }
 
 /** A random 6-digit code (zero-padded), from a CSPRNG. */
@@ -104,6 +108,18 @@ export function findUserByEmail(store: Store, email: string): User | undefined {
     .list({ top: 100_000 })
     .find(
       (u) => u.userPrincipalName.toLowerCase() === lower || (u.mail ?? '').toLowerCase() === lower,
+    );
+}
+
+/** Find an ENABLED user whose UPN or mail equals `email`, case-insensitively (password reset). */
+export function findEnabledUserByEmail(store: Store, email: string): User | undefined {
+  const lower = email.toLowerCase();
+  return store.users
+    .list({ top: 100_000 })
+    .find(
+      (u) =>
+        u.accountEnabled &&
+        (u.userPrincipalName.toLowerCase() === lower || (u.mail ?? '').toLowerCase() === lower),
     );
 }
 
@@ -164,14 +180,17 @@ export function runSelfServiceStep(
   base: SelfServiceBase,
   body: Body,
   loginHint: string,
+  flow: SelfServiceFlow,
 ): SelfServiceOutcome {
   const { store, config, signer } = deps;
   const now = deps.now();
   const step = field(body, SS_FIELDS.step);
   const page = (extra?: Partial<SelfServicePageOptions>): SelfServicePageOptions => ({
     ...base,
+    flow,
     ...extra,
   });
+  const reset = flow === 'reset';
   const failed = (message: string): SelfServiceOutcome =>
     html(
       400,
@@ -193,8 +212,12 @@ export function runSelfServiceStep(
 
   // First step: no state yet — ask for the e-mail (prefilled from the entry link / login_hint).
   if (step === '') {
-    const hint = field(body, SS_FIELDS.email) || loginHint;
-    return html(200, renderSignUpEmail({ ...page(), email: hint }));
+    // The reset link is a button inside the sign-in form, so the typed username comes along.
+    const hint =
+      field(body, SS_FIELDS.email) ||
+      (reset ? field(body, SIGNIN_FIELDS.username) : '') ||
+      loginHint;
+    return html(200, renderSelfServiceEmail({ ...page(), email: hint }));
   }
 
   if (step === 'email') {
@@ -203,39 +226,61 @@ export function runSelfServiceStep(
     if (!isPlausibleEmail(email)) {
       return html(
         200,
-        renderSignUpEmail({ ...page({ error: 'Enter a valid email address.' }), email: typed }),
+        renderSelfServiceEmail({
+          ...page({ error: 'Enter a valid email address.' }),
+          email: typed,
+        }),
       );
+    }
+    if (reset) {
+      const account = findEnabledUserByEmail(store, email);
+      if (!account) {
+        return html(
+          200,
+          renderSelfServiceEmail({
+            ...page({ error: "We couldn't find an account with that email address." }),
+            email: typed,
+          }),
+        );
+      }
+      return issueCode(deps, base, {
+        flow,
+        email,
+        exp: now + STATE_TTL_MS,
+        userId: account.id,
+      });
     }
     if (findUserByEmail(store, email)) {
       return html(200, renderSignUpExists({ ...page(), email }));
     }
-    return issueCode(deps, base, {
-      flow: 'signup',
-      email,
-      exp: now + STATE_TTL_MS,
-    });
+    return issueCode(deps, base, { flow, email, exp: now + STATE_TTL_MS });
   }
 
   // Every remaining step needs a valid, unexpired, correctly-signed `__el_ss`.
   const token = field(body, SS_FIELDS.ss);
   const state = token ? signer.verify(token) : undefined;
-  if (!state || state.flow !== 'signup' || typeof state.exp !== 'number') {
-    return failed('The sign-up request could not be verified. Please restart sign-in.');
+  if (!state || state.flow !== flow || typeof state.exp !== 'number') {
+    return failed('The request could not be verified. Please restart sign-in.');
   }
   if (now > state.exp) {
-    return failed('This sign-up session has expired. Please restart sign-in.');
+    return failed('This session has expired. Please restart sign-in.');
   }
 
   if (step === 'resend') {
     if (state.step !== 'code') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed('The request could not be verified. Please restart sign-in.');
     }
-    return issueCode(deps, base, { flow: 'signup', email: state.email, exp: state.exp });
+    return issueCode(deps, base, {
+      flow,
+      email: state.email,
+      exp: state.exp,
+      ...(state.userId !== undefined ? { userId: state.userId } : {}),
+    });
   }
 
   if (step === 'code') {
     if (state.step !== 'code') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed('The request could not be verified. Please restart sign-in.');
     }
     const result = checkCode(state, field(body, SS_FIELDS.code), now);
     if (result !== 'ok') {
@@ -247,6 +292,12 @@ export function runSelfServiceStep(
     }
     // The only place a state becomes `verified`.
     const verified: SelfServiceState = { ...state, step: 'verified' };
+    if (reset) {
+      return html(
+        200,
+        renderNewPassword({ ...page({ ss: signer.sign(verified) }), email: state.email }),
+      );
+    }
     return html(
       200,
       renderSignUpProfile({
@@ -260,9 +311,29 @@ export function runSelfServiceStep(
     );
   }
 
-  if (step === 'profile') {
+  if (step === 'password' && reset) {
+    if (state.step !== 'verified' || !state.userId) {
+      return failed('The request could not be verified. Please restart sign-in.');
+    }
+    const password = field(body, SS_FIELDS.password);
+    const problem = validatePassword(password, field(body, SS_FIELDS.confirm));
+    if (problem) {
+      return html(
+        200,
+        renderNewPassword({ ...page({ error: problem, ss: token }), email: state.email }),
+      );
+    }
+    const account = store.users.getById(state.userId);
+    if (!account || !account.accountEnabled || account.tenantId !== config.tenantId) {
+      return failed('That account is no longer available. Please restart sign-in.');
+    }
+    const updated = store.users.update(account.id, { password });
+    return { kind: 'signedIn', user: updated ?? account };
+  }
+
+  if (step === 'profile' && !reset) {
     if (state.step !== 'verified') {
-      return failed('The sign-up request could not be verified. Please restart sign-in.');
+      return failed('The request could not be verified. Please restart sign-in.');
     }
     const givenName = field(body, SS_FIELDS.given).trim();
     const surname = field(body, SS_FIELDS.surname).trim();
@@ -303,14 +374,14 @@ export function runSelfServiceStep(
     return { kind: 'signedIn', user };
   }
 
-  return failed('The sign-up request could not be verified. Please restart sign-in.');
+  return failed('The request could not be verified. Please restart sign-in.');
 }
 
 /** Issue a fresh code for `partial`, log the simulated e-mail and render the verify page. */
 function issueCode(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
-  partial: { flow: SelfServiceFlow; email: string; exp: number },
+  partial: { flow: SelfServiceFlow; email: string; exp: number; userId?: string },
 ): SelfServiceOutcome {
   const now = deps.now();
   const code = generateCode();
@@ -325,6 +396,7 @@ function issueCode(
     200,
     renderVerifyCode({
       ...base,
+      flow: partial.flow,
       ss: deps.signer.sign(state),
       email: partial.email,
       code,
