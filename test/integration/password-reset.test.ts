@@ -142,8 +142,18 @@ describe('"Forgot password?" visibility', () => {
       {},
     ]) {
       const body = await get(overrides);
-      expect(body).not.toContain('Forgot password');
-      expect(body).not.toContain('value="reset"');
+      for (const marker of [
+        'Forgot password',
+        'el-forgot-password',
+        'value="reset"',
+        '__el_flow',
+        'altform',
+      ]) {
+        // The sign-up link legitimately uses the flow field and form styles.
+        if ('selfServiceSignUp' in overrides && (marker === '__el_flow' || marker === 'altform'))
+          continue;
+        expect(body, marker).not.toContain(marker);
+      }
       await ctx.close();
     }
     ctx = await buildTestApp();
@@ -356,5 +366,63 @@ describe('code and password steps', () => {
       __el_password: NEW_PASSWORD,
     });
     expect(ok.statusCode).toBe(302);
+  });
+});
+
+describe('case and mail-vs-UPN matching', () => {
+  const create = (upn: string, mail?: string) =>
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: upn,
+      ...(mail ? { mail } : {}),
+      displayName: 'Test User',
+      password: 'Old-password1',
+    });
+
+  it('mixed-case UPN: reset by a differently-cased e-mail, then sign in with the stored UPN', async () => {
+    ctx = await buildTestApp(ON);
+    const user = create('Alice@Contoso.com');
+    const f = await reachNewPassword('alice@contoso.com');
+    const res = await submitPassword(f, NEW_PASSWORD);
+    expect(res.statusCode).toBe(302);
+    expect(ctx.app.store.users.verifyPassword(user.id, NEW_PASSWORD)).toBe(true);
+    // The recent-accounts cookie records the stored UPN, not the typed e-mail.
+    const cookies = (res.headers['set-cookie'] as string[]).join(';');
+    expect(decodeURIComponent(cookies)).toContain('Alice@Contoso.com');
+    const f2 = await startFlow();
+    const ok = await post({
+      __el_state: f2.state,
+      __el_username: 'Alice@Contoso.com',
+      __el_password: NEW_PASSWORD,
+    });
+    expect(ok.statusCode).toBe(302);
+  });
+
+  it('mail differing from the UPN: reset by mail updates that account and hints the UPN', async () => {
+    ctx = await buildTestApp(ON);
+    const user = create('jdoe@corp.test', 'John.Doe@Contoso.test');
+    const f = await reachNewPassword('JOHN.DOE@contoso.test');
+    const res = await submitPassword(f, NEW_PASSWORD);
+    expect(res.statusCode).toBe(302);
+    expect(ctx.app.store.users.verifyPassword(user.id, NEW_PASSWORD)).toBe(true);
+    expect(decodeURIComponent((res.headers['set-cookie'] as string[]).join(';'))).toContain(
+      'jdoe@corp.test',
+    );
+  });
+
+  it('"Sign in" on the reset e-mail step hints the matched account\'s stored UPN', async () => {
+    ctx = await buildTestApp(ON);
+    create('Alice@Contoso.com', 'someone.else@contoso.test');
+    for (const typed of ['alice@contoso.com', 'SOMEONE.ELSE@contoso.test']) {
+      const f = await startFlow();
+      const back = await post({
+        __el_state: f.state,
+        __el_flow: 'reset',
+        __el_ss_step: 'signin',
+        __el_ss_email: typed,
+      });
+      expect(back.statusCode).toBe(200);
+      expect(inputValue(back.body, '__el_username')).toBe('Alice@Contoso.com');
+    }
   });
 });
