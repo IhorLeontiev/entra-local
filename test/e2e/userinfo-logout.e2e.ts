@@ -114,7 +114,6 @@ const scopes = ${JSON.stringify(scopes)};
     if (resp && resp.account) {
       window.__logout = () => pca.logoutRedirect({
         account: resp.account,
-        idTokenHint: resp.idToken,
         postLogoutRedirectUri: ${JSON.stringify(redirectUri)}
       });
       window.__result = {
@@ -274,6 +273,10 @@ describe('real-MSAL UserInfo + Logout e2e (criterion 10)', () => {
       void w.__logout?.();
     });
     const logoutRes = await logoutResponse;
+    // Real msal-browser sends neither client_id nor id_token_hint → the tenant-wide rule applies.
+    const logoutUrl = new URL(logoutRes.url());
+    expect(logoutUrl.searchParams.has('client_id')).toBe(false);
+    expect(logoutUrl.searchParams.has('id_token_hint')).toBe(false);
     expect(logoutRes.status()).toBe(302);
     expect(logoutRes.headers()['location']?.startsWith(`${spaOrigin}/`)).toBe(true);
     await landedOnApp;
