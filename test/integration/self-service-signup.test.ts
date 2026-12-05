@@ -750,3 +750,29 @@ describe('"Sign in instead" prefills the matched account\'s stored UPN', () => {
     expect(ok.statusCode).toBe(302);
   });
 });
+
+describe('code delivery seam', () => {
+  it('records the page code in the admin outbox as a hosted signUp entry', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    const { flow } = await startViaPrompt();
+    const verifyPage = await submitEmail(flow, 'Nora.Newuser@Example.test');
+    const code = simulatedCode(verifyPage.body);
+    expect(code).toMatch(/^\d{6}$/);
+
+    const outbox = await ctx.inject({
+      method: 'GET',
+      url: '/admin/api/outbox?to=nora.newuser@example.test',
+    });
+    expect(outbox.statusCode).toBe(200);
+    const { value } = outbox.json<{ value: Record<string, unknown>[] }>();
+    expect(value).toHaveLength(1);
+    expect(value[0]).toMatchObject({
+      requestType: 'signUp',
+      channel: 'email',
+      to: 'nora.newuser@example.test',
+      code,
+      clientId: SPA,
+      surface: 'hosted',
+    });
+  });
+});

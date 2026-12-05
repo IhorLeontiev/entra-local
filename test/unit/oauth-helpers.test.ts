@@ -46,6 +46,31 @@ describe('buildOAuthError (canonical AADSTS-style shape)', () => {
   });
 });
 
+describe('buildOAuthError suberror', () => {
+  it('emits suberror only when set', () => {
+    const withSub = buildOAuthError({
+      error: 'invalid_grant',
+      description: 'x',
+      suberror: 'invalid_oob_value',
+    });
+    expect(withSub.suberror).toBe('invalid_oob_value');
+    const without = buildOAuthError({ error: 'invalid_grant', description: 'x' });
+    expect(Object.keys(without)).toEqual([
+      'error',
+      'error_description',
+      'error_codes',
+      'timestamp',
+      'trace_id',
+      'correlation_id',
+    ]);
+  });
+
+  it('maps user_not_found to 400 / AADSTS50034', () => {
+    const body = buildOAuthError({ error: 'user_not_found', description: 'x' });
+    expect(body.error_codes).toEqual([50034]);
+  });
+});
+
 describe('createAuthStateSigner', () => {
   const sample: AuthorizeState = {
     clientId: 'cccccccc-0000-0000-0000-000000000001',
