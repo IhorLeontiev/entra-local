@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <!-- Select the Microsoft.Identity.Web version under test: dotnet test -p:MiwVersion=4.14.2 -->
+    <MiwVersion Condition="'$(MiwVersion)' == ''">4.3.0</MiwVersion>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+    <!-- Keep obj/bin per version so the two builds never clobber each other's restore assets. -->
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj/miw-$(MiwVersion)/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)bin/miw-$(MiwVersion)/$(MSBuildProjectName)/</BaseOutputPath>
+  </PropertyGroup>
+</Project>
