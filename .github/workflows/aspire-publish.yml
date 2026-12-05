@@ -1,0 +1,37 @@
+# Fork-only (not part of any upstream PR): publishes Dvigunity.EntraLocal.Aspire.Hosting to nuget.org.
+# Tag format: aspire-v<package version>, e.g. aspire-v0.1.0-dvigunity.1
+name: Aspire publish
+
+on:
+  push:
+    tags: ['aspire-v*']
+
+env:
+  # The emulator image the package pins as its default tag (override per release if needed).
+  ENTRA_LOCAL_IMAGE_TAG: 0.1.2-dvigunity.1
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Pack
+        working-directory: integrations/aspire
+        run: >
+          dotnet pack src/Dvigunity.EntraLocal.Aspire.Hosting -c Release
+          -p:Version=${GITHUB_REF_NAME#aspire-v}
+          -p:EntraLocalImageTag=$ENTRA_LOCAL_IMAGE_TAG
+          -o artifacts
+
+      - name: Push to nuget.org
+        working-directory: integrations/aspire
+        run: >
+          dotnet nuget push "artifacts/*.nupkg"
+          --api-key "${{ secrets.NUGET_API_KEY }}"
+          --source https://api.nuget.org/v3/index.json
+          --skip-duplicate
