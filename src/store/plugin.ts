@@ -41,7 +41,7 @@ export function registerStore(app: FastifyInstance): void {
           app.log.warn({ seedFile: config.seedFile }, `Directory file: ${warning}`);
         }
         for (const r of applied.replaced) {
-          app.log.info(
+          app.log.warn(
             r,
             `Directory file replaced an existing ${r.kind} that was not applied from the file`,
           );

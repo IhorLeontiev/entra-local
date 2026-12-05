@@ -70,10 +70,13 @@ export interface UsersRepository {
   getById(id: string): User | undefined;
   getByUpn(upn: string): User | undefined;
   /**
-   * Resolve a user by sign-in name: the exact user principal name first, then a sign-in identity
-   * (`issuerAssignedId`, any issuer) compared case-insensitively.
+   * Resolve a user by sign-in name: the user principal name first (case-insensitive; an exact-case
+   * match wins over a case variant), then a sign-in identity (`issuerAssignedId`, any issuer)
+   * compared case-insensitively.
    */
   findBySignInName(name: string): User | undefined;
+  /** A user whose UPN or `mail` equals `email`, case-insensitively (sign-up duplicate check). */
+  findByEmail(email: string): User | undefined;
   /** The user holding the identity `(issuer, issuerAssignedId)` (case-insensitive), if any. */
   findByIdentity(issuer: string, issuerAssignedId: string): User | undefined;
   listIdentities(userId: string): UserIdentity[];
@@ -106,6 +109,14 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
   const selectIdentities = db.prepare(
     'SELECT sign_in_type, issuer, issuer_assigned_id FROM user_identities WHERE user_id = ? ORDER BY rowid',
   );
+  const selectByUpnNoCase = db.prepare(
+    `SELECT * FROM users WHERE user_principal_name = ? COLLATE NOCASE
+      ORDER BY (user_principal_name = ?) DESC, created_at, id LIMIT 1`,
+  );
+  const selectByEmail = db.prepare(
+    `SELECT * FROM users WHERE lower(user_principal_name) = lower(?) OR lower(mail) = lower(?)
+      ORDER BY created_at, id LIMIT 1`,
+  );
   const selectByIdentity = db.prepare(
     `SELECT u.* FROM user_identities i JOIN users u ON u.id = i.user_id
       WHERE i.issuer_assigned_id = ? ORDER BY u.created_at, u.id LIMIT 1`,
@@ -129,9 +140,13 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
       return row ? mapUser(row) : undefined;
     },
     findBySignInName(name) {
-      const exact = repo.getByUpn(name);
-      if (exact) return exact;
+      const upn = selectByUpnNoCase.get(name, name) as Row | undefined;
+      if (upn) return mapUser(upn);
       const row = selectByIdentity.get(name) as Row | undefined;
+      return row ? mapUser(row) : undefined;
+    },
+    findByEmail(email) {
+      const row = selectByEmail.get(email, email) as Row | undefined;
       return row ? mapUser(row) : undefined;
     },
     findByIdentity(issuer, issuerAssignedId) {

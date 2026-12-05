@@ -43,15 +43,18 @@ export function extensionName(config: Pick<Config, 'directory'>, name: string): 
   return prefix === undefined ? undefined : `${prefix}${name}`;
 }
 
-/** Reverse of {@link extensionName}: the short attribute name, or `undefined` for a foreign name. */
+/**
+ * Reverse of {@link extensionName}: the declared attribute's spelling (matched case-insensitively),
+ * or `undefined` for a foreign prefix or an undeclared attribute.
+ */
 export function parseExtensionName(
   config: Pick<Config, 'directory'>,
   wireName: string,
 ): string | undefined {
   const prefix = extensionPrefix(config.directory);
   if (prefix === undefined || !wireName.toLowerCase().startsWith(prefix)) return undefined;
-  const name = wireName.slice(prefix.length);
-  return name === '' ? undefined : name;
+  const name = wireName.slice(prefix.length).toLowerCase();
+  return config.directory?.customAttributes.find((c) => c.name.toLowerCase() === name)?.name;
 }
 
 export interface AttributeValidation {
@@ -113,6 +116,27 @@ export class UserAlreadyExistsError extends Error {
   }
 }
 
+/** The e-mail address is empty or not an address. */
+export class InvalidEmailError extends Error {
+  constructor(email: string) {
+    super(`'${email}' is not a valid e-mail address.`);
+    this.name = 'InvalidEmailError';
+  }
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** SQLITE_CONSTRAINT_UNIQUE */
+const SQLITE_CONSTRAINT_UNIQUE = 2067;
+
+function isUniqueViolation(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return (
+    (err as { errcode?: unknown }).errcode === SQLITE_CONSTRAINT_UNIQUE ||
+    err.message.startsWith('UNIQUE')
+  );
+}
+
 export interface CreateUserFromFlowInput {
   /** The verified e-mail address: becomes the UPN, `mail` and an `emailAddress` identity. */
   email: string;
@@ -126,8 +150,10 @@ export interface CreateUserFromFlowInput {
  * Create a user from the attributes `flow` collects, together with an `emailAddress` identity
  * (issuer = tenant domain), atomically. Built-in attributes fill the profile; custom attributes
  * are stored as such. Throws {@link UserFlowAttributesError} for attributes that fail
- * {@link validateAttributes} and {@link UserAlreadyExistsError} when the e-mail address is taken
- * (checked up front and mapped from a UNIQUE violation, so a replayed final step is not a 500).
+ * {@link validateAttributes}, {@link InvalidEmailError} for a malformed address and
+ * {@link UserAlreadyExistsError} when it is taken: a user with that UPN or `mail` (any case) or an
+ * identity with that name exists (checked up front and mapped from a UNIQUE violation, so a
+ * replayed final step is not a 500).
  */
 export function createUserFromFlow(
   store: Store,
@@ -135,12 +161,15 @@ export function createUserFromFlow(
   flow: ResolvedUserFlow,
   input: CreateUserFromFlowInput,
 ): User {
+  const email = input.email.trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) throw new InvalidEmailError(input.email);
   const result = validateAttributes(flow, input.attributes);
   if (result.invalid.length > 0 || result.missing.length > 0) {
     throw new UserFlowAttributesError(result);
   }
-  const email = input.email.trim().toLowerCase();
-  if (store.users.findBySignInName(email)) throw new UserAlreadyExistsError(email);
+  if (store.users.findByEmail(email) || store.users.findBySignInName(email)) {
+    throw new UserAlreadyExistsError(email);
+  }
 
   const str = (name: string): string | null => {
     const v = input.attributes[name];
@@ -178,9 +207,7 @@ export function createUserFromFlow(
       return user;
     });
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('UNIQUE')) {
-      throw new UserAlreadyExistsError(email);
-    }
+    if (isUniqueViolation(err)) throw new UserAlreadyExistsError(email);
     throw err;
   }
 }
