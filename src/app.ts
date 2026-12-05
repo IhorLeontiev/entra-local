@@ -8,7 +8,7 @@ import { createHostRouter, enforceHostRouting } from './http/hostRouting.js';
 import { registerGraphRoutes, registerHealth } from './http/plugins.js';
 import { registerSpaFallback } from './http/spaFallback.js';
 import { registerAdminApi } from './admin/plugin.js';
-import { createCodeDelivery } from './identity/codeDelivery.js';
+import { createCodeDelivery, type CodeSender } from './identity/codeDelivery.js';
 import { registerDiscoveryRoute } from './identity/discovery.js';
 import { registerOAuthRoutes } from './identity/oauth.js';
 import type { NewSigningKey } from './store/types.js';
@@ -32,6 +32,8 @@ export interface BuildAppOptions {
    * byte-reproducible JWKS/token output. Unused in production.
    */
   signingKey?: NewSigningKey;
+  /** Replace the default (simulated) verification-code sender; used by tests and integrations. */
+  codeSender?: CodeSender;
 }
 
 /**
@@ -87,7 +89,14 @@ export async function buildApp(
   }
   await registerTokens(app);
   registerTokenService(app);
-  app.decorate('codeDelivery', createCodeDelivery({ log: (message) => app.log.info(message) }));
+  app.decorate(
+    'codeDelivery',
+    createCodeDelivery({
+      log: (message) => app.log.info(message),
+      warn: (message) => app.log.warn(message),
+      ...(options.codeSender ? { sender: options.codeSender } : {}),
+    }),
+  );
 
   registerHealth(app);
   registerDiscoveryRoute(app);

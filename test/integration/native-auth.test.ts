@@ -1,5 +1,6 @@
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CodeDeliveryRequest, CodeSender } from '../../src/identity/codeDelivery.js';
 import { resolveTenantDomain } from '../../src/config/directoryFile.js';
 import { SEED } from '../../src/store/seed.js';
 import { buildTestApp, type TestApp } from '../helpers/buildTestApp.js';
@@ -44,8 +45,11 @@ afterEach(async () => {
 });
 
 /** A native-auth app with a fixed set of users (see the constants above). */
-async function startApp(overrides: Parameters<typeof buildTestApp>[0] = {}): Promise<void> {
-  ctx = await buildTestApp({ nativeAuth: true, ...overrides });
+async function startApp(
+  overrides: Parameters<typeof buildTestApp>[0] = {},
+  options: Parameters<typeof buildTestApp>[1] = {},
+): Promise<void> {
+  ctx = await buildTestApp({ nativeAuth: true, ...overrides }, options);
   const users = ctx.app.store.users;
   users.create({
     tenantId: T,
@@ -272,6 +276,7 @@ describe('sequence A: initiate, challenge (password), token password, refresh', 
     expect(refreshed.statusCode).toBe(200);
     const refreshedBody = refreshed.json() as TokenBody;
     expect(typeof refreshedBody.access_token).toBe('string');
+    expect(typeof refreshedBody.id_token).toBe('string');
     expect(refreshedBody.refresh_token).not.toBe(tokens.refresh_token);
   });
 
@@ -289,6 +294,19 @@ describe('sequence A: initiate, challenge (password), token password, refresh', 
     await startApp();
     const res = await initiate(ALICE, ALL_TYPES, { client_secret: 'ignored' });
     expect(res.statusCode).toBe(200);
+  });
+
+  it('ignores a client_secret sent by a public client on the password grant', async () => {
+    await startApp();
+    const init = await initiate(ALICE);
+    const chal = await challenge(
+      (init.json() as { continuation_token: string }).continuation_token,
+    );
+    const token = (chal.json() as { continuation_token: string }).continuation_token;
+    await expectTokens(
+      await tokenPassword(token, ALICE_PASSWORD, { client_secret: 'ignored' }),
+      ALICE,
+    );
   });
 
   it('returns no refresh_token without offline_access', async () => {
@@ -709,6 +727,68 @@ describe('/token errors', () => {
       scope: SCOPE,
     });
     expectError(res, 'unsupported_grant_type', [70003]);
+  });
+});
+
+describe('code sender', () => {
+  const failing: CodeSender = {
+    send: () => Promise.resolve({ delivered: false, reason: 'smtp down' }),
+  };
+  const throwing: CodeSender = { send: () => Promise.reject(new Error('network down')) };
+
+  for (const [label, sender] of [
+    ['reports delivered:false', failing],
+    ['throws', throwing],
+  ] as const) {
+    it(`answers codeSendFailed when the sender ${label}`, async () => {
+      await startApp({}, { codeSender: sender });
+      const init = await initiate(OTP_USER);
+      const token = (init.json() as { continuation_token: string }).continuation_token;
+      const res = await post(
+        CHALLENGE_PATH,
+        { client_id: SPA, continuation_token: token, challenge_type: ALL_TYPES },
+        { 'client-request-id': 'req-9' },
+      );
+      const body = expectError(res, 'server_error', [90099]);
+      expect(body.correlation_id).toBe('req-9');
+      expect(body.error_description).toBe(
+        'We could not send the verification code. Please try again.',
+      );
+      expect(await outbox(OTP_USER)).toEqual([]);
+    });
+  }
+
+  it('passes the Accept-Language primary tag to the sender', async () => {
+    const seen: CodeDeliveryRequest[] = [];
+    const sender: CodeSender = {
+      send: (req) => {
+        seen.push(req);
+        return Promise.resolve({ delivered: true });
+      },
+    };
+    await startApp({}, { codeSender: sender });
+    const init = await initiate(OTP_USER);
+    const token = (init.json() as { continuation_token: string }).continuation_token;
+    const res = await challenge(token, ALL_TYPES, { 'accept-language': 'fr-FR,fr;q=0.9' });
+    expect(res.statusCode).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      requestType: 'signIn',
+      surface: 'native',
+      to: OTP_USER,
+      clientId: SPA,
+      locale: 'fr-FR',
+    });
+  });
+});
+
+describe('grant lookup', () => {
+  it('does not resolve inherited property names as grant types', async () => {
+    await startApp();
+    for (const grant of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const res = await post(TOKEN_PATH, { client_id: SPA, grant_type: grant });
+      expectError(res, 'unsupported_grant_type', [70003]);
+    }
   });
 });
 

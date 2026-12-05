@@ -60,7 +60,8 @@ after a wrong password or code. Tokens stop working when the emulator restarts.
 
 ## Errors
 
-Errors are HTTP 400 with `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`,
+Errors are HTTP 400 (an unknown tenant is the exception: its body has only `error` and
+`error_description`) with `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`,
 `correlation_id` (the request's `client-request-id`) and, for a wrong code, `suberror`.
 
 | Situation | `error` | `error_codes` | Notes |
@@ -76,7 +77,7 @@ Errors are HTTP 400 with `error`, `error_description`, `error_codes`, `timestamp
 | Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value` |
 | Disabled account | `invalid_grant` | 50057 | checked after the credential |
 | Invalid scope | `invalid_scope` | 70011 | |
-| Unknown tenant | `invalid_request` | 900144 | |
+| Unknown tenant | `invalid_request` | none | body is only `error` and `error_description` |
 
 Some codes and texts are provisional guesses at Entra's behaviour; see the
 [spec](../specs/2026-12-05_36-native-auth.md).

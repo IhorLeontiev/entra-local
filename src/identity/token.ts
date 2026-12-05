@@ -346,11 +346,16 @@ export function registerTokenRoute(
   extraGrants: Readonly<Record<string, GrantHandler>> = {},
 ): void {
   for (const key of Object.keys(extraGrants)) {
-    if (key in GRANT_HANDLERS) {
+    if (Object.hasOwn(GRANT_HANDLERS, key)) {
       throw new Error(`Grant type '${key}' is already registered on the token endpoint.`);
     }
   }
-  const handlers: Record<string, GrantHandler> = { ...GRANT_HANDLERS, ...extraGrants };
+  // Null prototype: a `grant_type` such as `constructor` or `__proto__` must not resolve to a handler.
+  const handlers: Record<string, GrantHandler> = Object.assign(
+    Object.create(null) as Record<string, GrantHandler>,
+    GRANT_HANDLERS,
+    extraGrants,
+  );
   const ctx: TokenContext = {
     store: app.store,
     config: app.config,

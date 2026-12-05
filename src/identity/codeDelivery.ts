@@ -55,6 +55,8 @@ const DEFAULT_OUTBOX_SIZE = 100;
 
 export function createCodeDelivery(opts: {
   log: (message: string) => void;
+  /** Warning sink for a sender that throws. */
+  warn?: (message: string) => void;
   sender?: CodeSender;
   outboxSize?: number;
   now?: () => number;
@@ -67,7 +69,14 @@ export function createCodeDelivery(opts: {
 
   return {
     async deliverCode(req) {
-      const result = await sender.send(req);
+      let result: CodeDeliveryResult;
+      try {
+        result = await sender.send(req);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        opts.warn?.(`Code delivery failed for ${req.to}: ${reason}`);
+        return { delivered: false, reason };
+      }
       if (!result.delivered) return result;
       opts.log(
         `[simulated e-mail] verification code for ${req.to}: ${req.code} (${req.requestType}, client ${req.clientId})`,
