@@ -329,7 +329,7 @@ function run(
     }
 
     const existing = repos.users.getById(u.id);
-    let counted = false; // result.users.updated incremented for this user
+    let changed = false; // fields, password or identities were rewritten
     if (!existing) {
       repos.users.create({
         id: u.id,
@@ -367,10 +367,7 @@ function run(
           customAttributes: u.customAttributes,
           ...(passwordChanged ? { password: u.password } : {}),
         });
-        if (trackedUsers.has(u.id)) {
-          result.users.updated++;
-          counted = true;
-        }
+        changed = true;
       }
     }
 
@@ -390,8 +387,9 @@ function run(
         }
       }
       repos.users.replaceIdentities(u.id, wanted);
-      if (existing && trackedUsers.has(u.id) && !counted) result.users.updated++;
+      changed = true;
     }
+    if (existing && changed && trackedUsers.has(u.id)) result.users.updated++;
     track.run('user', u.id, now);
   }
 

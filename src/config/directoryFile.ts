@@ -375,11 +375,9 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
   const customNames = new Set<string>();
   const customAttributes: ResolvedCustomAttribute[] = file.customAttributes.map((c, i) => {
     const key = c.name.toLowerCase();
-    if (builtIns.has(key))
-      add(`customAttributes[${i}].name`, `'${c.name}' is a built-in attribute`);
-    if (customNames.has(key)) {
-      add(`customAttributes[${i}].name`, `duplicate custom attribute '${c.name}'`);
-    }
+    const path = `customAttributes[${i}].name`;
+    if (builtIns.has(key)) add(path, `'${c.name}' is a built-in attribute`);
+    if (customNames.has(key)) add(path, `duplicate custom attribute '${c.name}'`);
     customNames.add(key);
     customByName.set(c.name, c.dataType);
     return { name: c.name, dataType: c.dataType };

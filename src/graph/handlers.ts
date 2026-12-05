@@ -98,21 +98,9 @@ function selectedProperties(request: FastifyRequest): Set<string> {
   );
 }
 
-/**
- * Map a store user to the curated Graph user shape (optionally with the `$entity` context). The
- * default shape is fixed; `identities` and `extension_*` properties are added only when `$select`
- * names them (`select` holds the lower-cased names).
- */
-function toGraphUser(
-  user: User,
-  context: string | undefined,
-  select: ReadonlySet<string>,
-  extras: {
-    identities: () => GraphUser['identities'];
-    extensionName: (name: string) => string | undefined;
-  },
-): GraphUser {
-  const out: GraphUser = {
+/** Map a store user to the curated Graph user shape (optionally with the `$entity` context). */
+function toGraphUser(user: User, context?: string): GraphUser {
+  return {
     ...(context !== undefined ? { '@odata.context': context } : {}),
     id: user.id,
     displayName: user.displayName,
@@ -122,13 +110,6 @@ function toGraphUser(
     surname: user.surname,
     accountEnabled: user.accountEnabled,
   };
-  if (select.has('identities')) out.identities = extras.identities();
-  for (const [name, value] of Object.entries(user.customAttributes)) {
-    const wire = extras.extensionName(name);
-    if (wire !== undefined && select.has(wire.toLowerCase()))
-      out[wire as `extension_${string}`] = value;
-  }
-  return out;
 }
 
 /** Map a store group to the curated Graph group shape (optionally with the `$entity` context). */
@@ -243,12 +224,22 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
     return result.claims;
   }
 
-  /** Graph shape of `user` for this request (`$select` decides the optional properties). */
-  const userShape = (request: FastifyRequest, user: User, context?: string): GraphUser =>
-    toGraphUser(user, context, selectedProperties(request), {
-      identities: () => store.users.listIdentities(user.id),
-      extensionName: (name) => extensionName(config, name),
-    });
+  /**
+   * Graph shape of `user` for this request: the fixed default shape, plus `identities` and
+   * `extension_*` properties only when `$select` names them.
+   */
+  function userShape(request: FastifyRequest, user: User, context?: string): GraphUser {
+    const out = toGraphUser(user, context);
+    const select = selectedProperties(request);
+    if (select.has('identities')) out.identities = store.users.listIdentities(user.id);
+    for (const [name, value] of Object.entries(user.customAttributes)) {
+      const wire = extensionName(config, name);
+      if (wire !== undefined && select.has(wire.toLowerCase())) {
+        out[wire as `extension_${string}`] = value;
+      }
+    }
+    return out;
+  }
 
   return {
     async me(request, reply) {
