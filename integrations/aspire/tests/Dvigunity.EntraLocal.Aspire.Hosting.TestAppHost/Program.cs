@@ -14,9 +14,10 @@ if (settings["Image"] is { Length: > 0 } image)
     // Swap the pinned ghcr.io default for the locally built image under test.
     var annotation = entra.Resource.Annotations.OfType<Aspire.Hosting.ApplicationModel.ContainerImageAnnotation>().Single();
     var colon = image.LastIndexOf(':');
+    var hasTag = colon > image.LastIndexOf('/');
     annotation.Registry = null;
-    annotation.Image = colon > image.LastIndexOf('/') ? image[..colon] : image;
-    annotation.Tag = colon > image.LastIndexOf('/') ? image[(colon + 1)..] : "latest";
+    annotation.Image = hasTag ? image[..colon] : image;
+    annotation.Tag = hasTag ? image[(colon + 1)..] : "latest";
 }
 
 if (settings["TlsCert"] is { Length: > 0 } cert && settings["TlsKey"] is { Length: > 0 } key)

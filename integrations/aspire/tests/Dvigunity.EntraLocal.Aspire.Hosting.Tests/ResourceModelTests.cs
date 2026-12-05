@@ -288,7 +288,6 @@ public class ResourceModelTests : IDisposable
         Assert.DoesNotContain(env.Keys, k => k.Contains("Instance", StringComparison.OrdinalIgnoreCase));
     }
 
-
     [Fact]
     public void Tenant_id_is_normalised_to_lowercase()
     {
@@ -384,6 +383,7 @@ public class ResourceModelTests : IDisposable
         Assert.DoesNotContain("AzureAd__Instance", env.Keys);
         Assert.DoesNotContain("A", env.Keys);
     }
+
     [Fact]
     public async Task Environment_helper_can_set_the_instance()
     {
