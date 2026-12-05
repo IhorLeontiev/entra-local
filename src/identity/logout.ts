@@ -22,7 +22,11 @@ import { renderSignedOutPage } from './signinPage.js';
  * With `LOGOUT_REDIRECT=true` (default off) a validated `post_logout_redirect_uri` instead gets a
  * `302` to it (with `state` appended), like real Entra; the session and cookie are cleared first.
  * Validation is identical (exact match, `http`/`https` only) and the hint's `azp` is also tried
- * after `aud`; anything that does not validate keeps the signed-out page.
+ * after `aud`; anything that does not validate keeps the signed-out page. `msal-browser` sends neither
+ * `client_id` nor `id_token_hint` on logout, so with the flag on and **no client identified** the
+ * URI is accepted when it exactly matches a redirect URI registered by ANY app in the tenant (Entra
+ * likewise redirects to a URI registered in the tenant). When a client IS identified (a `client_id`
+ * param, or a hint resolving to a known app) only that client's URIs match — no fallback.
  *
  * Logout is **idempotent**: a missing/invalid session still succeeds and still clears the cookie.
  */
@@ -105,8 +109,12 @@ function handleLogout(request: FastifyRequest, reply: FastifyReply, ctx: LogoutC
     ? [explicitClientId]
     : clientIdsFromHint(getParam(query, 'id_token_hint'), ctx.config.logoutRedirect);
   const app = candidates.map((c) => ctx.store.apps.getByAppId(c)).find((a) => a !== undefined);
-  const registered =
-    app && ctx.store.apps.listRedirectUris(app.appId).some((r) => r.uri === postLogoutRedirectUri);
+  // Flag on, nothing identifies a client (no `client_id`, no resolvable hint): tenant-wide match.
+  const tenantWide = ctx.config.logoutRedirect && !explicitClientId && !app;
+  const registered = tenantWide
+    ? ctx.store.apps.findRedirectUriAnyApp(postLogoutRedirectUri) !== undefined
+    : app &&
+      ctx.store.apps.listRedirectUris(app.appId).some((r) => r.uri === postLogoutRedirectUri);
   if (!registered) {
     renderSignedOut(reply, ctx);
     return;
