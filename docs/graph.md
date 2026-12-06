@@ -141,6 +141,7 @@ echoes the request header of the same name. Read errors carry `innerError` too.
 
 - Delete is a **hard delete**: the user's sign-in names are free at once; there is no restore and no
   `GET /directory/deletedItems`. Seed (directory file) users come back on restart.
+- Passwords may contain Unicode and any non-alphanumeric character counts as a symbol; External ID allows Unicode for Graph-created users ([password policy](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy)).
 - The password rule is the shared policy (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol); every reason answers the one complexity message.
 - Access tokens already issued stay valid after `revokeSignInSessions` until they expire, and stateless
   native-auth continuation tokens are not revoked (refresh tokens, SSO sessions and outstanding

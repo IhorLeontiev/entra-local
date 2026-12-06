@@ -94,6 +94,10 @@ With `REQUIRE_PASSWORD=true` and `PASSWORD_RESET=true` the password sign-in form
 5. **Done.** The password is updated and the user is signed in: the original authorize request completes
    as after a normal sign-in. Existing refresh tokens and sessions are **not** revoked.
 
+> **Password characters.** Any non-alphanumeric character counts as a symbol and Unicode is accepted, also in
+> reset. External ID allows Unicode for users created through self-service sign-up or Graph, and its
+> [password policy](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy) does not settle password reset.
+
 > **Seed files.** If the account is declared in a directory seed file (the `SEED_FILE` feature) and the file
 > sets a password for it, that password is applied again on the next start and overwrites a password you
 > reset here.
