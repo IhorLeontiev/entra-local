@@ -24,6 +24,7 @@ const INITIATE_PATH = `/${T}/oauth2/v2.0/initiate`;
 const CHALLENGE_PATH = `/${T}/oauth2/v2.0/challenge`;
 const TOKEN_PATH = `/${T}/oauth2/v2.0/token`;
 const KEYS_PATH = `/${T}/discovery/v2.0/keys`;
+const RP = `/${T}/resetpassword/v1.0`;
 
 // Ids from entra-local.directory.example.json.
 const SPA = 'cccccccc-1111-0000-0000-000000000002'; // in the sign-up flow
@@ -42,6 +43,7 @@ const FORM_HEADERS = { 'content-type': 'application/x-www-form-urlencoded' };
 const ADA = 'ada@example.dev'; // seeded by the directory file, with a password and a userName identity
 const ADA_NAME = 'ada';
 const PASSWORD = SEED.userPassword;
+const NEW_PASSWORD = `${SEED.userPassword}-new`;
 const NEW_EMAIL = 'ann.lee@example.dev';
 
 const FULL_ATTRIBUTES = {
@@ -139,6 +141,28 @@ const suPassword = (token: string, password: string, client = SPA) =>
   suContinue(token, { grant_type: 'password', password }, client);
 const suAttributes = (token: string, a: Record<string, unknown>, client = SPA) =>
   suContinue(token, { grant_type: 'attributes', attributes: attrs(a) }, client);
+
+const rpStart = (username: string, extra: Fields = {}, client = SPA, types = ALL_TYPES) =>
+  post(`${RP}/start`, { client_id: client, username, challenge_type: types, ...extra });
+
+const rpChallenge = (token: string, client = SPA, types = ALL_TYPES, headers = {}) =>
+  post(
+    `${RP}/challenge`,
+    { client_id: client, continuation_token: token, challenge_type: types },
+    headers,
+  );
+
+const rpContinue = (token: string, extra: Fields, client = SPA) =>
+  post(`${RP}/continue`, { client_id: client, continuation_token: token, ...extra });
+
+const rpOob = (token: string, oob: string, client = SPA) =>
+  rpContinue(token, { grant_type: 'oob', oob }, client);
+
+const rpSubmit = (token: string, newPassword: string, client = SPA) =>
+  post(`${RP}/submit`, { client_id: client, continuation_token: token, new_password: newPassword });
+
+const rpPoll = (token: string, client = SPA) =>
+  post(`${RP}/poll_completion`, { client_id: client, continuation_token: token });
 
 const tokenContinuation = (token: string, extra: Fields = {}, client = SPA, scope = SCOPE) =>
   post(TOKEN_PATH, {
@@ -925,6 +949,429 @@ describe('sign-up: code sender and locale', () => {
       locale: 'fr-FR',
     });
     expect(seen[1]).not.toHaveProperty('locale');
+  });
+});
+
+/** Run reset start and challenge; returns the `oob` token and the code sent to `to`. */
+async function resetToOob(
+  username: string,
+  to: string,
+  client = SPA,
+): Promise<{ token: string; code: string }> {
+  const started = await rpStart(username, {}, client);
+  expect(started.statusCode).toBe(200);
+  const challenged = await rpChallenge(tokenOf(started), client);
+  expect(challenged.statusCode).toBe(200);
+  return { token: tokenOf(challenged), code: await lastCode(to) };
+}
+
+/** Run a reset up to the `verified` token. */
+async function resetToVerified(username: string, to: string, client = SPA): Promise<string> {
+  const { token, code } = await resetToOob(username, to, client);
+  const verified = await rpOob(token, code, client);
+  expect(verified.statusCode).toBe(200);
+  return tokenOf(verified);
+}
+
+/** Whether the native password sign-in of `username` accepts `password`. */
+async function canSignInWith(username: string, password: string): Promise<boolean> {
+  const init = await initiate(username);
+  const chal = await post(CHALLENGE_PATH, {
+    client_id: SPA,
+    continuation_token: tokenOf(init),
+    challenge_type: ALL_TYPES,
+  });
+  return (await tokenPassword(tokenOf(chal), password)).statusCode === 200;
+}
+
+describe('password reset: RP-A happy path (the order a native web client follows)', () => {
+  it('start, challenge, code, submit, poll, then signs in with the new password', async () => {
+    await startApp();
+    expect(await canSignInWith(ADA, PASSWORD)).toBe(true);
+
+    const started = await rpStart(ADA);
+    expect(started.statusCode).toBe(200);
+    expect(started.headers['cache-control']).toBe('no-store');
+    expect(Object.keys(jsonOf(started))).toEqual(['continuation_token']);
+
+    const challenged = await rpChallenge(tokenOf(started));
+    expect(challenged.statusCode).toBe(200);
+    const oobBody = jsonOf(challenged);
+    expect(Object.keys(oobBody).sort()).toEqual([
+      'binding_method',
+      'challenge_channel',
+      'challenge_target_label',
+      'challenge_type',
+      'code_length',
+      'continuation_token',
+      'interval',
+    ]);
+    expect(oobBody).toMatchObject({
+      challenge_type: 'oob',
+      binding_method: 'prompt',
+      challenge_target_label: 'a***a@example.dev',
+      challenge_channel: 'email',
+      code_length: 8,
+      interval: 300,
+    });
+    const sent = await outbox(ADA);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      requestType: 'passwordReset',
+      surface: 'native',
+      clientId: SPA,
+      to: ADA,
+      channel: 'email',
+    });
+    expect(sent[0]!.code).toMatch(/^\d{8}$/);
+
+    const verified = await rpOob(oobBody.continuation_token as string, sent[0]!.code);
+    expect(verified.statusCode).toBe(200);
+    expect(Object.keys(jsonOf(verified))).toEqual(['continuation_token']);
+
+    const submitted = await rpSubmit(tokenOf(verified), NEW_PASSWORD);
+    expect(submitted.statusCode).toBe(200);
+    expect(Object.keys(jsonOf(submitted)).sort()).toEqual(['continuation_token', 'poll_interval']);
+    expect(jsonOf(submitted).poll_interval).toBe(1);
+
+    const polled = await rpPoll(tokenOf(submitted));
+    expect(polled.statusCode).toBe(200);
+    expect(Object.keys(jsonOf(polled)).sort()).toEqual(['continuation_token', 'status']);
+    expect(jsonOf(polled).status).toBe('succeeded');
+
+    // The poll's token signs the user in.
+    await expectTokens(await tokenContinuation(tokenOf(polled)), ADA);
+
+    // The old password is gone, the new one works.
+    expect(await canSignInWith(ADA, PASSWORD)).toBe(false);
+    expect(await canSignInWith(ADA, NEW_PASSWORD)).toBe(true);
+    const init = await initiate(ADA);
+    const chal = await post(CHALLENGE_PATH, {
+      client_id: SPA,
+      continuation_token: tokenOf(init),
+      challenge_type: ALL_TYPES,
+    });
+    expectError(await tokenPassword(tokenOf(chal), PASSWORD), 'invalid_grant', [50126]);
+  });
+
+  it('finds the account by a userName identity, by e-mail in any case', async () => {
+    await startApp();
+    const { code } = await resetToOob(ADA_NAME, ADA);
+    expect(code).toMatch(/^\d{8}$/);
+    const started = await rpStart('ADA@Example.DEV');
+    expect(started.statusCode).toBe(200);
+    expect(jsonOf(started)).toHaveProperty('continuation_token');
+  });
+
+  it('gives a password-less account a password', async () => {
+    await startApp();
+    const email = 'nopw@example.dev';
+    const user = ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: email,
+      mail: email,
+      displayName: 'No Password',
+    });
+    expect(user.hasPassword).toBe(false);
+    const verified = await resetToVerified(email, email);
+    expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
+    expect(ctx.app.store.users.verifyPassword(user.id, NEW_PASSWORD)).toBe(true);
+    expect(await canSignInWith(email, NEW_PASSWORD)).toBe(true);
+  });
+});
+
+describe('password reset: resend and retries', () => {
+  it('RP-B: a resend sends a new code, and only the newest token and code work together', async () => {
+    await startApp();
+    const started = await rpStart(ADA);
+    const first = await rpChallenge(tokenOf(started));
+    const firstCode = await lastCode(ADA);
+    const second = await rpChallenge(tokenOf(first));
+    const secondCode = await lastCode(ADA);
+    expect((await outbox(ADA)).length).toBe(2);
+    expect(secondCode).not.toBe(firstCode);
+
+    expectError(await rpOob(tokenOf(second), firstCode), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+    // A wrong code does not spend the token.
+    expectError(await rpOob(tokenOf(second), '00000000'), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+    expect((await rpOob(tokenOf(second), secondCode)).statusCode).toBe(200);
+  });
+
+  it('retries the same verified token after a short new password', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    expectError(await rpSubmit(verified, 'short'), 'invalid_grant', [399246], {
+      suberror: 'password_too_short',
+    });
+    expect(await canSignInWith(ADA, PASSWORD)).toBe(true);
+    expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
+    expect(await canSignInWith(ADA, NEW_PASSWORD)).toBe(true);
+  });
+
+  it('applies a replayed submit again, and keeps poll and the grant reusable', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    const first = await rpSubmit(verified, NEW_PASSWORD);
+    const secondPassword = `${NEW_PASSWORD}2`;
+    const second = await rpSubmit(verified, secondPassword);
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(await canSignInWith(ADA, NEW_PASSWORD)).toBe(false);
+    expect(await canSignInWith(ADA, secondPassword)).toBe(true);
+
+    const polled = tokenOf(second);
+    expect(jsonOf(await rpPoll(polled)).status).toBe('succeeded');
+    const completed = tokenOf(await rpPoll(polled));
+    await expectTokens(await tokenContinuation(completed), ADA);
+    await expectTokens(await tokenContinuation(completed), ADA);
+
+    // The code step replays too (stateless).
+    const { token, code } = await resetToOob(ADA, ADA);
+    expect((await rpOob(token, code)).statusCode).toBe(200);
+    expect((await rpOob(token, code)).statusCode).toBe(200);
+  });
+});
+
+describe('password reset: start, gating and errors', () => {
+  it('answers 50034 for an unknown or a disabled account, and a missing username with 900144', async () => {
+    await startApp();
+    expectError(await rpStart('nobody@example.dev'), 'user_not_found', [50034]);
+    const grace = ctx.app.store.users.getByUpn('grace@example.dev')!;
+    ctx.app.store.users.update(grace.id, { accountEnabled: false });
+    expectError(await rpStart('grace@example.dev'), 'user_not_found', [50034]);
+    expectError(await rpStart(''), 'invalid_request', [900144], { description: /username/ });
+    expectError(
+      await post(`${RP}/start`, { client_id: SPA, challenge_type: ALL_TYPES }),
+      'invalid_request',
+      [900144],
+      { description: /username/ },
+    );
+  });
+
+  it('answers redirect when reset is off, password mode is off, or oob is not offered', async () => {
+    await startApp({ passwordReset: false });
+    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    await ctx.close();
+
+    await startApp({ requirePassword: false });
+    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    await ctx.close();
+
+    await startApp();
+    expect(jsonOf(await rpStart(ADA, {}, SPA, 'password redirect'))).toEqual({
+      challenge_type: 'redirect',
+    });
+    const started = await rpStart(ADA);
+    expect(jsonOf(await rpChallenge(tokenOf(started), SPA, 'password redirect'))).toEqual({
+      challenge_type: 'redirect',
+    });
+    expect(await outbox(ADA)).toEqual([]);
+  });
+
+  it('answers redirect for an account with nowhere to send a code', async () => {
+    await startApp();
+    ctx.app.store.users.create({ tenantId: T, userPrincipalName: 'noaddress', displayName: 'N' });
+    expect(jsonOf(await rpStart('noaddress'))).toEqual({ challenge_type: 'redirect' });
+  });
+
+  it('requires challenge_type with redirect', async () => {
+    await startApp();
+    expectError(
+      await post(`${RP}/start`, { client_id: SPA, username: ADA }),
+      'invalid_request',
+      [900144],
+      { description: /challenge_type/ },
+    );
+    expectError(await rpStart(ADA, {}, SPA, 'oob'), 'invalid_request', [900144], {
+      description: /redirect/,
+    });
+    const started = await rpStart(ADA);
+    expectError(
+      await rpChallenge(tokenOf(started), SPA, 'password oob'),
+      'invalid_request',
+      [900144],
+      {
+        description: /redirect/,
+      },
+    );
+  });
+
+  it('reports client and token errors', async () => {
+    await startApp();
+    const started = tokenOf(await rpStart(ADA));
+    expectError(
+      await post(`${RP}/start`, { username: ADA, challenge_type: ALL_TYPES }),
+      'invalid_request',
+      [900144],
+    );
+    expectError(await rpStart(ADA, {}, 'unknown-client'), 'invalid_client', [700016]);
+    expectError(await rpStart(ADA, {}, DAEMON), 'unauthorized_client', [700016]);
+    expectError(await rpChallenge('garbage'), 'invalid_grant', [50013]);
+    expectError(await rpOob('garbage', '1'), 'invalid_grant', [50013]);
+    expectError(await rpSubmit('garbage', NEW_PASSWORD), 'invalid_grant', [50013]);
+    expectError(await rpPoll('garbage'), 'invalid_grant', [50013]);
+    expectError(await rpChallenge(started, MOBILE), 'invalid_grant', [50013]);
+    for (const path of ['challenge', 'continue', 'submit', 'poll_completion']) {
+      expectError(
+        await post(`${RP}/${path}`, { client_id: SPA, challenge_type: ALL_TYPES }),
+        'invalid_request',
+        [900144],
+        { description: /continuation_token/ },
+      );
+    }
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    expectError(await rpChallenge(started), 'expired_token', [70020]);
+  });
+
+  it('answers server_error when the code is not delivered', async () => {
+    const failing: CodeSender = {
+      send: () => Promise.resolve({ delivered: false, reason: 'smtp down' }),
+    };
+    await startApp({}, { codeSender: failing });
+    const started = await rpStart(ADA);
+    expectError(await rpChallenge(tokenOf(started)), 'server_error', [90099]);
+  });
+
+  it('passes passwordReset, the surface and the Accept-Language primary tag to the sender', async () => {
+    const seen: CodeDeliveryRequest[] = [];
+    const sender: CodeSender = {
+      send: (req) => {
+        seen.push(req);
+        return Promise.resolve({ delivered: true });
+      },
+    };
+    await startApp({}, { codeSender: sender });
+    const started = await rpStart(ADA);
+    await rpChallenge(tokenOf(started), SPA, ALL_TYPES, { 'accept-language': 'de-DE,de;q=0.8' });
+    await rpChallenge(tokenOf(started));
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toMatchObject({
+      requestType: 'passwordReset',
+      surface: 'native',
+      to: ADA,
+      clientId: SPA,
+      locale: 'de-DE',
+    });
+    expect(seen[1]).not.toHaveProperty('locale');
+  });
+});
+
+describe('password reset: wrong steps, flows and parameters', () => {
+  it('refuses a step the token is not at (90100)', async () => {
+    await startApp();
+    const startedToken = tokenOf(await rpStart(ADA));
+    expectError(await rpOob(startedToken, '12345678'), 'invalid_grant', [90100]);
+    expectError(await rpSubmit(startedToken, NEW_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await rpPoll(startedToken), 'invalid_grant', [90100]);
+    expectError(await tokenContinuation(startedToken), 'invalid_grant', [90100]);
+
+    const { token, code } = await resetToOob(ADA, ADA);
+    expectError(await rpSubmit(token, NEW_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await rpPoll(token), 'invalid_grant', [90100]);
+    const verified = tokenOf(await rpOob(token, code));
+    expectError(await rpOob(verified, code), 'invalid_grant', [90100]);
+    expectError(await rpChallenge(verified), 'invalid_grant', [90100]);
+    expectError(await rpPoll(verified), 'invalid_grant', [90100]);
+    expectError(await tokenContinuation(verified), 'invalid_grant', [90100]);
+
+    const submitted = tokenOf(await rpSubmit(verified, NEW_PASSWORD));
+    expectError(await rpSubmit(submitted, NEW_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await rpOob(submitted, code), 'invalid_grant', [90100]);
+    expectError(await tokenContinuation(submitted), 'invalid_grant', [90100]);
+
+    const completed = tokenOf(await rpPoll(submitted));
+    expectError(await rpPoll(completed), 'invalid_grant', [90100]);
+    expectError(await rpChallenge(completed), 'invalid_grant', [90100]);
+  });
+
+  it('keeps the flows apart (90100)', async () => {
+    await startApp();
+    const reset = tokenOf(await rpStart(ADA));
+    expectError(await suChallenge(reset), 'invalid_grant', [90100]);
+    expectError(await suOob(reset, '12345678'), 'invalid_grant', [90100]);
+    expectError(
+      await post(CHALLENGE_PATH, {
+        client_id: SPA,
+        continuation_token: reset,
+        challenge_type: ALL_TYPES,
+      }),
+      'invalid_grant',
+      [90100],
+    );
+    expectError(await tokenPassword(reset, PASSWORD), 'invalid_grant', [90100]);
+
+    const signIn = tokenOf(await initiate(ADA));
+    expectError(await rpChallenge(signIn), 'invalid_grant', [90100]);
+    expectError(await rpOob(signIn, '12345678'), 'invalid_grant', [90100]);
+    expectError(await rpSubmit(signIn, NEW_PASSWORD), 'invalid_grant', [90100]);
+
+    const signUpStarted = tokenOf(await suStart(NEW_EMAIL));
+    expectError(await rpChallenge(signUpStarted), 'invalid_grant', [90100]);
+    const signUpCompleted = await signUp(NEW_EMAIL);
+    expectError(await rpPoll(signUpCompleted), 'invalid_grant', [90100]);
+    expectError(await rpSubmit(signUpCompleted, NEW_PASSWORD), 'invalid_grant', [90100]);
+  });
+
+  it('answers unsupported_grant_type, and missing parameters with 900144', async () => {
+    await startApp();
+    const { token, code } = await resetToOob(ADA, ADA);
+    expectError(await rpContinue(token, {}), 'invalid_request', [900144], {
+      description: /grant_type/,
+    });
+    expectError(
+      await rpContinue(token, { grant_type: 'password' }),
+      'unsupported_grant_type',
+      [70003],
+    );
+    expectError(await rpContinue(token, { grant_type: 'oob' }), 'invalid_request', [900144], {
+      description: /'oob'/,
+    });
+    const verified = tokenOf(await rpOob(token, code));
+    expectError(
+      await post(`${RP}/submit`, { client_id: SPA, continuation_token: verified }),
+      'invalid_request',
+      [900144],
+      { description: /new_password/ },
+    );
+  });
+
+  it('answers 50057 for an account disabled before submit and 50034 for one deleted', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    const ada = ctx.app.store.users.getByUpn(ADA)!;
+    ctx.app.store.users.update(ada.id, { accountEnabled: false });
+    expectError(await rpSubmit(verified, NEW_PASSWORD), 'invalid_grant', [50057]);
+    ctx.app.store.users.update(ada.id, { accountEnabled: true });
+    const submitted = tokenOf(await rpSubmit(verified, NEW_PASSWORD));
+
+    ctx.app.store.users.delete(ada.id);
+    expectError(await rpSubmit(verified, NEW_PASSWORD), 'invalid_grant', [50034]);
+    expectError(await rpPoll(submitted), 'invalid_grant', [50034]);
+    expectError(await rpChallenge(verified), 'invalid_grant', [90100]);
+  });
+
+  it('answers 50057 at the grant for an account disabled after the reset, and 50034 for a deleted one', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    const completed = tokenOf(await rpPoll(tokenOf(await rpSubmit(verified, NEW_PASSWORD))));
+    const ada = ctx.app.store.users.getByUpn(ADA)!;
+    ctx.app.store.users.update(ada.id, { accountEnabled: false });
+    expectError(await tokenContinuation(completed), 'invalid_grant', [50057]);
+    ctx.app.store.users.delete(ada.id);
+    expectError(await tokenContinuation(completed), 'invalid_grant', [50034]);
+  });
+
+  it('answers 50034 at challenge when the user was deleted after start', async () => {
+    await startApp();
+    const started = tokenOf(await rpStart(ADA));
+    ctx.app.store.users.delete(ctx.app.store.users.getByUpn(ADA)!.id);
+    expectError(await rpChallenge(started), 'invalid_grant', [50034]);
   });
 });
 
