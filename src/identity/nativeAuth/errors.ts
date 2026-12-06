@@ -1,6 +1,6 @@
 import type { FastifyReply } from 'fastify';
-import type { PasswordPolicyReason } from '../passwordPolicy.js';
 import { sendOAuthError, type OAuthErrorOptions } from '../oauthErrors.js';
+import type { PasswordPolicyReason } from '../passwordPolicy.js';
 
 /**
  * The only place for native-authentication error codes and texts. Every error is HTTP 400 with the

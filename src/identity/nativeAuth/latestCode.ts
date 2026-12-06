@@ -13,9 +13,15 @@ import { CONTINUATION_TTL_MS } from './continuationToken.js';
 export const LATEST_CODE_MAX_FLOWS = 10_000;
 
 export interface LatestCodes {
-  /** Make `codeHash` the only code `flowId` accepts (a resend replaces the earlier one). */
+  /**
+   * Make `codeHash` the only code `flowId` accepts (a resend replaces the earlier one); call it
+   * once the code was delivered.
+   */
   remember(flowId: string, codeHash: string): void;
-  /** false only when `flowId` has a live record with a different code; true when no live record exists. */
+  /**
+   * false only when `flowId` has a live record with a different code; true when no live record
+   * exists.
+   */
   isLatest(flowId: string, codeHash: string): boolean;
   readonly size: number;
 }

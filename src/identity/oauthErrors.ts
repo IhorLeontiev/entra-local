@@ -14,8 +14,9 @@ import { requestTraceId } from './requestTrace.js';
  * handling; exact parity with Microsoft's codes is best-effort (documented in the spec).
  *
  * As in Entra, `error_description` ends with the lines `Trace ID: …`, `Correlation ID: …` and
- * `Timestamp: …` (each preceded by CRLF; the same values as `trace_id`, `correlation_id` and `timestamp`), and `timestamp` reads
- * `YYYY-MM-DD HH:MM:SSZ`. Source: the auth code flow error response,
+ * `Timestamp: …` (each preceded by CRLF; the same values as `trace_id`, `correlation_id` and
+ * `timestamp`), and `timestamp` reads `YYYY-MM-DD HH:MM:SSZ`. Source: the auth code flow error
+ * response,
  * https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow (Error response)
  */
 

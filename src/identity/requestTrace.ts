@@ -22,8 +22,9 @@ export function requestTraceId(request: FastifyRequest): string {
 }
 
 /**
- * Route-level onSend hook: sets `x-ms-request-id: requestTraceId(request)`; echoes `client-request-id`
- * when the request sent one of 1-256 printable ASCII characters without spaces (avoids header-value exceptions).
+ * Route-level onSend hook: sets `x-ms-request-id: requestTraceId(request)`; echoes
+ * `client-request-id` when the request sent one of 1-256 printable ASCII characters without spaces
+ * (avoids header-value exceptions).
  */
 export function entraTraceHeaders(
   request: FastifyRequest,
