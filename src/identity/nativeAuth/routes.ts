@@ -4,12 +4,35 @@ import { tenantGuard } from '../../http/tenant.js';
 import type { GrantHandler } from '../token.js';
 import type { NativeAuthContext } from './context.js';
 import { createContinuationTokens } from './continuationToken.js';
-import { handleChallenge, handleInitiate, oobGrant, passwordGrant } from './signIn.js';
+import {
+  continuationTokenGrant,
+  handleChallenge,
+  handleInitiate,
+  oobGrant,
+  passwordGrant,
+} from './signIn.js';
+import { handleSignUpChallenge, handleSignUpContinue, handleSignUpStart } from './signUp.js';
+
+type NativeHandler = (
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) => Promise<void>;
+
+/** Every native-authentication POST route. The sign-up and reset flags only change what `start` answers. */
+const ROUTES: readonly (readonly [path: string, handler: NativeHandler])[] = [
+  [NATIVE_AUTH_ENDPOINTS.initiate, handleInitiate],
+  [NATIVE_AUTH_ENDPOINTS.challenge, handleChallenge],
+  [NATIVE_AUTH_ENDPOINTS.signUpStart, handleSignUpStart],
+  [NATIVE_AUTH_ENDPOINTS.signUpChallenge, handleSignUpChallenge],
+  [NATIVE_AUTH_ENDPOINTS.signUpContinue, handleSignUpContinue],
+];
 
 /**
- * Register the Entra External ID native-authentication routes (`POST /{tenant}/oauth2/v2.0/initiate`
- * and `/challenge`) and return the `/token` grants they add (`password`, `oob`) for
- * `registerTokenRoute`. Only called with `NATIVE_AUTH=true`.
+ * Register the Entra External ID native-authentication routes (sign-in `/initiate` and
+ * `/challenge`, sign-up and password reset under `/{tenant}/signup/v1.0` and
+ * `/{tenant}/resetpassword/v1.0`) and return the `/token` grants they add (`password`, `oob`,
+ * `continuation_token`) for `registerTokenRoute`. Only called with `NATIVE_AUTH=true`.
  */
 export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHandler> {
   const ctx: NativeAuthContext = {
@@ -22,18 +45,17 @@ export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHa
   };
   const guard = { preHandler: tenantGuard('oauth') };
 
-  app.post(
-    tenantRoute(NATIVE_AUTH_ENDPOINTS.initiate),
-    guard,
-    (request: FastifyRequest, reply: FastifyReply): Promise<void> =>
-      handleInitiate(ctx, request, reply),
-  );
-  app.post(
-    tenantRoute(NATIVE_AUTH_ENDPOINTS.challenge),
-    guard,
-    (request: FastifyRequest, reply: FastifyReply): Promise<void> =>
-      handleChallenge(ctx, request, reply),
-  );
+  for (const [path, handler] of ROUTES) {
+    app.post(
+      tenantRoute(path),
+      guard,
+      (request: FastifyRequest, reply: FastifyReply): Promise<void> => handler(ctx, request, reply),
+    );
+  }
 
-  return { password: passwordGrant(ctx), oob: oobGrant(ctx) };
+  return {
+    password: passwordGrant(ctx),
+    oob: oobGrant(ctx),
+    continuation_token: continuationTokenGrant(ctx),
+  };
 }

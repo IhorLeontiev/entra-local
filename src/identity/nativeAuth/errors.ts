@@ -139,3 +139,97 @@ export function codeSendFailed(): NativeErrorPreset {
     description: 'We could not send the verification code. Please try again.',
   };
 }
+
+// provisional: replace from golden fixtures (error code and text)
+export function invalidUsername(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'AADSTS90100: The username parameter is empty or not valid.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function userAlreadyExists(): NativeErrorPreset {
+  return {
+    error: 'user_already_exists',
+    errorCodes: [1003037],
+    description:
+      'AADSTS1003037: It looks like you may already have an account. Please sign in instead.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function credentialRequired(continuationToken: string): NativeErrorPreset {
+  return {
+    error: 'credential_required',
+    errorCodes: [55103],
+    description: 'AADSTS55103: Credential required. Send a request to the /challenge endpoint.',
+    extra: { continuation_token: continuationToken },
+  };
+}
+
+/** One attribute a sign-up still needs, as the `required_attributes` entry describes it. */
+export interface RequiredAttributeBody {
+  name: string;
+  type: string;
+  required: true;
+}
+
+// provisional: replace from golden fixtures (error code, text and entry shape)
+export function attributesRequired(
+  continuationToken: string,
+  requiredAttributes: readonly RequiredAttributeBody[],
+): NativeErrorPreset {
+  return {
+    error: 'attributes_required',
+    errorCodes: [55106],
+    description: 'AADSTS55106: User attributes required.',
+    extra: { continuation_token: continuationToken, required_attributes: requiredAttributes },
+  };
+}
+
+// provisional: replace from golden fixtures (error code, text and the shape of invalid_attributes)
+export function attributeValidationFailed(
+  names: readonly string[],
+  continuationToken?: string,
+): NativeErrorPreset {
+  return {
+    error: 'invalid_grant',
+    errorCodes: [55107],
+    suberror: 'attribute_validation_failed',
+    description: 'AADSTS55107: User attribute validation failed.',
+    extra: {
+      ...(continuationToken !== undefined ? { continuation_token: continuationToken } : {}),
+      invalid_attributes: names.map((name) => ({ name })),
+    },
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function malformedAttributes(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [900144],
+    description: "AADSTS900144: The 'attributes' parameter must be a JSON object.",
+  };
+}
+
+// provisional: replace from golden fixtures (placeholder error code and text)
+export function passwordTooShort(): NativeErrorPreset {
+  return {
+    error: 'invalid_grant',
+    errorCodes: [399246],
+    suberror: 'password_too_short',
+    description: 'AADSTS399246: The password is too short.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function unsupportedGrant(grantType: string): NativeErrorPreset {
+  return {
+    error: 'unsupported_grant_type',
+    errorCodes: [70003],
+    description: `The grant_type '${grantType}' is not supported.`,
+  };
+}
