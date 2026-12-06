@@ -1,42 +1,121 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { CustomAttributeValue } from '../../store/types.js';
 import { createSealedStateCodec } from '../authState.js';
 
 /**
- * Native-authentication continuation tokens: stateless, AES-GCM sealed snapshots of one sign-in
- * attempt (`{ flow, step, clientId, userId, codeHash?, exp }`). Nothing is stored server-side, so a
- * token stays valid (and replayable) until it expires, which is what lets a client retry the same
- * token after a wrong password or code. A token is bound to the client it was issued to, and every
- * issued token gets a fresh lifetime. Tokens do not survive an emulator restart (per-process key).
+ * Native-authentication continuation tokens: stateless, AES-GCM sealed snapshots of one sign-in,
+ * sign-up or password-reset attempt (`{ flow, step, clientId, exp, … }`). Nothing is stored
+ * server-side, so a token stays valid (and replayable) until it expires, which is what lets a
+ * client retry the same token after a wrong password or code. A token is bound to the client it was
+ * issued to, and every issued token gets a fresh lifetime. Tokens do not survive an emulator restart
+ * (per-process key). A sign-up token never carries a plaintext password: only its scrypt hash.
  */
 
 /** Lifetime of every issued continuation token. */
 export const CONTINUATION_TTL_MS = 15 * 60_000;
 
-export type NativeFlow = 'signin';
+export type NativeFlow = 'signin' | 'signup' | 'reset';
 
-const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
+export const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
+export const SIGN_UP_STEPS = [
+  'started',
+  'oob',
+  'password_required',
+  'attributes_required',
+  'completed',
+] as const;
+export const RESET_STEPS = ['started', 'oob', 'verified', 'submitted', 'completed'] as const;
+
 export type SignInStep = (typeof SIGN_IN_STEPS)[number];
+export type SignUpStep = (typeof SIGN_UP_STEPS)[number];
+export type ResetStep = (typeof RESET_STEPS)[number];
 
-export interface ContinuationState {
+interface StateBase {
   v: 1;
-  flow: NativeFlow;
-  step: SignInStep;
   clientId: string;
-  userId: string;
   /** `step: 'oob'` only: {@link hashNativeCode} of the code that was sent. */
   codeHash?: string;
   /** Epoch ms after which the token is rejected. */
   exp: number;
 }
 
+export interface SignInState extends StateBase {
+  flow: 'signin';
+  step: SignInStep;
+  userId: string;
+}
+
+export interface SignUpState extends StateBase {
+  flow: 'signup';
+  step: SignUpStep;
+  /** The normalised address being signed up (and where the code is sent). */
+  email: string;
+  /** scrypt `hashPassword` output of the chosen password; never the password itself. */
+  passwordHash?: string;
+  /** Attribute values collected so far, keyed by short name. */
+  attributes?: Record<string, CustomAttributeValue>;
+  /** `step: 'completed'` only: the created user. */
+  userId?: string;
+}
+
+export interface ResetState extends StateBase {
+  flow: 'reset';
+  step: ResetStep;
+  userId: string;
+}
+
+export type ContinuationState = SignInState | SignUpState | ResetState;
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** What `issue` takes: a state without the version and expiry it adds itself. */
+export type NewContinuationState = DistributiveOmit<ContinuationState, 'v' | 'exp'>;
+
 export type OpenResult =
   | { ok: true; state: ContinuationState }
   | { ok: false; reason: 'invalid' | 'expired' };
 
 export interface ContinuationTokens {
-  issue(p: Omit<ContinuationState, 'v' | 'exp'>): string;
+  issue(p: NewContinuationState): string;
   /** Unseal `token` and check it was issued to `clientId` and is unexpired. */
   open(token: string, clientId: string): OpenResult;
+}
+
+/** Whether `state` is of `flow` and at one of `steps` (narrows to that flow's state type). */
+export function inSteps<S extends ContinuationState>(
+  state: ContinuationState,
+  flow: S['flow'],
+  steps: readonly S['step'][],
+): state is S {
+  return state.flow === flow && (steps as readonly string[]).includes(state.step);
+}
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+/** Shape check of an unsealed snapshot: a state forged with our key is still refused when malformed. */
+function isValidState(state: ContinuationState): boolean {
+  if (state.v !== 1 || !isString(state.clientId) || typeof state.exp !== 'number') return false;
+  if (state.codeHash !== undefined && !isString(state.codeHash)) return false;
+  switch (state.flow) {
+    case 'signin':
+      return (SIGN_IN_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
+    case 'reset':
+      return (RESET_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
+    case 'signup': {
+      if (!(SIGN_UP_STEPS as readonly string[]).includes(state.step) || !isString(state.email)) {
+        return false;
+      }
+      if (state.passwordHash !== undefined && !isString(state.passwordHash)) return false;
+      if (state.step === 'completed' && !isString(state.userId)) return false;
+      const attrs: unknown = state.attributes;
+      return (
+        attrs === undefined ||
+        (typeof attrs === 'object' && attrs !== null && !Array.isArray(attrs))
+      );
+    }
+    default:
+      return false;
+  }
 }
 
 export function createContinuationTokens(
@@ -49,19 +128,11 @@ export function createContinuationTokens(
   );
   return {
     issue(p) {
-      return codec.seal({ v: 1, ...p, exp: now() + CONTINUATION_TTL_MS });
+      return codec.seal({ v: 1, ...p, exp: now() + CONTINUATION_TTL_MS } as ContinuationState);
     },
     open(token, clientId) {
       const state = codec.open(token);
-      if (
-        !state ||
-        state.v !== 1 ||
-        state.flow !== 'signin' ||
-        !SIGN_IN_STEPS.includes(state.step) ||
-        typeof state.userId !== 'string' ||
-        typeof state.exp !== 'number' ||
-        state.clientId !== clientId
-      ) {
+      if (!state || !isValidState(state) || state.clientId !== clientId) {
         return { ok: false, reason: 'invalid' };
       }
       if (now() > state.exp) return { ok: false, reason: 'expired' };
@@ -70,15 +141,19 @@ export function createContinuationTokens(
   };
 }
 
-/** SHA-256 (hex) binding a one-time code to the sign-in flow and the user it was sent to. */
-export function hashNativeCode(userId: string, code: string): string {
-  return createHash('sha256').update(`signin\n${userId}\n${code}`, 'utf8').digest('hex');
+/**
+ * SHA-256 (hex) binding a one-time code to its flow and to who it was sent to: the user id for
+ * sign-in and reset, the e-mail address for sign-up (no user exists yet).
+ */
+export function hashNativeCode(subject: string, code: string, flow: NativeFlow = 'signin'): string {
+  return createHash('sha256').update(`${flow}\n${subject}\n${code}`, 'utf8').digest('hex');
 }
 
 /** Whether `submitted` (trimmed) is the code recorded in `state`; constant-time comparison. */
 export function codeMatches(state: ContinuationState, submitted: string): boolean {
   if (state.codeHash === undefined) return false;
+  const subject = state.flow === 'signup' ? state.email : state.userId;
   const expected = Buffer.from(state.codeHash, 'utf8');
-  const actual = Buffer.from(hashNativeCode(state.userId, submitted.trim()), 'utf8');
+  const actual = Buffer.from(hashNativeCode(subject, submitted.trim(), state.flow), 'utf8');
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }

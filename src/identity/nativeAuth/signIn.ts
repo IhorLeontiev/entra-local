@@ -1,26 +1,34 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { User, UserIdentity } from '../../store/types.js';
-import { correlationId, type GrantHandler } from '../token.js';
-import { field, type Body } from '../clientAuth.js';
-import { primaryLanguageTag } from '../codeDelivery.js';
+import type { User } from '../../store/types.js';
+import { type GrantHandler } from '../token.js';
+import { field } from '../clientAuth.js';
 import { resolveResource, scopesAreValid, splitScopes } from '../scopes.js';
-import { generateCode } from '../selfService.js';
+import {
+  bodyOf,
+  deliveryAddress,
+  fail,
+  findUserByName,
+  oobChallengeBody,
+  openToken,
+  readOfferedChallengeTypes,
+  sendJson,
+  sendOobCode,
+  sendRedirect,
+  type ChallengeType,
+} from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
   codeMatches,
   hashNativeCode,
+  inSteps,
   type ContinuationState,
+  type SignInState,
   type SignInStep,
 } from './continuationToken.js';
 import {
-  codeSendFailed,
-  expiredContinuation,
-  invalidContinuation,
   invalidOob,
   invalidScope,
   missingParam,
-  missingRedirect,
-  sendNativeError,
   userDisabled,
   userGone,
   userNotFound,
@@ -33,30 +41,9 @@ import {
  * Native-authentication sign-in: `/initiate` (resolve the account, pick the method), `/challenge`
  * (start the method: nothing for a password, send a code for oob; calling it again is a resend) and
  * the `password` / `oob` grants on `/token`. The account decides the method; the client's
- * `challenge_type` list only gates what it may be offered.
+ * `challenge_type` list only gates what it may be offered. The `continuation_token` grant (the end
+ * of a sign-up or password reset) lives here too: it shares the token response with the others.
  */
-
-// provisional: replace from golden fixtures
-export const NATIVE_CODE_LENGTH = 8;
-// provisional: replace from golden fixtures
-export const RESEND_INTERVAL_SECONDS = 300;
-
-export type ChallengeType = 'password' | 'oob' | 'redirect';
-
-const KNOWN_CHALLENGE_TYPES: readonly string[] = ['password', 'oob', 'redirect'];
-
-/** The challenge types a client offers (whitespace separated); unknown values are ignored. */
-export function parseChallengeTypes(raw: string): Set<string> {
-  return new Set(raw.split(/\s+/).filter((t) => KNOWN_CHALLENGE_TYPES.includes(t)));
-}
-
-/** Where a one-time code is sent: `mail`, else an e-mail sign-in identity, else a UPN with `@`. */
-export function deliveryAddress(user: User, identities: UserIdentity[]): string | null {
-  if (user.mail) return user.mail;
-  const identity = identities.find((i) => i.signInType === 'emailAddress' && i.issuerAssignedId);
-  if (identity) return identity.issuerAssignedId;
-  return user.userPrincipalName.includes('@') ? user.userPrincipalName : null;
-}
 
 /**
  * The account decides: a user with a password gets `password`, a user without one gets `oob` (needs
@@ -69,61 +56,6 @@ export function chooseSignInMethod(
 ): ChallengeType {
   if (user.hasPassword) return offered.has('password') ? 'password' : 'redirect';
   return offered.has('oob') && address !== null ? 'oob' : 'redirect';
-}
-
-/** `alice@contoso.com` → `a***e@contoso.com`; a local part of up to 2 characters → `a***@…`. */
-// provisional: replace from golden fixtures (the domain is kept)
-export function maskEmailLabel(email: string): string {
-  const at = email.lastIndexOf('@');
-  const local = at === -1 ? email : email.slice(0, at);
-  const domain = at === -1 ? '' : email.slice(at);
-  const masked =
-    local.length <= 2 ? `${local.slice(0, 1)}***` : `${local[0]}***${local[local.length - 1]}`;
-  return `${masked}${domain}`;
-}
-
-function fail(request: FastifyRequest, reply: FastifyReply, preset: NativeErrorPreset): void {
-  sendNativeError(reply, preset, correlationId(request));
-}
-
-function sendJson(reply: FastifyReply, body: unknown): void {
-  void reply
-    .code(200)
-    .header('cache-control', 'no-store')
-    .header('pragma', 'no-cache')
-    .type('application/json')
-    .send(body);
-}
-
-function bodyOf(request: FastifyRequest): Body {
-  return (request.body ?? {}) as Body;
-}
-
-/**
- * The request's `challenge_type` list, or send the matching error: the list is required and must
- * include `redirect`.
- */
-function readOfferedChallengeTypes(
-  request: FastifyRequest,
-  reply: FastifyReply,
-  body: Body,
-): Set<string> | undefined {
-  const challengeTypes = field(body, 'challenge_type');
-  if (!challengeTypes) {
-    fail(request, reply, missingParam('challenge_type'));
-    return undefined;
-  }
-  const offered = parseChallengeTypes(challengeTypes);
-  if (!offered.has('redirect')) {
-    fail(request, reply, missingRedirect());
-    return undefined;
-  }
-  return offered;
-}
-
-/** The user an `/initiate` request names: sign-in name (UPN or identity), then e-mail. */
-function findUser(ctx: NativeAuthContext, name: string): User | undefined {
-  return ctx.store.users.findBySignInName(name) ?? ctx.store.users.findByEmail(name);
 }
 
 export async function handleInitiate(
@@ -142,12 +74,12 @@ export async function handleInitiate(
   if (!username) return fail(request, reply, missingParam('username'));
 
   // A disabled account is let through here and rejected at `/token`.
-  const user = findUser(ctx, username.trim());
+  const user = findUserByName(ctx, username.trim());
   if (!user) return fail(request, reply, userNotFound());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (chooseSignInMethod(user, address, offered) === 'redirect') {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
   sendJson(reply, {
     continuation_token: ctx.tokens.issue({
@@ -157,31 +89,6 @@ export async function handleInitiate(
       userId: user.id,
     }),
   });
-}
-
-/** Open the request's continuation token for `clientId`, or send the matching error. */
-function openToken(
-  ctx: NativeAuthContext,
-  request: FastifyRequest,
-  reply: FastifyReply,
-  body: Body,
-  clientId: string,
-): ContinuationState | undefined {
-  const token = field(body, 'continuation_token');
-  if (!token) {
-    fail(request, reply, missingParam('continuation_token'));
-    return undefined;
-  }
-  const opened = ctx.tokens.open(token, clientId);
-  if (!opened.ok) {
-    fail(
-      request,
-      reply,
-      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(),
-    );
-    return undefined;
-  }
-  return opened.state;
 }
 
 export async function handleChallenge(
@@ -200,6 +107,7 @@ export async function handleChallenge(
   const clientId = client.app.appId;
   const state = openToken(ctx, request, reply, body, clientId);
   if (!state) return;
+  if (state.flow !== 'signin') return fail(request, reply, wrongStep());
 
   const user = ctx.store.users.getById(state.userId);
   if (!user) return fail(request, reply, userGone());
@@ -219,49 +127,48 @@ export async function handleChallenge(
     });
   }
   if (method === 'redirect' || address === null) {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
 
-  const code = generateCode(NATIVE_CODE_LENGTH);
-  const locale = primaryLanguageTag(request.headers['accept-language']);
-  const delivery = await ctx.codeDelivery.deliverCode({
+  const code = await sendOobCode(ctx, request, reply, {
     requestType: 'signIn',
-    channel: 'email',
     to: address,
-    code,
     clientId,
-    surface: 'native',
-    ...(locale !== undefined ? { locale } : {}),
-    correlationId: correlationId(request),
   });
-  if (!delivery.delivered) return fail(request, reply, codeSendFailed());
+  if (code === undefined) return;
 
-  sendJson(reply, {
-    continuation_token: ctx.tokens.issue({
-      flow: 'signin',
-      step: 'oob',
-      clientId,
-      userId: user.id,
-      codeHash: hashNativeCode(user.id, code),
-    }),
-    challenge_type: 'oob',
-    binding_method: 'prompt',
-    challenge_target_label: maskEmailLabel(address),
-    challenge_channel: 'email',
-    code_length: NATIVE_CODE_LENGTH,
-    interval: RESEND_INTERVAL_SECONDS,
-  });
+  sendJson(
+    reply,
+    oobChallengeBody(
+      ctx.tokens.issue({
+        flow: 'signin',
+        step: 'oob',
+        clientId,
+        userId: user.id,
+        codeHash: hashNativeCode(user.id, code),
+      }),
+      address,
+    ),
+  );
+}
+
+/** How a grant checks a credential against the opened token's user. */
+interface CredentialCheck {
+  /** Request field holding the credential. */
+  field: string;
+  /** The error to send when the credential is wrong, else `null`. */
+  check: (user: User, state: ContinuationState, credential: string) => NativeErrorPreset | null;
 }
 
 /**
- * The shared body of the `password` and `oob` grants. `check` validates the credential against the
- * opened token's user and returns the error to send when it fails.
+ * The shared body of the native `/token` grants. `accepts` returns the user id when the opened
+ * token is one this grant takes (`undefined` → `wrongStep`); `credential` is checked when set
+ * (`null` for a grant whose token is the credential).
  */
-function credentialGrant(
+function nativeGrant(
   ctx: NativeAuthContext,
-  step: SignInStep,
-  credentialField: string,
-  check: (user: User, state: ContinuationState, credential: string) => NativeErrorPreset | null,
+  accepts: (state: ContinuationState) => string | undefined,
+  credential: CredentialCheck | null,
 ): GrantHandler {
   return async (request, reply, _tokenCtx, body) => {
     const client = resolveNativeClient(ctx.store, ctx.config, body);
@@ -270,22 +177,23 @@ function credentialGrant(
 
     const state = openToken(ctx, request, reply, body, app.appId);
     if (!state) return;
-    if (state.step !== step) return fail(request, reply, wrongStep());
+    const userId = accepts(state);
+    if (userId === undefined) return fail(request, reply, wrongStep());
 
-    const credential = field(body, credentialField);
-    if (!credential) return fail(request, reply, missingParam(credentialField));
+    const submitted = credential ? field(body, credential.field) : undefined;
+    if (credential && !submitted) return fail(request, reply, missingParam(credential.field));
 
     const scopes = splitScopes(field(body, 'scope') ?? '');
     if (scopes.length === 0 || !scopesAreValid(scopes, ctx.store, ctx.config)) {
       return fail(request, reply, invalidScope());
     }
 
-    const user = ctx.store.users.getById(state.userId);
+    const user = ctx.store.users.getById(userId);
     if (!user) return fail(request, reply, userGone());
 
     // The credential is checked before the account state, so a wrong credential never reveals
     // whether the account is disabled.
-    const problem = check(user, state, credential);
+    const problem = credential && submitted ? credential.check(user, state, submitted) : null;
     if (problem) return fail(request, reply, problem);
     if (!user.accountEnabled) return fail(request, reply, userDisabled());
 
@@ -304,14 +212,47 @@ function credentialGrant(
   };
 }
 
-export function passwordGrant(ctx: NativeAuthContext): GrantHandler {
-  return credentialGrant(ctx, 'password', 'password', (user, _state, password) =>
-    ctx.store.users.verifyPassword(user.id, password) ? null : wrongPassword(),
+/** A grant that takes a sign-in token at `step`. */
+function signInStepGrant(
+  ctx: NativeAuthContext,
+  step: SignInStep,
+  credential: CredentialCheck,
+): GrantHandler {
+  return nativeGrant(
+    ctx,
+    (state) => (inSteps<SignInState>(state, 'signin', [step]) ? state.userId : undefined),
+    credential,
   );
 }
 
+export function passwordGrant(ctx: NativeAuthContext): GrantHandler {
+  return signInStepGrant(ctx, 'password', {
+    field: 'password',
+    check: (user, _state, password) =>
+      ctx.store.users.verifyPassword(user.id, password) ? null : wrongPassword(),
+  });
+}
+
 export function oobGrant(ctx: NativeAuthContext): GrantHandler {
-  return credentialGrant(ctx, 'oob', 'oob', (_user, state, oob) =>
-    codeMatches(state, oob) ? null : invalidOob(),
+  return signInStepGrant(ctx, 'oob', {
+    field: 'oob',
+    check: (_user, state, oob) => (codeMatches(state, oob) ? null : invalidOob()),
+  });
+}
+
+/**
+ * The `continuation_token` grant: signs in the user a finished sign-up or password reset ended
+ * with. Only a `completed` sign-up or reset token is accepted; `username` is ignored.
+ */
+export function continuationTokenGrant(ctx: NativeAuthContext): GrantHandler {
+  return nativeGrant(
+    ctx,
+    (state) =>
+      (state.flow === 'signup' || state.flow === 'reset') &&
+      state.step === 'completed' &&
+      state.userId !== undefined
+        ? state.userId
+        : undefined,
+    null,
   );
 }

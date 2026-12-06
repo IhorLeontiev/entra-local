@@ -65,6 +65,37 @@ describe('buildOAuthError suberror', () => {
     ]);
   });
 
+  it('spreads extra fields last, and only when set', () => {
+    const body = buildOAuthError({
+      error: 'attributes_required',
+      description: 'x',
+      extra: { continuation_token: 't', required_attributes: [{ name: 'a' }] },
+    });
+    expect(Object.keys(body)).toEqual([
+      'error',
+      'error_description',
+      'error_codes',
+      'timestamp',
+      'trace_id',
+      'correlation_id',
+      'continuation_token',
+      'required_attributes',
+    ]);
+    expect(body).toMatchObject({ continuation_token: 't', required_attributes: [{ name: 'a' }] });
+  });
+
+  it('knows the sign-up codes (provisional AADSTS numbers)', () => {
+    const codes: Record<string, number> = {
+      credential_required: 55103,
+      attributes_required: 55106,
+      user_already_exists: 1003037,
+    };
+    for (const [error, code] of Object.entries(codes)) {
+      const body = buildOAuthError({ error: error as OAuthErrorCode, description: 'x' });
+      expect(body.error_codes).toEqual([code]);
+    }
+  });
+
   it('maps user_not_found to 400 / AADSTS50034', () => {
     const body = buildOAuthError({ error: 'user_not_found', description: 'x' });
     expect(body.error_codes).toEqual([50034]);

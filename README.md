@@ -44,9 +44,10 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🆕 **Self-service sign-up & password reset (opt-in)** — `SELF_SERVICE_SIGNUP=true` and
   `PASSWORD_RESET=true` add External ID-style account creation and password recovery with a simulated
   e-mail code; see [docs/self-service.md](docs/self-service.md).
-- 🔑 **Native authentication sign-in (opt-in, dev only)** — `NATIVE_AUTH=true` serves the External ID
-  `initiate` / `challenge` API and the `password` / `oob` grants; codes appear in the log and at
-  `/admin/api/outbox`; see [docs/native-auth.md](docs/native-auth.md).
+- 🔑 **Native authentication (opt-in, dev only)** — `NATIVE_AUTH=true` serves the External ID native API:
+  sign-in (`initiate` / `challenge`, `password` / `oob` grants), sign-up and password reset (with
+  `SELF_SERVICE_SIGNUP` / `PASSWORD_RESET`) and the `continuation_token` grant; codes appear in the log and
+  at `/admin/api/outbox`; see [docs/native-auth.md](docs/native-auth.md).
 - 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
   can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
   password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
@@ -442,7 +443,7 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | Env var | Config file key | Default | Description |
 |---|---|---|---|
 | `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs — or any app's, when no client is identified — http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
-| `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication sign-in API (`/initiate`, `/challenge`, and the `password` and `oob` grants on `/token`); codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
+| `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication API: sign-in (`/initiate`, `/challenge`), sign-up and password reset (under `/signup/v1.0` and `/resetpassword/v1.0`; they also need `SELF_SERVICE_SIGNUP`, and `PASSWORD_RESET` with `REQUIRE_PASSWORD`), and the `password`, `oob` and `continuation_token` grants on `/token`; codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),
 `http/` (routing, path map, error handling); `test/` (`unit/`, `integration/`, `e2e/`,

@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DirectoryFileError, parseDirectory } from '../../src/config/directoryFile.js';
+import { hashPassword } from '../../src/store/hashing.js';
 import {
+  DEFAULT_USER_FLOW,
+  attributeWireName,
   createUserFromFlow,
+  emailTaken,
   extensionName,
   flowForApp,
+  isValidEmail,
+  signUpFlowFor,
   parseExtensionName,
   InvalidEmailError,
   UserAlreadyExistsError,
@@ -268,6 +274,63 @@ describe('userFlows helpers', () => {
     expect(extensionName({}, 'Company')).toBeUndefined();
   });
 
+  it('signUpFlowFor falls back to the frozen default flow', () => {
+    expect(signUpFlowFor(config, A1).id).toBe('f1');
+    expect(signUpFlowFor(config, A2)).toBe(DEFAULT_USER_FLOW);
+    expect(signUpFlowFor({}, A1)).toBe(DEFAULT_USER_FLOW);
+    expect(DEFAULT_USER_FLOW).toMatchObject({
+      id: 'default',
+      displayName: 'Default sign-up',
+      applications: [],
+      attributes: [
+        { name: 'givenName', dataType: 'string', custom: false },
+        { name: 'surname', dataType: 'string', custom: false },
+      ],
+    });
+    expect(Object.isFrozen(DEFAULT_USER_FLOW)).toBe(true);
+  });
+
+  it('attributeWireName prefixes custom attributes only', () => {
+    expect(attributeWireName(config, { name: 'givenName', custom: false })).toBe('givenName');
+    expect(attributeWireName(config, { name: 'Company', custom: true })).toBe(
+      'extension_dddddddd111100000000000000000001_Company',
+    );
+    expect(attributeWireName({}, { name: 'Company', custom: true })).toBe('Company');
+  });
+
+  it('isValidEmail needs a dotted domain', () => {
+    expect(isValidEmail('a@b.dev')).toBe(true);
+    expect(isValidEmail('a@b')).toBe(false);
+    expect(isValidEmail('a b@c.dev')).toBe(false);
+    expect(isValidEmail('')).toBe(false);
+  });
+
+  it('emailTaken sees UPNs, mail and sign-in identities', () => {
+    const ctx = buildTestStore();
+    ctx.store.seed();
+    try {
+      expect(emailTaken(ctx.store, 'nobody@example.dev')).toBe(false);
+      const user = ctx.store.users.create({
+        tenantId: TEST_TENANT_ID,
+        userPrincipalName: 'upn@example.dev',
+        mail: 'Mail@Example.Dev',
+        displayName: 'U',
+      });
+      ctx.store.users.replaceIdentities(user.id, [
+        {
+          signInType: 'emailAddress',
+          issuer: 'x.onmicrosoft.com',
+          issuerAssignedId: 'id@example.dev',
+        },
+      ]);
+      expect(emailTaken(ctx.store, 'UPN@example.dev')).toBe(true);
+      expect(emailTaken(ctx.store, 'mail@example.dev')).toBe(true);
+      expect(emailTaken(ctx.store, 'ID@example.dev')).toBe(true);
+    } finally {
+      ctx.close();
+    }
+  });
+
   it('validateAttributes checks types, ranges, required booleans and unknown keys', () => {
     const ok = { givenName: 'A', Company: 'c', Points: 3, Terms: true };
     expect(validateAttributes(flow, ok)).toEqual({ invalid: [], missing: [] });
@@ -321,6 +384,24 @@ describe('createUserFromFlow', () => {
         },
       ]);
       expect(ctx.store.users.findBySignInName('ANN@example.dev')?.id).toBe(user.id);
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('stores a pre-computed passwordHash (wins over password)', () => {
+    open();
+    try {
+      const hash = hashPassword('Sup3r-secret');
+      const user = createUserFromFlow(ctx.store, config, flow, {
+        email: 'hash@example.dev',
+        attributes: attrs,
+        password: 'plaintext-ignored',
+        passwordHash: hash,
+      });
+      expect(user.hasPassword).toBe(true);
+      expect(ctx.store.users.verifyPassword(user.id, 'Sup3r-secret')).toBe(true);
+      expect(ctx.store.users.verifyPassword(user.id, 'plaintext-ignored')).toBe(false);
     } finally {
       ctx.close();
     }

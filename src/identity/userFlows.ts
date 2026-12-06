@@ -27,6 +27,25 @@ export function flowForApp(
   return config.directory?.userFlows.find((f) => f.applications.includes(id));
 }
 
+/**
+ * The user flow assumed for an app that is in no flow (native sign-up only): collects `givenName`
+ * and `surname`; the display name is "given surname".
+ */
+export const DEFAULT_USER_FLOW: ResolvedUserFlow = Object.freeze<ResolvedUserFlow>({
+  id: 'default',
+  displayName: 'Default sign-up',
+  applications: [],
+  attributes: [
+    { name: 'givenName', dataType: 'string', custom: false },
+    { name: 'surname', dataType: 'string', custom: false },
+  ],
+});
+
+/** The flow `appId` signs up with: its own, else {@link DEFAULT_USER_FLOW}. */
+export function signUpFlowFor(config: Pick<Config, 'directory'>, appId: string): ResolvedUserFlow {
+  return flowForApp(config, appId) ?? DEFAULT_USER_FLOW;
+}
+
 /** Prefix of every custom attribute wire name: `extension_<extensionAppId without dashes>_`. */
 function extensionPrefix(directory: ResolvedDirectory | undefined): string | undefined {
   return directory?.extensionAppId
@@ -55,6 +74,14 @@ export function parseExtensionName(
   if (prefix === undefined || !wireName.toLowerCase().startsWith(prefix)) return undefined;
   const name = wireName.slice(prefix.length).toLowerCase();
   return config.directory?.customAttributes.find((c) => c.name.toLowerCase() === name)?.name;
+}
+
+/** The name a flow attribute travels under: `extension_<…>_<Name>` for custom, the plain name else. */
+export function attributeWireName(
+  config: Pick<Config, 'directory'>,
+  attr: { name: string; custom: boolean },
+): string {
+  return attr.custom ? (extensionName(config, attr.name) ?? attr.name) : attr.name;
 }
 
 export interface AttributeValidation {
@@ -126,6 +153,16 @@ export class InvalidEmailError extends Error {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Whether `email` (already trimmed) is an address {@link createUserFromFlow} accepts. */
+export function isValidEmail(email: string): boolean {
+  return EMAIL_RE.test(email);
+}
+
+/** Whether a user (UPN or `mail`) or a sign-in identity already holds `email`. */
+export function emailTaken(store: Store, email: string): boolean {
+  return Boolean(store.users.findByEmail(email) || store.users.findBySignInName(email));
+}
+
 /** SQLITE_CONSTRAINT_UNIQUE */
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
@@ -144,6 +181,8 @@ export interface CreateUserFromFlowInput {
   attributes: Record<string, unknown>;
   /** Plaintext password (hashed before storage); omitted for a password-less account. */
   password?: string | null;
+  /** Pre-computed `hashPassword` output (stored as is); wins over `password`. */
+  passwordHash?: string | null;
 }
 
 /**
@@ -162,12 +201,12 @@ export function createUserFromFlow(
   input: CreateUserFromFlowInput,
 ): User {
   const email = input.email.trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) throw new InvalidEmailError(input.email);
+  if (!isValidEmail(email)) throw new InvalidEmailError(input.email);
   const result = validateAttributes(flow, input.attributes);
   if (result.invalid.length > 0 || result.missing.length > 0) {
     throw new UserFlowAttributesError(result);
   }
-  if (store.users.findByEmail(email) || store.users.findBySignInName(email)) {
+  if (emailTaken(store, email)) {
     throw new UserAlreadyExistsError(email);
   }
 
@@ -195,6 +234,7 @@ export function createUserFromFlow(
         surname,
         accountEnabled: true,
         customAttributes: custom,
+        ...(input.passwordHash ? { passwordHash: input.passwordHash } : {}),
         ...(input.password ? { password: input.password } : {}),
       });
       store.users.replaceIdentities(user.id, [

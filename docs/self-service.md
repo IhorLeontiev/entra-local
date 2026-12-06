@@ -62,6 +62,11 @@ development tool).
 
 The device-code approval pages offer neither sign-up nor password reset.
 
+The hosted sign-up collects given name, surname and the password only. The same switches also gate the
+[native authentication](native-auth.md#sign-up) sign-up and reset (`SELF_SERVICE_SIGNUP`;
+`PASSWORD_RESET` with `REQUIRE_PASSWORD`), which collect the attributes of the app's user flow and create an
+e-mail identity.
+
 Verification codes also go to the in-memory outbox: `GET /admin/api/outbox?to=<e-mail>` lists them
 (newest first, last 100, hosted flows record `surface: "hosted"` with `requestType` `signUp` or
 `passwordReset`), which is easier than scraping the page in tests. See [native authentication](native-auth.md#reading-codes).
