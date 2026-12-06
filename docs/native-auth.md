@@ -192,6 +192,10 @@ Some codes and texts are provisional guesses at Entra's behaviour (the password 
 ## Differences from Entra External ID
 
 - No rate limits or attempt caps on passwords or codes.
+- Password characters: any character that is not a letter or digit counts as a symbol, and Unicode is accepted
+  everywhere. External ID allows Unicode only for users created through Graph or self-service sign-up
+  ([password policy](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy)); whether password reset allows it is not settled there, and the emulator accepts
+  it too.
 - Continuation tokens are not single-use and do not survive a restart.
 - The account decides the method (a password user never falls back to a code); the client's list only
   limits what may be offered.
