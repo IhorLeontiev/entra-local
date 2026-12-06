@@ -162,7 +162,7 @@ public sealed class EmulatorHost : IAsyncDisposable
         return (cert, key);
     }
 
-    private static int FreePort()
+    internal static int FreePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();

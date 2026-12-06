@@ -38,7 +38,7 @@ public sealed class CiamFactAttribute : FactAttribute
     {
         if (!DockerEnvironment.Available)
             Skip = "Docker is not available (docker info failed).";
-        else if (Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM") != "1")
+        else if (!DockerEnvironment.ImageHasCiam)
             Skip = "Set ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM=1 to test against an image with the CIAM issuer, native auth and OTP send callout.";
     }
 }
@@ -46,6 +46,9 @@ public sealed class CiamFactAttribute : FactAttribute
 internal static class DockerEnvironment
 {
     public static readonly bool Available = Probe();
+
+    /// <summary>ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM=1: the image under test has the External ID features.</summary>
+    public static bool ImageHasCiam => Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM") == "1";
 
     /// <summary>Image under test: ENTRA_LOCAL_TEST_IMAGE, else the locally built entra-local:aspire-test.</summary>
     public static string Image =>
