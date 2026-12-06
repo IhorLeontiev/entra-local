@@ -199,9 +199,12 @@ public static class EntraLocalBuilderExtensions
     }
 
     /// <summary>
-    /// Sends the one-time passcode (OTP) the native authentication API would e-mail to a receiver instead, like the
-    /// Entra External ID custom authentication extension: the emulator POSTs it to the receiver endpoint with a
-    /// bearer token for <paramref name="resource"/>. Sets <c>OTP_SEND_CALLOUT_URL</c> (the endpoint URL as seen
+    /// Sends one-time passcodes (OTP) to a receiver instead of only logging them, through the emulator's OTP send
+    /// callout (docs/otp-send-callout.md in the repository), modelled on the Entra External ID custom authentication
+    /// extension: the emulator POSTs each code to the receiver endpoint with a bearer token for
+    /// <paramref name="resource"/>. Codes of native flows and of hosted sign-up and hosted password reset all go to
+    /// the receiver. Only the <c>signUp</c> request type is documented by Microsoft; the <c>signIn</c> and
+    /// <c>passwordReset</c> strings are provisional. Sets <c>OTP_SEND_CALLOUT_URL</c> (the endpoint URL as seen
     /// from the emulator container, so a host project resolves to <c>host.docker.internal</c>, followed by
     /// <paramref name="pathAndQuery"/>), <c>OTP_SEND_CALLOUT_RESOURCE</c>, <c>OTP_SEND_CALLOUT_TIMEOUT_MS</c> and
     /// <c>OTP_SEND_CALLOUT_MAX_RETRIES</c>. Use the receiver's http endpoint: Node does not trust the ASP.NET

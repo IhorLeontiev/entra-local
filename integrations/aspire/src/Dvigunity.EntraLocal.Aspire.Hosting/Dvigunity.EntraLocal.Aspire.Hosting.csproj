@@ -8,6 +8,7 @@
     <PackageTags>aspire;integration;hosting;entra;entra-local;identity;emulator;oidc</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>0.2.0-dvigunity.1: adds WithNativeAuth, WithGraphWrites, WithLogoutRedirect, WithCiamIssuer and WithOtpSendCallout, the Issuer, DiscoveryEndpoint and GraphBaseUrl properties, and requires emulator image 0.1.3-dvigunity.1 or later. Breaking: WithEntraLocalEnvironment gained three optional parameters (issuerVar, discoveryEndpointVar, graphBaseUrlVar); source compatible, binary incompatible for libraries compiled against 0.1.x.</PackageReleaseNotes>
     <PackageProjectUrl>https://github.com/IhorLeontiev/entra-local/tree/dvigunity/integrations/aspire</PackageProjectUrl>
     <RepositoryUrl>https://github.com/IhorLeontiev/entra-local</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
