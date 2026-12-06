@@ -32,8 +32,8 @@ third argument to use another section name.
 
 Notes for the API app in the emulator:
 
-- Request client-credentials tokens for `<api-app-guid>/.default`. The `api://.../.default` form yields
-  `aud=api://...`, which Microsoft.Identity.Web rejects.
+- Request client-credentials tokens for `<api-app-guid>/.default` or `<app-id-uri>/.default`. Both give
+  `aud=<api-app-guid>`: the emulator maps a registered app id URI to the app's GUID, as Entra v2.0 does.
 - The API app needs an enabled Application app role, otherwise Microsoft.Identity.Web answers IDW10201 (no `scp`
   or `roles`).
 
