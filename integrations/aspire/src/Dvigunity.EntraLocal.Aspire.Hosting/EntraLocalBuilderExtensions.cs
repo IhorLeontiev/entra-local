@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Aspire.Hosting.ApplicationModel;
 
@@ -149,6 +150,130 @@ public static class EntraLocalBuilderExtensions
         builder.WithEnvironment("PASSWORD_RESET", Flag(enabled));
 
     /// <summary>
+    /// Sets <c>NATIVE_AUTH</c> (the native authentication API used by mobile and SPA External ID clients). When
+    /// enabled it also sets <c>SELF_SERVICE_SIGNUP</c>, <c>PASSWORD_RESET</c> and <c>REQUIRE_PASSWORD</c> to true,
+    /// because native flows need them; when disabled it only sets <c>NATIVE_AUTH=false</c>. Later flag helpers
+    /// win, for example <c>.WithNativeAuth().WithPasswordReset(false)</c>. Anyone who can reach the port can take
+    /// over any account while password reset is on; keep the emulator bound to localhost.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithNativeAuth(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithEnvironment("NATIVE_AUTH", Flag(enabled));
+        if (!enabled) return builder;
+        return builder.WithSelfServiceSignUp().WithPasswordReset().WithPasswordSignIn();
+    }
+
+    /// <summary>
+    /// Sets <c>GRAPH_WRITES</c> (Microsoft Graph write endpoints and batching) and makes
+    /// <see cref="EntraLocalResource.GraphBaseUrl"/> use <c>{origin}/v1.0</c>.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithGraphWrites(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Resource.GraphWrites = enabled;
+        return builder.WithEnvironment("GRAPH_WRITES", Flag(enabled));
+    }
+
+    /// <summary>
+    /// Makes the emulator issue tokens with the Microsoft Entra External ID issuer
+    /// <c>https://{tenantId}.ciamlogin.com/{tenantId}/v2.0</c> (sets <c>ISSUER</c>, resolved lazily so a tenant id
+    /// from a later <see cref="WithSeedFile"/> is used) and updates <see cref="EntraLocalResource.Issuer"/>. Discovery,
+    /// token and JWKS URLs stay on the localhost origin; point consumers at
+    /// <see cref="EntraLocalResource.DiscoveryEndpoint"/> instead of deriving metadata from the issuer. SPAs also put
+    /// <c>{tenantId}.ciamlogin.com</c> in MSAL <c>knownAuthorities</c>. Needs an emulator image with the
+    /// <c>ISSUER</c> setting.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithCiamIssuer(
+        this IResourceBuilder<EntraLocalResource> builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var resource = builder.Resource;
+        resource.CiamIssuer = true;
+        return builder.WithEnvironment(ctx => ctx.EnvironmentVariables["ISSUER"] = resource.Issuer);
+    }
+
+    /// <summary>
+    /// Sends one-time passcodes (OTP) to a receiver instead of only logging them, through the emulator's OTP send
+    /// callout (docs/otp-send-callout.md in the repository), modelled on the Entra External ID custom authentication
+    /// extension: the emulator POSTs each code to the receiver endpoint with a bearer token for
+    /// <paramref name="resource"/>. Codes of native flows and of hosted sign-up and hosted password reset all go to
+    /// the receiver. Only the <c>signUp</c> request type is documented by Microsoft; the <c>signIn</c> and
+    /// <c>passwordReset</c> strings are provisional. Sets <c>OTP_SEND_CALLOUT_URL</c> (the endpoint URL as seen
+    /// from the emulator container, so a host project resolves to <c>host.docker.internal</c>, followed by
+    /// <paramref name="pathAndQuery"/>), <c>OTP_SEND_CALLOUT_RESOURCE</c>, <c>OTP_SEND_CALLOUT_TIMEOUT_MS</c> and
+    /// <c>OTP_SEND_CALLOUT_MAX_RETRIES</c>. Use the receiver's http endpoint: Node does not trust the ASP.NET
+    /// developer certificate. Does not add <c>WaitFor</c> (the receiver usually waits for the emulator). Needs an
+    /// emulator image with the OTP send callout.
+    /// </summary>
+    /// <param name="builder">The emulator resource.</param>
+    /// <param name="endpoint">The receiver endpoint, for example <c>api.GetEndpoint("http")</c>.</param>
+    /// <param name="pathAndQuery">Starts with <c>/</c>, for example <c>/otp/callback?tenant=a</c>.</param>
+    /// <param name="resource">App id (GUID) or app id URI of the application the callout token is issued for.</param>
+    /// <param name="timeoutMs">Per-attempt timeout, 200 to 2000.</param>
+    /// <param name="maxRetries">Retries after a failed attempt, 0 to 1.</param>
+    public static IResourceBuilder<EntraLocalResource> WithOtpSendCallout(
+        this IResourceBuilder<EntraLocalResource> builder, EndpointReference endpoint, string pathAndQuery,
+        string resource, int timeoutMs = 2000, int maxRetries = 1)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pathAndQuery);
+        if (!pathAndQuery.StartsWith('/'))
+            throw new ArgumentException($"pathAndQuery must start with '/', got '{pathAndQuery}'.", nameof(pathAndQuery));
+        ValidateOtpCallout(resource, timeoutMs, maxRetries);
+
+        var url = ReferenceExpression.Create($"{endpoint.Property(EndpointProperty.Url)}{pathAndQuery}");
+        return builder
+            .WithEnvironment("OTP_SEND_CALLOUT_URL", url)
+            .WithOtpCalloutSettings(resource, timeoutMs, maxRetries);
+    }
+
+    /// <summary>
+    /// Same as the <see cref="EndpointReference"/> overload with a fixed absolute http or https URL. From a
+    /// container, <c>localhost</c> is the container itself: use <c>host.docker.internal</c> for a receiver on the
+    /// host (on Linux Docker Engine also add <c>--add-host=host.docker.internal:host-gateway</c> with
+    /// <c>WithContainerRuntimeArgs</c>).
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithOtpSendCallout(
+        this IResourceBuilder<EntraLocalResource> builder, string url, string resource,
+        int timeoutMs = 2000, int maxRetries = 1)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new ArgumentException($"url must be an absolute http or https URL, got '{url}'.", nameof(url));
+        ValidateOtpCallout(resource, timeoutMs, maxRetries);
+
+        return builder
+            .WithEnvironment("OTP_SEND_CALLOUT_URL", url)
+            .WithOtpCalloutSettings(resource, timeoutMs, maxRetries);
+    }
+
+    private static IResourceBuilder<EntraLocalResource> WithOtpCalloutSettings(
+        this IResourceBuilder<EntraLocalResource> builder, string resource, int timeoutMs, int maxRetries) =>
+        builder
+            .WithEnvironment("OTP_SEND_CALLOUT_RESOURCE", resource)
+            .WithEnvironment("OTP_SEND_CALLOUT_TIMEOUT_MS", timeoutMs.ToString(CultureInfo.InvariantCulture))
+            .WithEnvironment("OTP_SEND_CALLOUT_MAX_RETRIES", maxRetries.ToString(CultureInfo.InvariantCulture));
+
+    private static void ValidateOtpCallout(string resource, int timeoutMs, int maxRetries)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource);
+        ArgumentOutOfRangeException.ThrowIfLessThan(timeoutMs, 200);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(timeoutMs, 2000);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxRetries, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxRetries, 1);
+    }
+
+    /// <summary>Sets <c>LOGOUT_REDIRECT</c> (honour <c>post_logout_redirect_uri</c> on sign-out).</summary>
+    public static IResourceBuilder<EntraLocalResource> WithLogoutRedirect(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
+        builder.WithEnvironment("LOGOUT_REDIRECT", Flag(enabled));
+
+    /// <summary>
     /// Passes the emulator settings to a Microsoft.Identity.Web consumer as <c>{section}__Instance</c>,
     /// <c>{section}__TenantId</c> and <c>{section}__ClientId</c>. Does not add <c>WaitFor</c>; add it if
     /// the consumer must start after the emulator is healthy.
@@ -177,12 +302,17 @@ public static class EntraLocalBuilderExtensions
     /// <summary>
     /// Passes the emulator settings under caller-chosen environment variable names. A null name is skipped.
     /// The authority is <c>https://localhost:{port}/{tenantId}</c>, the instance has a trailing slash and
-    /// known authorities is <c>localhost:{port}</c>.
+    /// known authorities is <c>localhost:{port}</c>. <paramref name="issuerVar"/>,
+    /// <paramref name="discoveryEndpointVar"/> and <paramref name="graphBaseUrlVar"/> receive
+    /// <see cref="EntraLocalResource.Issuer"/>, <see cref="EntraLocalResource.DiscoveryEndpoint"/> and
+    /// <see cref="EntraLocalResource.GraphBaseUrl"/>; all values are read lazily, so <c>WithCiamIssuer</c> and
+    /// <c>WithGraphWrites</c> may be called after this helper.
     /// </summary>
     public static IResourceBuilder<T> WithEntraLocalEnvironment<T>(
         this IResourceBuilder<T> builder, IResourceBuilder<EntraLocalResource> entraLocal,
         string? authorityVar = null, string? instanceVar = null, string? tenantIdVar = null,
-        string? knownAuthoritiesVar = null) where T : IResourceWithEnvironment
+        string? knownAuthoritiesVar = null, string? issuerVar = null, string? discoveryEndpointVar = null,
+        string? graphBaseUrlVar = null) where T : IResourceWithEnvironment
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(entraLocal);
@@ -196,6 +326,9 @@ public static class EntraLocalBuilderExtensions
             if (instanceVar is not null) ctx.EnvironmentVariables[instanceVar] = entra.Instance;
             if (tenantIdVar is not null) ctx.EnvironmentVariables[tenantIdVar] = entra.TenantId;
             if (knownAuthoritiesVar is not null) ctx.EnvironmentVariables[knownAuthoritiesVar] = entra.KnownAuthority;
+            if (issuerVar is not null) ctx.EnvironmentVariables[issuerVar] = entra.Issuer;
+            if (discoveryEndpointVar is not null) ctx.EnvironmentVariables[discoveryEndpointVar] = entra.DiscoveryEndpoint;
+            if (graphBaseUrlVar is not null) ctx.EnvironmentVariables[graphBaseUrlVar] = entra.GraphBaseUrl;
         });
     }
 

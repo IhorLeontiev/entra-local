@@ -62,6 +62,8 @@ jobs:
           # Pin the runtime (the runner also has Podman) and keep DCP's logs so a container that never gets
           # healthy can be diagnosed from the uploaded artifact.
           ASPIRE_CONTAINER_RUNTIME: docker
+          # The image is built from this checkout, so it has the External ID features (CIAM issuer, OTP callout).
+          ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM: '1'
           DCP_DIAGNOSTICS_LOG_LEVEL: debug
           DCP_DIAGNOSTICS_LOG_FOLDER: ${{ runner.temp }}/dcp-logs
         run: dotnet test EntraLocal.Aspire.slnx --no-build -p:MiwVersion=${{ matrix.miw }}
