@@ -201,6 +201,46 @@ export function describeCalloutTarget(url: string): string {
   }
 }
 
+/** Query string forms and each parameter value (raw, decoded, encoded) that must not be logged. */
+function collectQuerySecrets(url: string): string[] {
+  let query: string;
+  try {
+    query = new URL(url).search;
+  } catch {
+    return []; // validated at load time
+  }
+  if (query.length <= 1) return [];
+  const secrets = [query, query.slice(1)];
+  for (const value of new URLSearchParams(query).values()) {
+    if (value.length < MIN_SECRET_LENGTH) continue;
+    secrets.push(value, encodeURIComponent(value));
+    try {
+      secrets.push(decodeURIComponent(value));
+    } catch {
+      // not percent-encoded
+    }
+  }
+  return secrets;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** A failed fetch's system error code (`ECONNREFUSED`, ...) when it has one, else its message. */
+function connectionErrorDetail(err: unknown): string {
+  const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
+  return typeof cause?.code === 'string' ? cause.code : errorMessage(err);
+}
+
+function noCodeSent(req: CodeDeliveryRequest): string {
+  return `no ${req.requestType} code was sent to ${req.to} (client ${req.clientId})`;
+}
+
+function undelivered(f: Pick<CalloutFailure, 'name' | 'errorCode'>): CodeDeliveryResult {
+  return { delivered: false, reason: f.name, errorCode: f.errorCode };
+}
+
 interface CalloutLog {
   info(message: string): void;
   warn(message: string): void;
@@ -245,28 +285,8 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? ((): number => Date.now());
   const target = describeCalloutTarget(url);
-  let query = '';
-  try {
-    query = new URL(url).search;
-  } catch {
-    // validated at load time
-  }
+  const querySecrets = collectQuerySecrets(url);
   const maxAttempts = 1 + maxRetries;
-
-  /** Query string forms and each parameter value (raw, decoded, encoded) that must not be logged. */
-  const querySecrets: string[] = [];
-  if (query.length > 1) {
-    querySecrets.push(query, query.slice(1));
-    for (const value of new URLSearchParams(query).values()) {
-      if (value.length < MIN_SECRET_LENGTH) continue;
-      querySecrets.push(value, encodeURIComponent(value));
-      try {
-        querySecrets.push(decodeURIComponent(value));
-      } catch {
-        // not percent-encoded
-      }
-    }
-  }
 
   /** Free text that may reach the log: no URL query (whole or by value), no token. */
   const scrub = (text: string, token?: string): string => {
@@ -281,8 +301,7 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
   /** A failure's log text: the whole body is scrubbed first, then cut. */
   const describeFailure = (f: Failed, token: string): string => {
     const body = f.body ? `: ${scrub(f.body, token).slice(0, BODY_EXCERPT_LENGTH)}` : '';
-    const text = `${scrub(f.detail, token)}${body}`;
-    return text;
+    return `${scrub(f.detail, token)}${body}`;
   };
 
   async function attempt(token: string, payload: string): Promise<Attempt> {
@@ -307,29 +326,21 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
     } catch (err) {
       const ms = now() - started;
       if (timedOut) return { ...failure('timedOut', true), ms };
-      const cause = (err as { cause?: { code?: unknown } } | null)?.cause;
-      const detail =
-        typeof cause?.code === 'string'
-          ? cause.code
-          : err instanceof Error
-            ? err.message
-            : String(err);
-      return { ...failure('connection', true, scrub(detail, token)), ms };
+      return { ...failure('connection', true, scrub(connectionErrorDetail(err), token)), ms };
     } finally {
       clearTimeout(timer);
     }
   }
 
   async function deliver(req: CodeDeliveryRequest): Promise<CodeDeliveryResult> {
-    const who = `${req.requestType} code was sent to ${req.to} (client ${req.clientId})`;
     const audience = resolveCalloutAudience(deps.store, resource);
     if (audience === undefined) {
       const f = FAILURES.resourceNotFound;
       deps.log.error(
-        `OTP send callout failed: no ${who}. ${f.name} (${f.errorCode}): resource '${resource}' ` +
-          'matches no registered application',
+        `OTP send callout failed: ${noCodeSent(req)}. ${f.name} (${f.errorCode}): ` +
+          `resource '${resource}' matches no registered application`,
       );
-      return { delivered: false, reason: f.name, errorCode: f.errorCode };
+      return undelivered(f);
     }
     const token = await deps.mintToken(audience);
     const payload = JSON.stringify(
@@ -352,20 +363,22 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
         return { delivered: true };
       }
       last = result;
+      const reason = describeFailure(result, token);
       deps.log.warn(
         `OTP send callout attempt ${made}/${maxAttempts} to ${target} failed: ${result.name} ` +
           `(${result.errorCode}) after ${result.ms} ms` +
-          (describeFailure(result, token) ? ` - ${describeFailure(result, token)}` : ''),
+          (reason ? ` - ${reason}` : ''),
       );
       if (!result.retryable) break;
     }
     const f = last ?? { ...failure('unexpected', false), ms: 0 };
+    const reason = describeFailure(f, token);
     deps.log.error(
-      `OTP send callout failed after ${made} attempt(s): no ${who}. ` +
+      `OTP send callout failed after ${made} attempt(s): ${noCodeSent(req)}. ` +
         `Last error: ${f.name} (${f.errorCode})` +
-        (describeFailure(f, token) ? ` ${describeFailure(f, token)}` : ''),
+        (reason ? ` ${reason}` : ''),
     );
-    return { delivered: false, reason: f.name, errorCode: f.errorCode };
+    return undelivered(f);
   }
 
   return {
@@ -375,11 +388,10 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
       } catch (err) {
         const f = FAILURES.unexpected;
         deps.log.error(
-          `OTP send callout failed: no ${req.requestType} code was sent to ${req.to} ` +
-            `(client ${req.clientId}). ${f.name} (${f.errorCode}) ` +
-            scrub(err instanceof Error ? err.message : String(err)),
+          `OTP send callout failed: ${noCodeSent(req)}. ${f.name} (${f.errorCode}) ` +
+            scrub(errorMessage(err)),
         );
-        return { delivered: false, reason: f.name, errorCode: f.errorCode };
+        return undelivered(f);
       }
     },
   };
