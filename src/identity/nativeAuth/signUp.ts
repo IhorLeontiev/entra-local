@@ -30,7 +30,6 @@ import {
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
-  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
@@ -267,7 +266,7 @@ export async function handleSignUpChallenge(
   });
   if (code === undefined) return;
   const codeHash = hashNativeCode(state.email, code, 'signup');
-  rememberCode(ctx, state.flowId, codeHash);
+  ctx.latestCodes.remember(state.flowId, codeHash);
   sendJson(reply, oobChallengeBody(reissue(ctx, state, { step: 'oob', codeHash }), state.email));
 }
 

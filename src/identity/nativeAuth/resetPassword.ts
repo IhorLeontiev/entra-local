@@ -12,7 +12,6 @@ import {
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
-  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
@@ -21,9 +20,9 @@ import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import { hashNativeCode, inSteps, type ResetState, type ResetStep } from './continuationToken.js';
 import {
   invalidOob,
-  passwordResetDisabled,
   missingParam,
   passwordPolicyError,
+  passwordResetDisabled,
   unsupportedGrant,
   userDisabled,
   userGone,
@@ -43,19 +42,21 @@ import {
 /** Seconds the client waits between `/poll_completion` calls (the R1 example value). */
 export const POLL_INTERVAL_SECONDS = 2;
 
-/** Lifetime in seconds of the token `/continue` answers with (R1: the code-verified token lives 10 minutes). */
+/**
+ * Lifetime in seconds of the token `/continue` answers with (R1: the code-verified token lives
+ * 10 minutes).
+ */
 export const RESET_CONTINUE_EXPIRES_IN_SECONDS = 600;
 
 /**
- * A token for the reset of `userId` at `step` (no code hash: only the `oob` token carries one),
- * valid for `ttlMs` (default: the standard continuation lifetime).
+ * A token for the reset of `userId` at `step`. Only the `oob` token carries a `codeHash`; `ttlMs`
+ * overrides the standard continuation lifetime.
  */
 function resetToken(
   ctx: NativeAuthContext,
   state: Pick<ResetState, 'clientId' | 'userId' | 'flowId'>,
   step: ResetStep,
-  codeHash?: string,
-  ttlMs?: number,
+  { codeHash, ttlMs }: { codeHash?: string; ttlMs?: number } = {},
 ): string {
   return ctx.tokens.issue(
     {
@@ -144,8 +145,8 @@ export async function handleResetChallenge(
   if (code === undefined) return;
 
   const codeHash = hashNativeCode(user.id, code, 'reset');
-  rememberCode(ctx, state.flowId, codeHash);
-  sendJson(reply, oobChallengeBody(resetToken(ctx, state, 'oob', codeHash), address));
+  ctx.latestCodes.remember(state.flowId, codeHash);
+  sendJson(reply, oobChallengeBody(resetToken(ctx, state, 'oob', { codeHash }), address));
 }
 
 export async function handleResetContinue(
@@ -169,9 +170,10 @@ export async function handleResetContinue(
   if (!oob) return fail(request, reply, missingParam('oob'));
   if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
 
-  const expiresInMs = RESET_CONTINUE_EXPIRES_IN_SECONDS * 1000;
   sendJson(reply, {
-    continuation_token: resetToken(ctx, state, 'verified', undefined, expiresInMs),
+    continuation_token: resetToken(ctx, state, 'verified', {
+      ttlMs: RESET_CONTINUE_EXPIRES_IN_SECONDS * 1000,
+    }),
     expires_in: RESET_CONTINUE_EXPIRES_IN_SECONDS,
   });
 }

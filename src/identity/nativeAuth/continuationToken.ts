@@ -9,7 +9,8 @@ import { createSealedStateCodec } from '../authState.js';
  * client retry the same token after a wrong password or code. A token is bound to the client it was
  * issued to, and every issued token gets a fresh lifetime. Tokens do not survive an emulator restart
  * (per-process key). The one thing kept server-side is the newest code of each flow (`flowId`,
- * `latestCode.ts`), so that a resend invalidates the earlier code. A sign-up token never carries a plaintext password: only its scrypt hash.
+ * `latestCode.ts`), so that a resend invalidates the earlier code. A sign-up token never carries a
+ * plaintext password: only its scrypt hash.
  */
 
 /** Lifetime of every issued continuation token. */
@@ -20,6 +21,10 @@ export type NativeFlow = 'signin' | 'signup' | 'reset';
 /** The values a client may list in `challenge_type`. */
 export const CHALLENGE_TYPES = ['password', 'oob', 'redirect'] as const;
 export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
+
+export function isChallengeType(value: unknown): value is ChallengeType {
+  return (CHALLENGE_TYPES as readonly unknown[]).includes(value);
+}
 
 export const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
 export const SIGN_UP_STEPS = [
@@ -117,9 +122,7 @@ function isValidState(state: ContinuationState): boolean {
         (SIGN_IN_STEPS as readonly string[]).includes(state.step) &&
         isString(state.userId) &&
         Array.isArray(state.challengeTypes) &&
-        (state.challengeTypes as unknown[]).every(
-          (t) => isString(t) && (CHALLENGE_TYPES as readonly string[]).includes(t),
-        )
+        (state.challengeTypes as unknown[]).every(isChallengeType)
       );
     case 'reset':
       return (RESET_STEPS as readonly string[]).includes(state.step) && isString(state.userId);

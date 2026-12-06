@@ -14,16 +14,15 @@ import {
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
-  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
-  type ChallengeType,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
   hashNativeCode,
   inSteps,
+  type ChallengeType,
   type ContinuationState,
   type SignInState,
   type SignInStep,
@@ -150,7 +149,7 @@ export async function handleChallenge(
   if (code === undefined) return;
 
   const codeHash = hashNativeCode(user.id, code);
-  rememberCode(ctx, state.flowId, codeHash);
+  ctx.latestCodes.remember(state.flowId, codeHash);
   sendJson(
     reply,
     oobChallengeBody(

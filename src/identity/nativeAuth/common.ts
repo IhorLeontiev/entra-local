@@ -1,14 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { User, UserIdentity } from '../../store/types.js';
 import { field, type Body } from '../clientAuth.js';
 import { primaryLanguageTag, type OtpRequestType } from '../codeDelivery.js';
 import { generateCode } from '../selfService.js';
-import { randomUUID } from 'node:crypto';
 import { correlationId } from '../token.js';
 import type { NativeAuthContext } from './context.js';
 import {
-  CHALLENGE_TYPES,
   codeMatches,
+  isChallengeType,
   type ChallengeType,
   type ContinuationState,
 } from './continuationToken.js';
@@ -30,8 +30,6 @@ export const NATIVE_CODE_LENGTH = 8;
 // provisional: replace from golden fixtures
 export const RESEND_INTERVAL_SECONDS = 300;
 
-export type { ChallengeType };
-
 /**
  * The challenge types a client offers (whitespace separated). An unknown value is an error (checked
  * first), and so is a list without `redirect`.
@@ -39,13 +37,10 @@ export type { ChallengeType };
 export function checkChallengeTypes(
   raw: string,
 ): { offered: Set<ChallengeType> } | { failure: NativeErrorPreset } {
-  const types = raw.split(/\s+/).filter((t) => t !== '');
   const offered = new Set<ChallengeType>();
-  for (const type of types) {
-    if (!(CHALLENGE_TYPES as readonly string[]).includes(type)) {
-      return { failure: unsupportedChallengeType() };
-    }
-    offered.add(type as ChallengeType);
+  for (const type of raw.split(/\s+/).filter((t) => t !== '')) {
+    if (!isChallengeType(type)) return { failure: unsupportedChallengeType() };
+    offered.add(type);
   }
   if (!offered.has('redirect')) return { failure: missingRedirect() };
   return { offered };
@@ -54,11 +49,6 @@ export function checkChallengeTypes(
 /** A fresh id for a new sign-in, sign-up or reset attempt (`flowId` of its tokens). */
 export function newFlowId(): string {
   return randomUUID();
-}
-
-/** Record `codeHash` as the only code `flowId` accepts; call after the code was delivered. */
-export function rememberCode(ctx: NativeAuthContext, flowId: string, codeHash: string): void {
-  ctx.latestCodes.remember(flowId, codeHash);
 }
 
 /**
