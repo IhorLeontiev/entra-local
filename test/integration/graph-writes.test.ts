@@ -265,23 +265,14 @@ describe('POST /users', () => {
       }),
     );
     expect(identityEqualsUpn.statusCode).toBe(201);
-    // And a UPN equal to another user's identity value is allowed too.
+    // A UPN equal to another user's identity value is allowed too (different properties).
+    await create('u3id');
     const upnEqualsIdentity = await call(
       'POST',
       USERS,
-      userBody('u4', { userPrincipalName: 'held@example.dev', identities: undefined, mail: null }),
+      userBody('u4', { userPrincipalName: 'u3id@example.dev', identities: undefined, mail: null }),
     );
-    expect(upnEqualsIdentity.statusCode).toBe(400);
-    const upnEqualsIdentity2 = await call(
-      'POST',
-      USERS,
-      userBody('u5', {
-        userPrincipalName: 'u3-unique@example.dev',
-        identities: undefined,
-        mail: null,
-      }),
-    );
-    expect(upnEqualsIdentity2.statusCode).toBe(201);
+    expect(upnEqualsIdentity.statusCode).toBe(201);
   });
 
   it('G3: validates userName characters and identity length limits', async () => {
@@ -555,6 +546,16 @@ describe('POST /users', () => {
     expect((bad.json() as GraphError).error.innerError['request-id']).toBeTruthy();
   });
 
+  it('L2: keeps Fastify 4xx statuses with code BadRequest (415 for an unsupported media type)', async () => {
+    const res = await graphCall(ctx.app, 'POST', USERS, writer, 'displayName=x', {
+      'content-type': 'application/xml',
+    });
+    expect(res.statusCode).toBe(415);
+    const err = (res.json() as GraphError).error;
+    expect(err.code).toBe('BadRequest');
+    expect(err.innerError['request-id']).toBeTruthy();
+  });
+
   it('ignores properties the emulator does not store', async () => {
     const res = await call(
       'POST',
@@ -623,6 +624,23 @@ describe('PATCH /users/{id}', () => {
       expect((res.json() as GraphError).error.message).toBe(GraphMessages.mailCannotBeNull);
     }
     expect(ctx.app.store.users.getById(user.id)?.mail).toBe('nomailnull@example.dev');
+  });
+
+  it('L3: a passwordProfile with only force-change flags keeps the password', async () => {
+    const user = await create('flagonly');
+    const res = await call('PATCH', `${USERS}/${user.id}`, {
+      passwordProfile: { forceChangePasswordNextSignIn: true },
+    });
+    expect(res.statusCode).toBe(204);
+    expect((await passwordSignIn(ctx.app, 'flagonly@example.dev', 'Passw0rd!x')).statusCode).toBe(
+      302,
+    );
+    const create400 = await call(
+      'POST',
+      USERS,
+      userBody('flagpost', { passwordProfile: { forceChangePasswordNextSignIn: true } }),
+    );
+    expect(create400.statusCode).toBe(400);
   });
 
   it('changes the password', async () => {
@@ -712,6 +730,13 @@ describe('DELETE /users/{id} and deletedItems', () => {
 
     const live = await call('DELETE', `/graph/v1.0/directory/deletedItems/${SEED_USER_ID}`);
     expect(live.statusCode).toBe(404);
+
+    // L6: a stale row for a live user (a seed user back after a restart) is dropped, still 404.
+    ctx.app.store.deletedItems.record(SEED_USER_ID, 'user');
+    expect(
+      (await call('DELETE', `/graph/v1.0/directory/deletedItems/${SEED_USER_ID}`)).statusCode,
+    ).toBe(404);
+    expect(ctx.app.store.deletedItems.get(SEED_USER_ID)).toBeUndefined();
     expect(ctx.app.store.users.getById(SEED_USER_ID)).toBeDefined();
   });
 });
@@ -765,6 +790,28 @@ describe('POST /users/{id}/revokeSignInSessions', () => {
       `${USERS}/00000000-0000-0000-0000-000000000000/revokeSignInSessions`,
     );
     expect(missing.statusCode).toBe(404);
+  });
+
+  it('L5: also drops outstanding authorization and device codes', async () => {
+    const code = ctx.app.tokenService.issueAuthCode({
+      appId: SPA_APP_ID,
+      userId: SEED_USER_ID,
+      redirectUri: 'http://localhost:5173',
+      scopes: ['openid'],
+    });
+    const count = (): number =>
+      Number(
+        (
+          ctx.app.store.db
+            .prepare('SELECT COUNT(*) AS n FROM authorization_codes WHERE user_id = ?')
+            .get(SEED_USER_ID) as { n: number }
+        ).n,
+      );
+    expect(code).toBeTruthy();
+    expect(count()).toBe(1);
+    const res = await call('POST', `${USERS}/${SEED_USER_ID}/revokeSignInSessions`);
+    expect(res.statusCode).toBe(200);
+    expect(count()).toBe(0);
   });
 
   it('needs no body and tolerates an empty JSON body', async () => {

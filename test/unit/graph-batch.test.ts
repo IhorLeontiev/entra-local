@@ -134,3 +134,40 @@ describe('innerGraphPath', () => {
     }
   });
 });
+
+describe('innerGraphPath: URL parser tricks (M1)', () => {
+  it('rejects backslashes, control characters and DEL', () => {
+    const urls = [
+      '/users\\..\\..\\..\\admin/apps',
+      '/users\\..\\$batch',
+      '\\users',
+      '/users/a\\b',
+      '/users\t/x',
+      '/.\t./admin',
+      '/users/..\r\n/admin',
+      '/users\u0000',
+      '/users\u007f',
+      '/us\ters',
+    ];
+    for (const url of urls) expect(innerGraphPath(url).ok, JSON.stringify(url)).toBe(false);
+  });
+
+  it('rejects encoded separators and encoded dot, $batch and v1.0 segments', () => {
+    for (const url of [
+      '/users%2f..%2fadmin',
+      '/users%5c..%5cadmin',
+      '/%2e%2e/admin',
+      '/%24batch',
+    ]) {
+      expect(innerGraphPath(url).ok, url).toBe(false);
+    }
+    const hint = innerGraphPath('/%76%31.0/users');
+    expect(!hint.ok && hint.failure.message).toBe(GraphMessages.baseUrlHint);
+  });
+
+  it('returns the normalised path, which always stays under /graph/v1.0/', () => {
+    const r = innerGraphPath('users//abc?$select=id');
+    expect(r.ok && r.value.startsWith('/graph/v1.0/')).toBe(true);
+    expect(r.ok && r.value.endsWith('?$select=id')).toBe(true);
+  });
+});

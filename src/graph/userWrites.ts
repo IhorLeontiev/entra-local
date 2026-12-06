@@ -5,6 +5,7 @@ import type { Config } from '../config/schema.js';
 import { isUniqueViolation, isValidEmail, parseExtensionName } from '../identity/userFlows.js';
 import { passwordPolicyProblem } from '../identity/selfService.js';
 import { transaction } from '../store/db.js';
+import { deleteGrants } from '../store/userDeletion.js';
 import type { Store } from '../store/store.js';
 import type { CustomAttributeValue, SignInType, User, UserIdentity } from '../store/types.js';
 import { GraphMessages } from './errors.js';
@@ -106,7 +107,10 @@ function optionalString(body: JsonObject, key: string): WriteResult<string | nul
  * when it satisfies the policy. `forceChangePasswordNextSignIn(WithMfa)` are type-checked and
  * ignored; a profile without a password is a missing value.
  */
-function parsePasswordProfile(body: JsonObject): WriteResult<string | undefined> {
+function parsePasswordProfile(
+  body: JsonObject,
+  options: { passwordRequired: boolean },
+): WriteResult<string | undefined> {
   const profile = body['passwordProfile'];
   if (profile === undefined || profile === null) return ok(undefined);
   if (!isObject(profile)) return badRequest(GraphMessages.invalidValue('passwordProfile'));
@@ -118,6 +122,8 @@ function parsePasswordProfile(body: JsonObject): WriteResult<string | undefined>
   }
   const password = profile['password'];
   if (password === undefined || password === null || password === '') {
+    // PATCH: a profile without a password (only the force-change flags) leaves the password alone.
+    if (!options.passwordRequired) return ok(undefined);
     return badRequest(GraphMessages.requiredValue('passwordProfile'));
   }
   if (typeof password !== 'string')
@@ -242,7 +248,7 @@ export function parseUserCreate(
 
   const policies = checkPasswordPolicies(body);
   if (policies) return { ok: false, failure: policies };
-  const password = parsePasswordProfile(body);
+  const password = parsePasswordProfile(body, { passwordRequired: true });
   if (!password.ok) return password;
 
   const extensions = parseExtensionProperties(config, body);
@@ -313,7 +319,7 @@ export function parseUserPatch(
 
   const policies = checkPasswordPolicies(body);
   if (policies) return { ok: false, failure: policies };
-  const password = parsePasswordProfile(body);
+  const password = parsePasswordProfile(body, { passwordRequired: false });
   if (!password.ok) return password;
   if (password.value !== undefined) patch.password = password.value;
 
@@ -435,15 +441,24 @@ export function deleteGraphUser(store: Store, user: User): void {
   });
 }
 
-/** Permanently delete a deleted item. `false` when `id` is not in the deleted items. */
+/**
+ * Permanently delete a deleted item. `false` when `id` is not in the deleted items, or when a live
+ * user has that id (a seed user that came back after a restart): the stale row is dropped then.
+ */
 export function purgeDeletedItem(store: Store, id: string): boolean {
-  return store.deletedItems.remove(id);
+  const removed = store.deletedItems.remove(id);
+  return removed && store.users.getById(id) === undefined;
 }
 
-/** Revoke every refresh token and SSO session of a user; issued access tokens live until expiry. */
+/**
+ * Revoke every refresh token and SSO session of a user and drop its outstanding authorization and
+ * device codes. Issued access tokens live until expiry and stateless native-auth continuation
+ * tokens are not revoked.
+ */
 export function revokeUserSessions(store: Store, userId: string): void {
   transaction(store.db, () => {
     store.refreshTokens.revokeAllForUser(userId);
     store.sessions.deleteForUser(userId);
+    deleteGrants(store.db, 'user_id', userId);
   });
 }

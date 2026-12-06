@@ -21,6 +21,11 @@ describe('canWriteUsers (Q-A: app-only + scoped)', () => {
     }
   });
 
+  it('L7: matches the scope names case-insensitively', () => {
+    expect(canWriteUsers({ oid: 'u1', scp: 'user.readwrite.all' })).toBe(true);
+    expect(canWriteUsers({ oid: 'u1', scp: 'DIRECTORY.ACCESSASUSER.ALL' })).toBe(true);
+  });
+
   it('rejects a delegated token without a write scope', () => {
     expect(canWriteUsers({ oid: 'u1' })).toBe(false);
     expect(canWriteUsers({ oid: 'u1', scp: '' })).toBe(false);
@@ -205,6 +210,16 @@ describe('parseUserPatch', () => {
   it('G5: rejects clearing mail', () => {
     expect(failureOf(parseUserPatch(config, { mail: null }))).toBe(GraphMessages.mailCannotBeNull);
     expect(failureOf(parseUserPatch(config, { mail: '' }))).toBe(GraphMessages.mailCannotBeNull);
+  });
+
+  it('L3: a passwordProfile without a password leaves the password alone', () => {
+    const r = parseUserPatch(config, { passwordProfile: { forceChangePasswordNextSignIn: true } });
+    expect(r).toEqual({ ok: true, value: { extensions: {} } });
+    expect(parseUserPatch(config, { passwordProfile: {} }).ok).toBe(true);
+    // A wrongly typed flag is still invalid, and POST still requires the password.
+    expect(
+      parseUserPatch(config, { passwordProfile: { forceChangePasswordNextSignIn: 'x' } }).ok,
+    ).toBe(false);
   });
 
   it('rejects wrong types, a cleared displayName and non-objects', () => {

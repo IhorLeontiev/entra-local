@@ -129,30 +129,59 @@ function ok<T>(value: T): WriteResult<T> {
  * nested `$batch`, or dot segments.
  */
 export function innerGraphPath(url: string): WriteResult<string> {
+  // The router's URL parser maps '\\' to '/' and strips tab, CR and LF before it resolves dot
+  // segments, so none of them may reach it.
+  for (const ch of url) {
+    const code = ch.charCodeAt(0);
+    if (ch === '\\' || code <= 0x1f || code === 0x7f) return badBatch(GraphMessages.invalidBatch);
+  }
   if (url.startsWith('//') || (!url.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(url))) {
     return badBatch(GraphMessages.invalidBatch);
   }
   const relative = url.startsWith('/') ? url : `/${url}`;
   const queryAt = relative.indexOf('?');
-  const path = queryAt === -1 ? relative : relative.slice(0, queryAt);
-  const query = queryAt === -1 ? '' : relative.slice(queryAt);
+  const rawPath = queryAt === -1 ? relative : relative.slice(0, queryAt);
 
-  const lower = path.toLowerCase();
-  if (lower.includes('/v1.0/') || lower.endsWith('/v1.0'))
-    return badBatch(GraphMessages.baseUrlHint);
-
-  for (const segment of path.split('/')) {
-    let decoded = segment;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      return badBatch(GraphMessages.invalidBatch);
-    }
-    if (decoded === '.' || decoded === '..' || decoded.toLowerCase() === '$batch') {
+  // Reject dot segments as written (also percent-encoded) rather than resolving them.
+  for (const segment of rawPath.split('/')) {
+    const decoded = decodeSegment(segment);
+    if (decoded === undefined || decoded === '.' || decoded === '..') {
       return badBatch(GraphMessages.invalidBatch);
     }
   }
-  return ok(`/graph/v1.0${path}${query}`);
+
+  // Normalise exactly like the router will, and require the result to stay under /graph/v1.0.
+  let normalized: URL;
+  try {
+    normalized = new URL(`${GRAPH_PREFIX}${relative}`, 'http://x');
+  } catch {
+    return badBatch(GraphMessages.invalidBatch);
+  }
+  if (normalized.origin !== 'http://x' || !normalized.pathname.startsWith(`${GRAPH_PREFIX}/`)) {
+    return badBatch(GraphMessages.invalidBatch);
+  }
+  const rest = normalized.pathname.slice(GRAPH_PREFIX.length);
+  const segments = rest.split('/').slice(1).map(decodeSegment);
+  if (segments.some((seg) => seg === undefined)) return badBatch(GraphMessages.invalidBatch);
+  const names = segments as string[];
+  if (names.some((seg) => seg.toLowerCase() === 'v1.0')) return badBatch(GraphMessages.baseUrlHint);
+  if (
+    names.some((seg) => seg.toLowerCase() === '$batch' || seg.includes('/') || seg.includes('\\'))
+  ) {
+    return badBatch(GraphMessages.invalidBatch);
+  }
+  return ok(`${normalized.pathname}${normalized.search}`);
+}
+
+const GRAPH_PREFIX = '/graph/v1.0';
+
+/** Percent-decoded path segment, or `undefined` when it is not valid percent-encoding. */
+function decodeSegment(segment: string): string | undefined {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Whether the step's own `headers` carry `Content-Type: application/json` (name and value case-insensitive). */

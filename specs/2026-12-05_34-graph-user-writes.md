@@ -72,7 +72,8 @@ A valid Graph-audience token is required (`401 InvalidAuthenticationToken`, as f
 - **Password:** `passwordProfile.password` must satisfy the password policy (today: at least 8 characters),
   else `The specified password does not comply with password complexity requirements. Please provide a
   different password.` (exact). `forceChangePasswordNextSignIn(WithMfa)` and `passwordPolicies` are
-  type-checked and ignored. No `passwordProfile` creates a user without a password.
+  type-checked and ignored. No `passwordProfile` creates a user without a password. On PATCH a profile
+  without a password (only the force-change flags) leaves the password unchanged; on POST it is a 400.
 - **Extensions:** `extension_<extensionAppId>_<Name>` must be declared in the directory file, else
   `400` unknown property (**P** text). Values must have the declared JSON type (string, boolean, int64 =
   JSON integer in range); no coercion from strings (**P** text). `null` is ignored on POST and clears the
@@ -91,7 +92,9 @@ A valid Graph-audience token is required (`401 InvalidAuthenticationToken`, as f
   with `400`); method `GET`, `POST`, `PATCH`, `PUT` or `DELETE`.
 - `url` is relative to the Graph base (leading `/` optional) and is rewritten to `/graph/v1.0<path>`. It
   must not be absolute, contain dot segments, a nested `$batch`, or `/v1.0/` (per request `400`; the last
-  with a message that names the base URL problem).
+  with a message that names the base URL problem). Backslashes and control characters (tab, CR, LF, DEL)
+  are rejected outright, and the URL is normalised the way the router does and must stay under
+  `/graph/v1.0/`.
 - `dependsOn` may name any id of the batch, earlier or later; an unknown id or a cycle fails the whole batch
   with `400` (**P** text). Requests run sequentially in dependency order (otherwise batch order); a request
   whose dependency failed (status ≥ 300) answers `424 FailedDependency` with a body (**P**). Responses are
@@ -117,8 +120,8 @@ looks like "already deleted". The batch handler rejects such step URLs with a `4
 Graph errors have the shape `{"error":{"code","message","innerError":{"date","request-id","client-request-id"}}}`;
 `date` is UTC `YYYY-MM-DDTHH:mm:ss`, `request-id` a fresh GUID, `client-request-id` echoes the request header
 or equals `request-id`. This also applies to the existing read errors (additive). In the writes context
-Fastify errors below 500 (malformed JSON, wrong media type) are `400 BadRequest` (**P**), others `500
-UnknownError`.
+Fastify errors below 500 keep their own status (400 for malformed JSON, 413 too large, 415 unsupported
+media type) with code `BadRequest` (**P**) and the Fastify message; others are `500 UnknownError`.
 
 ## Known differences from Entra
 
@@ -126,7 +129,15 @@ UnknownError`.
   no restore and no `GET /directory/deletedItems`. Seed users return on restart.
 - Password rule is length only (until the shared password policy lands).
 - Batches run sequentially; the 424 body and several messages are **P**.
-- Access tokens survive `revokeSignInSessions`.
+- Access tokens survive `revokeSignInSessions`, and so do stateless native-auth continuation tokens;
+  refresh tokens, SSO sessions and outstanding authorization and device codes are removed.
+- Sign-in by name resolves the UPN first, then the oldest identity of any issuer. A Graph-created identity
+  equal to another user's UPN (allowed, G2), or one value under two issuers, therefore cannot be used to
+  sign in as its owner.
+- The delegated scope rule only stops default tokens: apps are auto-consented, so any public client can
+  request `User.ReadWrite.All`. It is not a security boundary; the feature is development-only.
+- `DELETE /directory/deletedItems/{id}` answers 404 for an id that a live user holds (a seed user back after
+  a restart) and drops the stale row.
 - `int64` values beyond 2^53 lose precision (JSON numbers).
 - The POST response shape is **P** (consumers read `id`).
 
