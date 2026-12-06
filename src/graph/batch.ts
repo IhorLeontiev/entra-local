@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod 
 import { authenticateGraph } from './auth.js';
 import { GraphMessages, graphErrorBody, sendGraphError } from './errors.js';
 import type { GraphDeps } from './handlers.js';
-import type { WriteResult } from './userWrites.js';
+import { fail, isObject, ok, type WriteResult } from './userWrites.js';
 
 /**
  * Microsoft Graph JSON batching (`POST /v1.0/$batch`). The batch itself only authenticates; each
@@ -11,6 +11,8 @@ import type { WriteResult } from './userWrites.js';
  */
 
 export const MAX_BATCH_REQUESTS = 20;
+
+const GRAPH_PREFIX = '/graph/v1.0';
 
 export type BatchMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 const BATCH_METHODS: readonly BatchMethod[] = ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'];
@@ -33,7 +35,7 @@ export interface BatchResponseItem {
 }
 
 function badBatch<T = never>(message: string): WriteResult<T> {
-  return { ok: false, failure: { status: 400, code: 'BadRequest', message } };
+  return fail(400, 'BadRequest', message);
 }
 
 /**
@@ -42,21 +44,17 @@ function badBatch<T = never>(message: string): WriteResult<T> {
  * the batch (earlier or later) without cycles.
  */
 export function parseBatchEnvelope(body: unknown): WriteResult<BatchRequestItem[]> {
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+  if (!isObject(body)) return badBatch(GraphMessages.invalidBatch);
+  const requests = body['requests'];
+  if (!Array.isArray(requests) || requests.length === 0) {
     return badBatch(GraphMessages.invalidBatch);
   }
-  const requests = (body as { requests?: unknown }).requests;
-  if (!Array.isArray(requests) || requests.length === 0)
-    return badBatch(GraphMessages.invalidBatch);
   if (requests.length > MAX_BATCH_REQUESTS) return badBatch(GraphMessages.batchLimit);
 
   const items: BatchRequestItem[] = [];
   const seen = new Set<string>();
-  for (const raw of requests as unknown[]) {
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-      return badBatch(GraphMessages.invalidBatch);
-    }
-    const r = raw as Record<string, unknown>;
+  for (const r of requests as unknown[]) {
+    if (!isObject(r)) return badBatch(GraphMessages.invalidBatch);
     if (typeof r['id'] !== 'string' || r['id'] === '' || seen.has(r['id'].toLowerCase())) {
       return badBatch(GraphMessages.invalidBatch);
     }
@@ -118,10 +116,6 @@ export function executionOrder(
   return ok(order);
 }
 
-function ok<T>(value: T): WriteResult<T> {
-  return { ok: true, value };
-}
-
 /**
  * Map a batch step URL onto the registered Graph path (`/graph/v1.0<path>`). The URL must be
  * relative to the Graph base (leading `/` optional) and must not contain `/v1.0/` (a base URL set
@@ -173,8 +167,6 @@ export function innerGraphPath(url: string): WriteResult<string> {
   return ok(`${normalized.pathname}${normalized.search}`);
 }
 
-const GRAPH_PREFIX = '/graph/v1.0';
-
 /** Percent-decoded path segment, or `undefined` when it is not valid percent-encoding. */
 function decodeSegment(segment: string): string | undefined {
   try {
@@ -186,7 +178,7 @@ function decodeSegment(segment: string): string | undefined {
 
 /** Whether the step's own `headers` carry `Content-Type: application/json` (name and value case-insensitive). */
 function hasJsonContentType(headers: unknown): boolean {
-  if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) return false;
+  if (!isObject(headers)) return false;
   for (const [name, value] of Object.entries(headers)) {
     if (name.toLowerCase() === 'content-type') {
       return typeof value === 'string' && /^application\/json\s*(;|$)/i.test(value.trim());
@@ -195,9 +187,25 @@ function hasJsonContentType(headers: unknown): boolean {
   return false;
 }
 
-function firstHeader(request: FastifyRequest, name: string): string | undefined {
-  const value = request.headers[name];
-  return Array.isArray(value) ? value[0] : value;
+/** The outer request's headers that every step inherits: `authorization`, `host`, `client-request-id`. */
+function forwardedHeaders(request: FastifyRequest): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of ['authorization', 'host', 'client-request-id']) {
+    const raw = request.headers[name];
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (value !== undefined) headers[name] = value;
+  }
+  return headers;
+}
+
+/** A step's response body as JSON; `undefined` when it is empty or not JSON. */
+function parseStepBody(text: string): unknown {
+  if (text === '') return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Build the `POST /v1.0/$batch` handler; inner requests are replayed on `root` (captured at registration). */
@@ -233,6 +241,7 @@ export function createBatchHandler(
       results.set(item.id, item);
     };
 
+    const inherited = forwardedHeaders(request);
     const order = executionOrder(envelope.value);
     if (!order.ok) {
       sendGraphError(request, reply, 400, 'BadRequest', GraphMessages.invalidBatch);
@@ -249,7 +258,7 @@ export function createBatchHandler(
         continue;
       }
       const hasBody = item.body !== undefined && item.body !== null;
-      if (hasBody && (typeof item.body !== 'object' || item.body === null)) {
+      if (hasBody && typeof item.body !== 'object') {
         record(failed(item.id, 400, 'BadRequest', GraphMessages.invalidBatch));
         continue;
       }
@@ -258,30 +267,14 @@ export function createBatchHandler(
         continue;
       }
 
-      const headers: Record<string, string> = {};
-      const authorization = firstHeader(request, 'authorization');
-      if (authorization !== undefined) headers['authorization'] = authorization;
-      const host = firstHeader(request, 'host');
-      if (host !== undefined) headers['host'] = host;
-      const clientRequestId = firstHeader(request, 'client-request-id');
-      if (clientRequestId !== undefined) headers['client-request-id'] = clientRequestId;
-      if (hasBody) headers['content-type'] = 'application/json';
-
       try {
         const res = await root.inject({
           method: item.method,
           url: path.value,
-          headers,
+          headers: hasBody ? { ...inherited, 'content-type': 'application/json' } : inherited,
           ...(hasBody ? { payload: JSON.stringify(item.body) } : {}),
         });
-        let body: unknown;
-        if (res.body !== '') {
-          try {
-            body = JSON.parse(res.body);
-          } catch {
-            body = undefined;
-          }
-        }
+        const body = parseStepBody(res.body);
         record({
           id: item.id,
           status: res.statusCode,
