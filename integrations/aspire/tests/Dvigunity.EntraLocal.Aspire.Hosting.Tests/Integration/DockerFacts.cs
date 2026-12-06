@@ -28,6 +28,21 @@ public sealed class SeedFileFactAttribute : FactAttribute
     }
 }
 
+/// <summary>
+/// A fact for the External ID helpers (CIAM issuer, native auth, OTP send callout). Runs only when
+/// ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM=1 and Docker is available.
+/// </summary>
+public sealed class CiamFactAttribute : FactAttribute
+{
+    public CiamFactAttribute()
+    {
+        if (!DockerEnvironment.Available)
+            Skip = "Docker is not available (docker info failed).";
+        else if (Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM") != "1")
+            Skip = "Set ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM=1 to test against an image with the CIAM issuer, native auth and OTP send callout.";
+    }
+}
+
 internal static class DockerEnvironment
 {
     public static readonly bool Available = Probe();

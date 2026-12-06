@@ -31,12 +31,20 @@ public sealed class EmulatorHost : IAsyncDisposable
     public string TenantId { get; private set; } = "";
 
     public string Origin => $"https://localhost:{Port}";
+
+    /// <summary>The discovery document URL the AppHost model resolved.</summary>
+    public string DiscoveryEndpoint { get; private set; } = "";
     public EmulatorClient Client { get; private set; } = default!;
 
     /// <summary>Environment a consumer receives from WithEntraLocalIdentityWeb, resolved from the AppHost's own model.</summary>
     public Dictionary<string, string> ConsumerEnvironment { get; private set; } = default!;
 
-    public static async Task<EmulatorHost> StartAsync(TlsMode mode, string? seedFileContent = null)
+    /// <summary>The <c>iss</c> claim the AppHost model resolved (the CIAM form after <c>WithCiamIssuer</c>).</summary>
+    public string Issuer { get; private set; } = "";
+
+    public static async Task<EmulatorHost> StartAsync(
+        TlsMode mode, string? seedFileContent = null, bool ciamIssuer = false, bool nativeAuth = false,
+        string? otpCalloutUrl = null, string? otpCalloutResource = null)
     {
         DockerEnvironment.EnsureImage();
 
@@ -68,9 +76,19 @@ public sealed class EmulatorHost : IAsyncDisposable
                 args.Add($"--EntraTest:SeedFile={seed}");
             }
 
+            if (ciamIssuer) args.Add("--EntraTest:CiamIssuer=true");
+            if (nativeAuth) args.Add("--EntraTest:NativeAuth=true");
+            if (otpCalloutUrl is not null && otpCalloutResource is not null)
+            {
+                args.Add($"--EntraTest:OtpCalloutUrl={otpCalloutUrl}");
+                args.Add($"--EntraTest:OtpCalloutResource={otpCalloutResource}");
+            }
+
             var appHost = await DistributedApplicationTestingBuilder.CreateAsync<Program>([.. args]);
             var entra = appHost.Resources.OfType<EntraLocalResource>().Single();
             host.TenantId = entra.TenantId;
+            host.Issuer = entra.Issuer;
+            host.DiscoveryEndpoint = entra.DiscoveryEndpoint;
 
             // Resolve the consumer values through the real helper on the real resource, then drop the stand-in
             // consumer again so no extra container is started.
