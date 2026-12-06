@@ -192,12 +192,18 @@ describe('createOtpCalloutSender', () => {
 
   function setup(
     steps: Step[],
-    over: { timeoutMs?: number; maxRetries?: number; resource?: string } = {},
+    over: {
+      timeoutMs?: number;
+      maxRetries?: number;
+      resource?: string;
+      url?: string;
+      token?: string;
+    } = {},
   ) {
     const config: Config = {
       ...makeTestConfig(ts.dbPath),
       otpSendCallout: {
-        url: URL_WITH_QUERY,
+        url: over.url ?? URL_WITH_QUERY,
         resource: over.resource ?? RESOURCE_URI,
         timeoutMs: over.timeoutMs ?? 200,
         maxRetries: over.maxRetries ?? 1,
@@ -216,7 +222,7 @@ describe('createOtpCalloutSender', () => {
       store: ts.store,
       mintToken: (aud) => {
         minted.push(aud);
-        return Promise.resolve(TOKEN);
+        return Promise.resolve(over.token ?? TOKEN);
       },
       log,
       fetch: s.fetch,
@@ -310,6 +316,39 @@ describe('createOtpCalloutSender', () => {
       fetch: scripted([ok]).fetch,
     });
     expect(await sender.send(REQ)).toMatchObject({ delivered: false, errorCode: 1003001 });
+  });
+
+  /** True when any `size` consecutive characters of `secret` occur in `text`. */
+  const leaksFragment = (text: string, secret: string, size = 16): boolean => {
+    for (let i = 0; i + size <= secret.length; i++) {
+      if (text.includes(secret.slice(i, i + size))) return true;
+    }
+    return false;
+  };
+
+  it('scrubs the whole body before cutting it: a long token or query key echoed across the cut never leaks', async () => {
+    const seg = (n: number, c: string): string => c.repeat(n).replace(/(.{7})/g, '$1Ab3');
+    const longToken = [seg(60, 'a'), seg(200, 'q'), seg(80, 'z')].join('.');
+    const key = 'K3y-' + seg(40, 'm');
+    const url = `http://127.0.0.1:5999/cb?code=${encodeURIComponent(key)}&x=1`;
+    expect(longToken.length).toBeGreaterThan(300);
+    // The cut falls inside the echoed token (the filler is 150 characters), and the key comes back
+    // without the '?' and reordered.
+    const body = `${'f'.repeat(150)}${longToken} x=1&code=${key} ${encodeURIComponent(key)}`;
+    for (const status of [401, 500]) {
+      const t = setup([{ status, body }], { token: longToken, url });
+      expect(await t.sender.send(REQ)).toMatchObject({ delivered: false, errorCode: 1003002 });
+      const all = t.lines.join('\n');
+      expect(all).toContain('HTTP ' + status);
+      expect(leaksFragment(all, longToken)).toBe(false);
+      expect(leaksFragment(all, key)).toBe(false);
+      expect(all).not.toContain('?code');
+    }
+  });
+
+  it('resolves the resource case-insensitively (GUID and app id URI)', () => {
+    expect(resolveCalloutAudience(ts.store, SEED.appDaemonId.toUpperCase())).toBe(SEED.appDaemonId);
+    expect(resolveCalloutAudience(ts.store, RESOURCE_URI.toUpperCase())).toBe(SEED.appDaemonId);
   });
 
   it('never logs the token, the Authorization header or the URL query', async () => {

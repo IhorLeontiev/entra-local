@@ -249,9 +249,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const issues: { key: string; message: string }[] = [];
 
-  // An empty OTP_SEND_CALLOUT_URL counts as unset (like SEED_FILE).
+  // An empty OTP_SEND_CALLOUT_URL or OTP_SEND_CALLOUT_RESOURCE counts as unset (like SEED_FILE).
   if (typeof merged.otpSendCalloutUrl === 'string' && merged.otpSendCalloutUrl.trim() === '') {
     delete merged.otpSendCalloutUrl;
+  }
+  if (
+    typeof merged.otpSendCalloutResource === 'string' &&
+    merged.otpSendCalloutResource.trim() === ''
+  ) {
+    delete merged.otpSendCalloutResource;
   }
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file

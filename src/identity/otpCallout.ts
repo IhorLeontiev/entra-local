@@ -28,6 +28,8 @@ const DEFAULT_LOCALE = 'en-us';
 const DEFAULT_CLIENT_IP = '127.0.0.1';
 /** How much of a failing answer's body is logged. */
 const BODY_EXCERPT_LENGTH = 200;
+/** Query parameter values shorter than this are not scrubbed individually (they would mangle the log). */
+const MIN_SECRET_LENGTH = 4;
 
 interface ServicePrincipalRef {
   id: string;
@@ -62,6 +64,8 @@ export interface CalloutFailure {
   name: string;
   retryable: boolean;
   detail: string;
+  /** The receiver's body for status and body problems, uncut: scrubbed before it is cut for a log. */
+  body?: string;
 }
 
 type Failed = { ok: false } & CalloutFailure;
@@ -82,8 +86,19 @@ const FAILURES = {
   connection: { errorCode: 1003027, name: 'CustomExtensionConnectionError' },
 } as const;
 
-function failure(kind: keyof typeof FAILURES, retryable: boolean, detail = ''): Failed {
-  return { ok: false, ...FAILURES[kind], retryable, detail };
+function failure(
+  kind: keyof typeof FAILURES,
+  retryable: boolean,
+  detail = '',
+  body?: string,
+): Failed {
+  return {
+    ok: false,
+    ...FAILURES[kind],
+    retryable,
+    detail,
+    ...(body ? { body } : {}),
+  };
 }
 
 export function buildOtpSendPayload(
@@ -137,13 +152,8 @@ export function interpretOtpSendResponse(
   contentType: string | null,
   body: string,
 ): { ok: true } | Failed {
-  const excerpt = body.slice(0, BODY_EXCERPT_LENGTH);
   if (status !== 200) {
-    return failure(
-      'invalidStatus',
-      status >= 500,
-      `HTTP ${status}${excerpt ? `: ${excerpt}` : ''}`,
-    );
+    return failure('invalidStatus', status >= 500, `HTTP ${status}`, body);
   }
   const mediaType = (contentType ?? '').split(';')[0]?.trim().toLowerCase();
   if (mediaType !== 'application/json') {
@@ -154,22 +164,31 @@ export function interpretOtpSendResponse(
   try {
     parsed = JSON.parse(body);
   } catch {
-    return failure('invalidBody', false, excerpt);
+    return failure('invalidBody', false, '', body);
   }
   const actions = (parsed as { data?: { actions?: unknown } } | null)?.data?.actions;
   if (!Array.isArray(actions) || actions.length !== 1) {
-    return failure('invalidActionCount', false, excerpt);
+    return failure('invalidActionCount', false, '', body);
   }
   const type = (actions[0] as Record<string, unknown> | null)?.['@odata.type'];
   if (normalizeActionType(type) !== CONTINUE_ACTION.toLowerCase()) {
-    return failure('invalidActionType', false, excerpt);
+    return failure('invalidActionType', false, '', body);
   }
   return { ok: true };
 }
 
 /** The receiver app's id (GUID) for `resource` (app id or app id URI), if it is registered. */
 export function resolveCalloutAudience(store: Store, resource: string): string | undefined {
-  return (store.apps.getByAppIdUri(resource) ?? store.apps.getByAppId(resource))?.appId;
+  const exact = store.apps.getByAppIdUri(resource) ?? store.apps.getByAppId(resource);
+  if (exact) return exact.appId;
+  // Case-insensitive for this lookup only (an upper-case GUID or app id URI in the setting).
+  const wanted = resource.toLowerCase();
+  const found =
+    store.apps.getByAppId(wanted) ??
+    store.apps
+      .list({ top: 1000 })
+      .find((a) => a.appId.toLowerCase() === wanted || a.appIdUri?.toLowerCase() === wanted);
+  return found?.appId;
 }
 
 /** `origin + path` of the callout URL: what is safe to log (never the query). */
@@ -234,12 +253,36 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
   }
   const maxAttempts = 1 + maxRetries;
 
-  /** Free text that may reach the log: no URL query, no token. */
+  /** Query string forms and each parameter value (raw, decoded, encoded) that must not be logged. */
+  const querySecrets: string[] = [];
+  if (query.length > 1) {
+    querySecrets.push(query, query.slice(1));
+    for (const value of new URLSearchParams(query).values()) {
+      if (value.length < MIN_SECRET_LENGTH) continue;
+      querySecrets.push(value, encodeURIComponent(value));
+      try {
+        querySecrets.push(decodeURIComponent(value));
+      } catch {
+        // not percent-encoded
+      }
+    }
+  }
+
+  /** Free text that may reach the log: no URL query (whole or by value), no token. */
   const scrub = (text: string, token?: string): string => {
     let out = text.split(url).join(target);
-    if (query.length > 1) out = out.split(query).join('');
-    if (token) out = out.split(token).join('[token]');
+    const secrets = [...querySecrets, ...(token ? [token] : [])].sort(
+      (a, b) => b.length - a.length,
+    );
+    for (const secret of secrets) out = out.split(secret).join('[redacted]');
     return out;
+  };
+
+  /** A failure's log text: the whole body is scrubbed first, then cut. */
+  const describeFailure = (f: Failed, token: string): string => {
+    const body = f.body ? `: ${scrub(f.body, token).slice(0, BODY_EXCERPT_LENGTH)}` : '';
+    const text = `${scrub(f.detail, token)}${body}`;
+    return text;
   };
 
   async function attempt(token: string, payload: string): Promise<Attempt> {
@@ -312,7 +355,7 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
       deps.log.warn(
         `OTP send callout attempt ${made}/${maxAttempts} to ${target} failed: ${result.name} ` +
           `(${result.errorCode}) after ${result.ms} ms` +
-          (result.detail ? ` - ${scrub(result.detail, token)}` : ''),
+          (describeFailure(result, token) ? ` - ${describeFailure(result, token)}` : ''),
       );
       if (!result.retryable) break;
     }
@@ -320,7 +363,7 @@ export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
     deps.log.error(
       `OTP send callout failed after ${made} attempt(s): no ${who}. ` +
         `Last error: ${f.name} (${f.errorCode})` +
-        (f.detail ? ` ${scrub(f.detail, token)}` : ''),
+        (describeFailure(f, token) ? ` ${describeFailure(f, token)}` : ''),
     );
     return { delivered: false, reason: f.name, errorCode: f.errorCode };
   }
