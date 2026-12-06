@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyReply } from 'fastify';
+import { requestTraceId } from './requestTrace.js';
 
 /**
  * Canonical OAuth/OIDC error-response convention for the STS endpoints (`/authorize`, `/token`).
@@ -11,6 +12,11 @@ import type { FastifyReply } from 'fastify';
  *
  * The numeric `error_codes` mimic Entra's `AADSTSxxxxx` numbering closely enough for MSAL error
  * handling; exact parity with Microsoft's codes is best-effort (documented in the spec).
+ *
+ * As in Entra, `error_description` ends with the lines `Trace ID: …`, `Correlation ID: …` and
+ * `Timestamp: …` (each preceded by CRLF; the same values as `trace_id`, `correlation_id` and `timestamp`), and `timestamp` reads
+ * `YYYY-MM-DD HH:MM:SSZ`. Source: the auth code flow error response,
+ * https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#error-response-1
  */
 
 /** The canonical OAuth error codes emitted by the STS endpoints. */
@@ -95,6 +101,8 @@ export interface OAuthErrorOptions {
   suberror?: string;
   /** Correlation id to echo (from the request); a fresh uuid is generated when omitted. */
   correlationId?: string;
+  /** Trace id (the request's `x-ms-request-id`); a fresh uuid is generated when omitted. */
+  traceId?: string;
   /**
    * Additional top-level body fields (native authentication: `continuation_token`,
    * `required_attributes`, …). Internal: spread last and only when set, so it must not carry a
@@ -103,17 +111,28 @@ export interface OAuthErrorOptions {
   extra?: Readonly<Record<string, unknown>>;
 }
 
+/** `YYYY-MM-DD HH:MM:SSZ` (a space, no fraction), the format of Entra's error `timestamp`. */
+export function entraTimestamp(d: Date = new Date()): string {
+  return d
+    .toISOString()
+    .replace('T', ' ')
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
 /** Build the AADSTS-style error body (without sending it). */
 export function buildOAuthError(options: OAuthErrorOptions): OAuthErrorResponse {
   const codes = options.errorCodes ?? [DEFAULT_AADSTS[options.error]];
+  const timestamp = entraTimestamp();
+  const traceId = options.traceId ?? randomUUID();
+  const correlationId = options.correlationId ?? randomUUID();
   return {
     error: options.error,
-    error_description: options.description,
+    error_description: `${options.description}\r\nTrace ID: ${traceId}\r\nCorrelation ID: ${correlationId}\r\nTimestamp: ${timestamp}`,
     error_codes: codes,
     ...(options.suberror !== undefined ? { suberror: options.suberror } : {}),
-    timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
-    trace_id: randomUUID(),
-    correlation_id: options.correlationId ?? randomUUID(),
+    timestamp,
+    trace_id: traceId,
+    correlation_id: correlationId,
     ...options.extra,
   };
 }
@@ -124,7 +143,10 @@ export function buildOAuthError(options: OAuthErrorOptions): OAuthErrorResponse 
  */
 export function sendOAuthError(reply: FastifyReply, options: OAuthErrorOptions): FastifyReply {
   const status = options.status ?? DEFAULT_STATUS[options.error];
-  const body = buildOAuthError(options);
+  const body = buildOAuthError({
+    ...options,
+    traceId: options.traceId ?? requestTraceId(reply.request),
+  });
   void reply
     .code(status)
     .header('cache-control', 'no-store')

@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { NATIVE_AUTH_ENDPOINTS, tenantRoute } from '../../http/pathmap.js';
 import { tenantGuard } from '../../http/tenant.js';
+import { entraTraceHeaders } from '../requestTrace.js';
 import type { GrantHandler } from '../token.js';
 import type { NativeAuthContext } from './context.js';
 import { createContinuationTokens } from './continuationToken.js';
@@ -55,7 +56,7 @@ export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHa
     tokens: createContinuationTokens(),
     now: () => Date.now(),
   };
-  const guard = { preHandler: tenantGuard('oauth') };
+  const guard = { preHandler: tenantGuard('oauth'), onSend: entraTraceHeaders };
 
   for (const [path, handler] of ROUTES) {
     app.post(

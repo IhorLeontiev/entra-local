@@ -221,6 +221,9 @@ const ERROR_KEYS = [
   'trace_id',
 ];
 
+const DESCRIPTION_SUFFIX =
+  /\r\nTrace ID: (\S+)\r\nCorrelation ID: (\S+)\r\nTimestamp: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z)$/;
+
 /** Assert the canonical native-auth error: 400 with the full field set (plus `extraKeys`). */
 function expectError(
   res: Res,
@@ -241,10 +244,16 @@ function expectError(
   expect(typeof body.trace_id).toBe('string');
   expect(typeof body.correlation_id).toBe('string');
   if (extra.suberror) expect(body.suberror).toBe(extra.suberror);
-  if (typeof extra.description === 'string') expect(body.error_description).toBe(extra.description);
-  if (extra.description instanceof RegExp) {
-    expect(body.error_description).toMatch(extra.description);
-  }
+  const text = body.error_description as string;
+  const suffix = DESCRIPTION_SUFFIX.exec(text);
+  expect(suffix).not.toBeNull();
+  expect(suffix![1]).toBe(body.trace_id);
+  expect(suffix![2]).toBe(body.correlation_id);
+  expect(suffix![3]).toBe(body.timestamp);
+  expect(res.headers['x-ms-request-id']).toBe(body.trace_id);
+  const description = text.slice(0, suffix!.index);
+  if (typeof extra.description === 'string') expect(description).toBe(extra.description);
+  if (extra.description instanceof RegExp) expect(description).toMatch(extra.description);
   return body;
 }
 
