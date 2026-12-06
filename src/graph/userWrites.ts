@@ -1,4 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import { isValueOfType } from '../config/customAttributes.js';
+import { resolveTenantDomain } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import { isUniqueViolation, isValidEmail, parseExtensionName } from '../identity/userFlows.js';
 import { passwordPolicyProblem } from '../identity/selfService.js';
@@ -120,10 +122,16 @@ function parsePasswordProfile(body: JsonObject): WriteResult<string | undefined>
   }
   if (typeof password !== 'string')
     return badRequest(GraphMessages.invalidValue('passwordProfile'));
-  if (passwordPolicyProblem(password) !== null) {
-    return badRequest(GraphMessages.passwordComplexity);
-  }
+  if (!passwordMeetsPolicy(password)) return badRequest(GraphMessages.passwordComplexity);
   return ok(password);
+}
+
+/**
+ * The one place that decides whether a password is acceptable (swap it for the shared password
+ * policy module without touching the parsers).
+ */
+export function passwordMeetsPolicy(password: string): boolean {
+  return passwordPolicyProblem(password) === null;
 }
 
 /** `passwordPolicies` is a string that is accepted and ignored. */
@@ -138,6 +146,12 @@ function checkPasswordPolicies(body: JsonObject): WriteFailure | undefined {
 }
 
 const SIGN_IN_TYPES: readonly SignInType[] = ['emailAddress', 'userName'];
+
+/** objectIdentity limits: `issuer` up to 512, `issuerAssignedId` up to 64 characters. */
+const MAX_ISSUER_LENGTH = 512;
+const MAX_ISSUER_ASSIGNED_ID_LENGTH = 64;
+/** A `userName` starts with a letter or digit and holds only alphanumerics, `-` and `_`. */
+const USER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 function parseIdentities(value: unknown): WriteResult<UserIdentity[]> {
   if (value === undefined || value === null) return ok([]);
@@ -154,14 +168,19 @@ function parseIdentities(value: unknown): WriteResult<UserIdentity[]> {
     ) {
       return invalid();
     }
-    if (typeof issuer !== 'string' || issuer === '') return invalid();
-    if (typeof issuerAssignedId !== 'string' || issuerAssignedId.trim() === '') return invalid();
+    if (typeof issuer !== 'string' || issuer === '' || issuer.length > MAX_ISSUER_LENGTH) {
+      return invalid();
+    }
+    if (typeof issuerAssignedId !== 'string') return invalid();
+    const assignedId = issuerAssignedId.trim();
+    if (assignedId === '' || assignedId.length > MAX_ISSUER_ASSIGNED_ID_LENGTH) return invalid();
     if (signInType === 'emailAddress') {
-      const email = issuerAssignedId.trim().toLowerCase();
+      const email = assignedId.toLowerCase();
       if (!isValidEmail(email)) return invalid();
       out.push({ signInType: 'emailAddress', issuer, issuerAssignedId: email });
     } else {
-      out.push({ signInType: 'userName', issuer, issuerAssignedId: issuerAssignedId.trim() });
+      if (!USER_NAME_RE.test(assignedId)) return invalid();
+      out.push({ signInType: 'userName', issuer, issuerAssignedId: assignedId });
     }
   }
   return ok(out);
@@ -169,7 +188,8 @@ function parseIdentities(value: unknown): WriteResult<UserIdentity[]> {
 
 /** Validated input of `POST /users`. */
 export interface UserCreateInput {
-  userPrincipalName: string;
+  /** Absent: generated as `<objectId>@<tenant default domain>` at creation. */
+  userPrincipalName?: string;
   displayName: string;
   givenName: string | null;
   surname: string | null;
@@ -215,11 +235,8 @@ export function parseUserCreate(
   if (upn !== undefined && upn !== null && typeof upn !== 'string') {
     return badRequest(GraphMessages.invalidValue('userPrincipalName'));
   }
-  const userPrincipalName =
-    (typeof upn === 'string' && upn.trim() !== '' ? upn.trim() : undefined) ??
-    identities.value.find((i) => i.signInType === 'emailAddress')?.issuerAssignedId ??
-    identities.value.find((i) => i.signInType === 'userName')?.issuerAssignedId;
-  if (userPrincipalName === undefined) {
+  const userPrincipalName = typeof upn === 'string' && upn.trim() !== '' ? upn.trim() : undefined;
+  if (userPrincipalName === undefined && identities.value.length === 0) {
     return badRequest(GraphMessages.requiredValue('userPrincipalName'));
   }
 
@@ -236,7 +253,7 @@ export function parseUserCreate(
   }
 
   return ok({
-    userPrincipalName,
+    ...(userPrincipalName !== undefined ? { userPrincipalName } : {}),
     displayName,
     givenName: givenName.value ?? null,
     surname: surname.value ?? null,
@@ -287,7 +304,11 @@ export function parseUserPatch(
     if (!(key in body)) continue;
     const v = optionalString(body, key);
     if (!v.ok) return v;
-    patch[key] = key === 'mail' && v.value === '' ? null : (v.value ?? null);
+    // G5: `mail` cannot be cleared (Entra answers 400 for null).
+    if (key === 'mail' && (v.value === null || v.value === '')) {
+      return badRequest(GraphMessages.mailCannotBeNull);
+    }
+    patch[key] = v.value ?? null;
   }
 
   const policies = checkPasswordPolicies(body);
@@ -311,11 +332,17 @@ const conflict = (
   property: 'userPrincipalName' | 'identities' | 'proxyAddresses',
 ): WriteResult<never> => badRequest(GraphMessages.conflict(property));
 
+/** Whether a user already holds `upn` as its user principal name (case-insensitive). */
+function upnTaken(store: Store, upn: string): boolean {
+  const holder = store.users.findBySignInName(upn);
+  return holder !== undefined && holder.userPrincipalName.toLowerCase() === upn.toLowerCase();
+}
+
 /**
- * Create a user (and its identities) atomically. Uniqueness is checked up front, in order:
- * identity values, duplicates within the body, the UPN, then `mail`. A UNIQUE violation in the
- * transaction (a concurrent writer) is reported as an identity conflict. Stricter than Entra:
- * identity values are unique across issuers, as in the seed.
+ * Create a user (and its identities) atomically. Uniqueness is checked up front, in order: each
+ * `(issuer, issuerAssignedId)` pair (case-insensitive; also duplicates within the body), the UPN
+ * (on its own), then `mail`. A UNIQUE violation in the transaction (a concurrent writer) is
+ * reported as an identity conflict. A missing UPN becomes `<objectId>@<tenant default domain>`.
  */
 export function createGraphUser(
   store: Store,
@@ -324,20 +351,24 @@ export function createGraphUser(
 ): WriteResult<User> {
   const seen = new Set<string>();
   for (const identity of input.identities) {
-    const key = identity.issuerAssignedId.toLowerCase();
-    if (store.users.findBySignInName(identity.issuerAssignedId) || seen.has(key)) {
+    const key = `${identity.issuer.toLowerCase()}\n${identity.issuerAssignedId.toLowerCase()}`;
+    if (store.users.findByIdentity(identity.issuer, identity.issuerAssignedId) || seen.has(key)) {
       return conflict('identities');
     }
     seen.add(key);
   }
-  if (store.users.findBySignInName(input.userPrincipalName)) return conflict('userPrincipalName');
+  const id = randomUUID();
+  const userPrincipalName =
+    input.userPrincipalName ?? `${id}@${resolveTenantDomain(config.directory, config.tenantId)}`;
+  if (upnTaken(store, userPrincipalName)) return conflict('userPrincipalName');
   if (input.mail !== null && store.users.findByEmail(input.mail)) return conflict('proxyAddresses');
 
   try {
     const user = transaction(store.db, () => {
       const created = store.users.create({
+        id,
         tenantId: config.tenantId,
-        userPrincipalName: input.userPrincipalName,
+        userPrincipalName,
         displayName: input.displayName,
         givenName: input.givenName,
         surname: input.surname,

@@ -1,5 +1,6 @@
 import type { LightMyRequestResponse } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Config } from '../../src/config/schema.js';
 import { GraphMessages } from '../../src/graph/errors.js';
 import {
   EXT_AGE,
@@ -135,7 +136,7 @@ describe('POST /users', () => {
     const body = res.json() as Record<string, unknown>;
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(body['@odata.context']).toContain('$metadata#users/$entity');
-    expect(body.userPrincipalName).toBe('sam@example.dev');
+    expect(body.userPrincipalName).toBe(`${body.id as string}@contoso.example`);
     expect(body.accountEnabled).toBe(true);
     expect(body.displayName).toBe('User Sam');
 
@@ -157,25 +158,23 @@ describe('POST /users', () => {
     ]);
   });
 
-  it('derives the UPN from the first identity unless one is given', async () => {
-    const email = await call('POST', USERS, userBody('Mixed.Case'));
-    expect((email.json() as { userPrincipalName: string }).userPrincipalName).toBe(
-      'mixed.case@example.dev',
-    );
+  it('G1: generates <objectId>@<tenant domain> unless a UPN is given', async () => {
+    const generated = await call('POST', USERS, userBody('MixedCase'));
+    const created = generated.json() as { id: string; userPrincipalName: string };
+    expect(created.userPrincipalName).toBe(`${created.id}@contoso.example`);
 
-    const onlyUserName = await call(
+    const userNameOnly = await call(
       'POST',
       USERS,
       userBody('un', {
         identities: [
-          { signInType: 'userName', issuer: 'contoso.example', issuerAssignedId: 'UserOnly' },
+          { signInType: 'userName', issuer: 'contoso.example', issuerAssignedId: 'user-only' },
         ],
         mail: null,
       }),
     );
-    expect((onlyUserName.json() as { userPrincipalName: string }).userPrincipalName).toBe(
-      'UserOnly',
-    );
+    const un = userNameOnly.json() as { id: string; userPrincipalName: string };
+    expect(un.userPrincipalName).toBe(`${un.id}@contoso.example`);
 
     const explicit = await call(
       'POST',
@@ -191,6 +190,135 @@ describe('POST /users', () => {
     expect((none.json() as GraphError).error.message).toBe(
       GraphMessages.requiredValue('userPrincipalName'),
     );
+  });
+
+  it('G1: the domain falls back to <tenantId>.onmicrosoft.com without a tenant domain', async () => {
+    await ctx.close();
+    const base = ctx.config.directory!;
+    ctx = await bootWritesApp({
+      directory: { ...base, tenant: { ...base.tenant, domain: undefined } } as Config['directory'],
+    });
+    writer = await appOnlyToken(ctx.app);
+    const res = await call('POST', USERS, userBody('nodomain'));
+    const created = res.json() as { id: string; userPrincipalName: string };
+    expect(created.userPrincipalName).toBe(`${created.id}@${T}.onmicrosoft.com`);
+  });
+
+  it('G2: an identity is unique per (issuer, issuerAssignedId), case-insensitively', async () => {
+    const identity = (issuer: string, id: string) => [
+      { signInType: 'userName', issuer, issuerAssignedId: id },
+    ];
+    await create('pair', { identities: identity('contoso.example', 'Shared-Name'), mail: null });
+    const sameIssuerOtherCase = await call(
+      'POST',
+      USERS,
+      userBody('p2', { identities: identity('CONTOSO.example', 'shared-NAME'), mail: null }),
+    );
+    expect(sameIssuerOtherCase.statusCode).toBe(400);
+    expect((sameIssuerOtherCase.json() as GraphError).error.message).toBe(
+      GraphMessages.conflict('identities'),
+    );
+
+    const otherIssuer = await call(
+      'POST',
+      USERS,
+      userBody('p3', { identities: identity('other.example', 'Shared-Name'), mail: null }),
+    );
+    expect(otherIssuer.statusCode).toBe(201);
+    // The same pair twice in one body.
+    const twice = await call(
+      'POST',
+      USERS,
+      userBody('p4', {
+        identities: [...identity('a.example', 'twin'), ...identity('A.example', 'TWIN')],
+        mail: null,
+      }),
+    );
+    expect(twice.statusCode).toBe(400);
+  });
+
+  it('G2: the UPN is unique on its own, not against identity values', async () => {
+    await create('upnown', { userPrincipalName: 'Held@example.dev', identities: undefined });
+    const dupUpn = await call(
+      'POST',
+      USERS,
+      userBody('u2', { userPrincipalName: 'HELD@example.dev', identities: undefined }),
+    );
+    expect(dupUpn.statusCode).toBe(400);
+    expect((dupUpn.json() as GraphError).error.message).toBe(
+      GraphMessages.conflict('userPrincipalName'),
+    );
+
+    // An identity whose value equals another user's UPN is a different property: allowed.
+    const identityEqualsUpn = await call(
+      'POST',
+      USERS,
+      userBody('u3', {
+        identities: [
+          {
+            signInType: 'emailAddress',
+            issuer: 'contoso.example',
+            issuerAssignedId: 'held@example.dev',
+          },
+        ],
+        mail: null,
+      }),
+    );
+    expect(identityEqualsUpn.statusCode).toBe(201);
+    // And a UPN equal to another user's identity value is allowed too.
+    const upnEqualsIdentity = await call(
+      'POST',
+      USERS,
+      userBody('u4', { userPrincipalName: 'held@example.dev', identities: undefined, mail: null }),
+    );
+    expect(upnEqualsIdentity.statusCode).toBe(400);
+    const upnEqualsIdentity2 = await call(
+      'POST',
+      USERS,
+      userBody('u5', {
+        userPrincipalName: 'u3-unique@example.dev',
+        identities: undefined,
+        mail: null,
+      }),
+    );
+    expect(upnEqualsIdentity2.statusCode).toBe(201);
+  });
+
+  it('G3: validates userName characters and identity length limits', async () => {
+    let n = 0;
+    const withIdentity = (signInType: string, issuer: string, id: string) =>
+      call(
+        'POST',
+        USERS,
+        userBody('g3', {
+          identities: [{ signInType, issuer, issuerAssignedId: id }],
+          userPrincipalName: `g3-${n++}@example.dev`,
+          mail: null,
+        }),
+      );
+    for (const bad of [
+      '-leading',
+      '_leading',
+      'has space',
+      'dot.ted',
+      'caf\u00e9',
+      'a'.repeat(65),
+    ]) {
+      const res = await withIdentity('userName', 'contoso.example', bad);
+      expect(res.statusCode, bad).toBe(400);
+      expect((res.json() as GraphError).error.message).toBe(
+        GraphMessages.invalidValue('identities'),
+      );
+    }
+    for (const good of ['a', '1abc', 'a-b_c1', 'x'.repeat(64)]) {
+      expect((await withIdentity('userName', 'contoso.example', good)).statusCode, good).toBe(201);
+    }
+    const longEmail = `${'e'.repeat(60)}@example.dev`;
+    expect((await withIdentity('emailAddress', 'contoso.example', longEmail)).statusCode).toBe(400);
+    expect((await withIdentity('userName', 'i'.repeat(513), 'issuer-too-long')).statusCode).toBe(
+      400,
+    );
+    expect((await withIdentity('userName', 'i'.repeat(512), 'issuer-max')).statusCode).toBe(201);
   });
 
   it('honours accountEnabled and defaults it to true', async () => {
@@ -218,7 +346,7 @@ describe('POST /users', () => {
   });
 
   it('answers every conflict with the exact prefix and 400 Request_BadRequest', async () => {
-    await create('dup');
+    await create('dup', { userPrincipalName: 'dup@example.dev' });
     const conflicts: Record<string, unknown>[] = [
       // identity value held by another user
       userBody('other', {
@@ -247,10 +375,10 @@ describe('POST /users', () => {
           {
             signInType: 'emailAddress',
             issuer: 'contoso.example',
-            issuerAssignedId: 'twice@example.dev',
+            issuerAssignedId: 'TWICE@example.dev',
           },
           {
-            signInType: 'userName',
+            signInType: 'emailAddress',
             issuer: 'contoso.example',
             issuerAssignedId: 'TWICE@example.dev',
           },
@@ -268,7 +396,7 @@ describe('POST /users', () => {
   });
 
   it('names the property in the conflict message', async () => {
-    await create('named');
+    await create('named', { userPrincipalName: 'named@example.dev' });
     const byIdentity = await call('POST', USERS, userBody('named'));
     expect((byIdentity.json() as GraphError).error.message).toBe(
       GraphMessages.conflict('identities'),
@@ -482,9 +610,19 @@ describe('PATCH /users/{id}', () => {
       TermsAndPrivacyConsent: true,
       VisitCount: 3,
     });
-    const clear = await call('PATCH', `${USERS}/${user.id}`, { givenName: null, mail: null });
+    const clear = await call('PATCH', `${USERS}/${user.id}`, { givenName: null });
     expect(clear.statusCode).toBe(204);
-    expect(ctx.app.store.users.getById(user.id)).toMatchObject({ givenName: null, mail: null });
+    expect(ctx.app.store.users.getById(user.id)).toMatchObject({ givenName: null });
+  });
+
+  it('G5: mail cannot be cleared', async () => {
+    const user = await create('nomailnull');
+    for (const mail of [null, '']) {
+      const res = await call('PATCH', `${USERS}/${user.id}`, { mail });
+      expect(res.statusCode).toBe(400);
+      expect((res.json() as GraphError).error.message).toBe(GraphMessages.mailCannotBeNull);
+    }
+    expect(ctx.app.store.users.getById(user.id)?.mail).toBe('nomailnull@example.dev');
   });
 
   it('changes the password', async () => {
@@ -516,7 +654,7 @@ describe('PATCH /users/{id}', () => {
   });
 
   it('addresses the user by UPN, 404s for an unknown user, 400s for a bad body', async () => {
-    await create('byupn');
+    await create('byupn', { userPrincipalName: 'byupn@example.dev' });
     const res = await call('PATCH', `${USERS}/byupn@example.dev`, { displayName: 'By UPN' });
     expect(res.statusCode).toBe(204);
     expect(ctx.app.store.users.getByUpn('byupn@example.dev')?.displayName).toBe('By UPN');
@@ -557,7 +695,7 @@ describe('DELETE /users/{id} and deletedItems', () => {
   });
 
   it('deletes by UPN', async () => {
-    await create('upn-del');
+    await create('upn-del', { userPrincipalName: 'upn-del@example.dev' });
     const res = await call('DELETE', `${USERS}/upn-del@example.dev`);
     expect(res.statusCode).toBe(204);
   });
