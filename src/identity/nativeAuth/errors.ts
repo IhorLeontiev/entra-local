@@ -84,30 +84,32 @@ export function userNotFound(): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures
-export function invalidContinuation(): NativeErrorPreset {
+/**
+ * An unreadable, tampered or other-client continuation token. Entra answers `invalid_grant` at
+ * sign-in and `invalid_request` at sign-up `/continue` and every reset endpoint (R1).
+ */
+export function invalidContinuation(error: 'invalid_grant' | 'invalid_request'): NativeErrorPreset {
   return {
-    error: 'invalid_grant',
-    errorCodes: [50013],
-    description: 'AADSTS50013: The continuation token is invalid.',
+    error,
+    errorCodes: [55200],
+    description: 'AADSTS55200: The continuation_token is invalid.',
   };
 }
 
-// provisional: replace from golden fixtures
 export function expiredContinuation(): NativeErrorPreset {
   return {
     error: 'expired_token',
-    errorCodes: [70020],
-    description: 'AADSTS70020: The continuation token has expired.',
+    errorCodes: [552003],
+    description: 'AADSTS552003: The continuation_token is expired.',
   };
 }
 
-// provisional: replace from golden fixtures
+// provisional: replace from golden fixtures (error code and text)
 export function wrongStep(): NativeErrorPreset {
   return {
-    error: 'invalid_grant',
+    error: 'invalid_request',
     errorCodes: [90100],
-    description: 'AADSTS90100: The continuation token was not issued for this grant type.',
+    description: 'AADSTS90100: The continuation_token provided is not valid for this endpoint.',
   };
 }
 
@@ -264,7 +266,7 @@ export function passwordPolicyError(reason: PasswordPolicyReason): NativeErrorPr
 // provisional: replace from golden fixtures (error code and text)
 export function unsupportedGrant(grantType: string): NativeErrorPreset {
   return {
-    error: 'unsupported_grant_type',
+    error: 'invalid_grant',
     errorCodes: [70003],
     description: `The grant_type '${grantType}' is not supported.`,
   };
