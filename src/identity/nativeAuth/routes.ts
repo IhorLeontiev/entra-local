@@ -11,6 +11,13 @@ import {
   oobGrant,
   passwordGrant,
 } from './signIn.js';
+import {
+  handleResetChallenge,
+  handleResetContinue,
+  handleResetPoll,
+  handleResetStart,
+  handleResetSubmit,
+} from './resetPassword.js';
 import { handleSignUpChallenge, handleSignUpContinue, handleSignUpStart } from './signUp.js';
 
 type NativeHandler = (
@@ -26,6 +33,11 @@ const ROUTES: readonly (readonly [path: string, handler: NativeHandler])[] = [
   [NATIVE_AUTH_ENDPOINTS.signUpStart, handleSignUpStart],
   [NATIVE_AUTH_ENDPOINTS.signUpChallenge, handleSignUpChallenge],
   [NATIVE_AUTH_ENDPOINTS.signUpContinue, handleSignUpContinue],
+  [NATIVE_AUTH_ENDPOINTS.resetStart, handleResetStart],
+  [NATIVE_AUTH_ENDPOINTS.resetChallenge, handleResetChallenge],
+  [NATIVE_AUTH_ENDPOINTS.resetContinue, handleResetContinue],
+  [NATIVE_AUTH_ENDPOINTS.resetSubmit, handleResetSubmit],
+  [NATIVE_AUTH_ENDPOINTS.resetPoll, handleResetPoll],
 ];
 
 /**
