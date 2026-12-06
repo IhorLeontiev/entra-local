@@ -37,6 +37,51 @@ if (settings["OtpCalloutUrl"] is { Length: > 0 } calloutUrl && settings["OtpCall
         entra.WithContainerRuntimeArgs("--add-host=host.docker.internal:host-gateway");
 }
 
+// A container OTP receiver in the same app model: exercises the EndpointReference overload end to end, without
+// depending on the emulator container reaching the host. It answers POST /cb and lists what it got on GET /requests.
+if (settings["OtpReceiverImage"] is { Length: > 0 } receiverImage
+    && settings["OtpReceiverPort"] is { Length: > 0 } receiverPort
+    && settings["OtpCalloutResource"] is { Length: > 0 } receiverResource)
+{
+    // The image's own entrypoint (for example the emulator image's) is replaced by node running an inline script.
+    var receiver = builder.AddContainer("otp-receiver", receiverImage)
+        .WithEntrypoint("node")
+        .WithArgs("-e", ReceiverScript.Source)
+        .WithHttpEndpoint(port: int.Parse(receiverPort), targetPort: ReceiverScript.Port, name: "http", isProxied: false);
+    entra.WaitFor(receiver)
+        .WithOtpSendCallout(receiver.GetEndpoint("http"), "/cb", receiverResource, maxRetries: 0);
+}
+
 builder.Build().Run();
 
 public partial class Program;
+
+internal static class ReceiverScript
+{
+    public const int Port = 3000;
+
+    public const string Source = """
+        const http = require('http');
+        const requests = [];
+        const reply = JSON.stringify({ data: {
+          '@odata.type': 'microsoft.graph.OnOtpSendResponseData',
+          actions: [{ '@odata.type': 'microsoft.graph.OtpSend.continueWithDefaultBehavior' }] } });
+        http.createServer((req, res) => {
+          if (req.method === 'POST' && req.url === '/cb') {
+            let body = '';
+            req.on('data', (chunk) => { body += chunk; });
+            req.on('end', () => {
+              requests.push({ authorization: req.headers.authorization ?? null, body });
+              res.setHeader('content-type', 'application/json');
+              res.end(reply);
+            });
+          } else if (req.method === 'GET' && req.url === '/requests') {
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify(requests));
+          } else {
+            res.statusCode = 404;
+            res.end();
+          }
+        }).listen(3000, '0.0.0.0');
+        """;
+}
