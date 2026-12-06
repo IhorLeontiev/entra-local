@@ -179,7 +179,7 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
     }
 
     /// <summary>Posts a form to a native sign-up step, asserts success and returns the JSON body and its text.</summary>
-    private static async Task<(JsonElement Body, string Text)> PostSignUpAsync(
+    internal static async Task<(JsonElement Body, string Text)> PostSignUpAsync(
         HttpClient http, string step, Dictionary<string, string> form)
     {
         using var response = await http.PostAsync($"/{CiamFixture.TenantId}/signup/v1.0/{step}", new FormUrlEncodedContent(form));
