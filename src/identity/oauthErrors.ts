@@ -24,6 +24,10 @@ export type OAuthErrorCode =
   | 'server_error'
   // External ID native authentication: unknown sign-in name (AADSTS50034).
   | 'user_not_found'
+  // External ID native authentication sign-up.
+  | 'credential_required'
+  | 'attributes_required'
+  | 'user_already_exists'
   // RFC 8628 device-code polling codes (#15).
   | 'authorization_pending'
   | 'access_denied'
@@ -39,6 +43,9 @@ const DEFAULT_STATUS: Record<OAuthErrorCode, number> = {
   invalid_scope: 400,
   server_error: 500,
   user_not_found: 400,
+  credential_required: 400,
+  attributes_required: 400,
+  user_already_exists: 400,
   authorization_pending: 400,
   access_denied: 400,
   expired_token: 400,
@@ -54,6 +61,12 @@ const DEFAULT_AADSTS: Record<OAuthErrorCode, number> = {
   invalid_scope: 70011,
   server_error: 90099,
   user_not_found: 50034,
+  // provisional: replace from golden fixtures
+  credential_required: 55103,
+  // provisional: replace from golden fixtures
+  attributes_required: 55106,
+  // provisional: replace from golden fixtures
+  user_already_exists: 1003037,
   authorization_pending: 70016,
   access_denied: 65004,
   expired_token: 70020,
@@ -82,6 +95,12 @@ export interface OAuthErrorOptions {
   suberror?: string;
   /** Correlation id to echo (from the request); a fresh uuid is generated when omitted. */
   correlationId?: string;
+  /**
+   * Additional top-level body fields (native authentication: `continuation_token`,
+   * `required_attributes`, …). Internal: spread last and only when set, so it must not carry a
+   * standard key.
+   */
+  extra?: Readonly<Record<string, unknown>>;
 }
 
 /** Build the AADSTS-style error body (without sending it). */
@@ -95,6 +114,7 @@ export function buildOAuthError(options: OAuthErrorOptions): OAuthErrorResponse 
     timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     trace_id: randomUUID(),
     correlation_id: options.correlationId ?? randomUUID(),
+    ...options.extra,
   };
 }
 

@@ -17,6 +17,15 @@ describe('isReservedApiPath', () => {
     expect(isReservedApiPath('/anything/discovery/v2.0/keys')).toBe(true);
   });
 
+  it('treats the native sign-up and password-reset surfaces as API', () => {
+    expect(isReservedApiPath('/t/signup/v1.0/start')).toBe(true);
+    expect(isReservedApiPath('/t/resetpassword/v1.0/poll_completion')).toBe(true);
+    expect(isReservedApiPath('/t/signup/x')).toBe(true);
+    expect(isReservedApiPath('/t/resetpassword')).toBe(true);
+    expect(isReservedApiPath('/signup')).toBe(false);
+    expect(isReservedApiPath('/t/signups')).toBe(false);
+  });
+
   it('treats SPA routes as non-API', () => {
     expect(isReservedApiPath('/')).toBe(false);
     expect(isReservedApiPath('/some/portal/route')).toBe(false);

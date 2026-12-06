@@ -158,7 +158,9 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
   declared custom attribute. **All listed attributes are required** (a required boolean must be `true`); the
   e-mail address is implicit. Applications must be declared in `apps`, and an app is in at most one flow.
   Flows are read from the loaded file at runtime (there are no tables); they are used by native
-  authentication and the shared create-user-from-flow helper (`src/identity/userFlows.ts`).
+  [sign-up](native-auth.md#sign-up) and the shared create-user-from-flow helper
+  (`src/identity/userFlows.ts`). Native sign-up names custom attributes by their wire name, and an app that
+  is in no flow collects `givenName` and `surname`.
 - **`users[].identities`** are sign-in identities (`emailAddress` or `userName`). `(issuer, issuerAssignedId)` is
   unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password forms (sign-in
   and device-code approval) accept the user principal name (case-insensitive; the exact-case match wins) **or**

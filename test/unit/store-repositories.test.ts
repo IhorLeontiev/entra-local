@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { sha256 } from '../../src/store/hashing.js';
+import { hashPassword, sha256 } from '../../src/store/hashing.js';
 import { TEST_TENANT_ID } from '../helpers/constants.js';
 import { buildTestStore, FIXED_NOW, type TestStore } from '../helpers/buildTestStore.js';
 
@@ -51,6 +51,24 @@ describe('users repository CRUD (criterion 4 + 5)', () => {
     expect(users.delete(created.id)).toBe(true);
     expect(users.getById(created.id)).toBeUndefined();
     expect(users.delete(created.id)).toBe(false);
+  });
+
+  it('stores a pre-computed passwordHash as is, and it wins over password', () => {
+    const { users } = ctx.store;
+    const hash = hashPassword('Correct-Horse-1');
+    const created = users.create({
+      tenantId: TEST_TENANT_ID,
+      userPrincipalName: 'dave@entralocal.dev',
+      displayName: 'Dave',
+      password: 'ignored-plaintext',
+      passwordHash: hash,
+    });
+    const row = ctx.db
+      .prepare('SELECT password_hash FROM users WHERE id = ?')
+      .get(created.id) as Record<string, unknown>;
+    expect(row.password_hash).toBe(hash);
+    expect(users.verifyPassword(created.id, 'Correct-Horse-1')).toBe(true);
+    expect(users.verifyPassword(created.id, 'ignored-plaintext')).toBe(false);
   });
 });
 

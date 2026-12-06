@@ -1,0 +1,172 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { User, UserIdentity } from '../../store/types.js';
+import { field, type Body } from '../clientAuth.js';
+import { primaryLanguageTag, type OtpRequestType } from '../codeDelivery.js';
+import { generateCode } from '../selfService.js';
+import { correlationId } from '../token.js';
+import type { NativeAuthContext } from './context.js';
+import type { ContinuationState } from './continuationToken.js';
+import {
+  codeSendFailed,
+  expiredContinuation,
+  invalidContinuation,
+  missingParam,
+  missingRedirect,
+  sendNativeError,
+  type NativeErrorPreset,
+} from './errors.js';
+
+/** Pieces shared by the native sign-in, sign-up and password-reset handlers. */
+
+// provisional: replace from golden fixtures
+export const NATIVE_CODE_LENGTH = 8;
+// provisional: replace from golden fixtures
+export const RESEND_INTERVAL_SECONDS = 300;
+
+export type ChallengeType = 'password' | 'oob' | 'redirect';
+
+const KNOWN_CHALLENGE_TYPES: readonly string[] = ['password', 'oob', 'redirect'];
+
+/** The challenge types a client offers (whitespace separated); unknown values are ignored. */
+export function parseChallengeTypes(raw: string): Set<string> {
+  return new Set(raw.split(/\s+/).filter((t) => KNOWN_CHALLENGE_TYPES.includes(t)));
+}
+
+/** Where a one-time code is sent: `mail`, else an e-mail sign-in identity, else a UPN with `@`. */
+export function deliveryAddress(user: User, identities: UserIdentity[]): string | null {
+  if (user.mail) return user.mail;
+  const identity = identities.find((i) => i.signInType === 'emailAddress' && i.issuerAssignedId);
+  if (identity) return identity.issuerAssignedId;
+  return user.userPrincipalName.includes('@') ? user.userPrincipalName : null;
+}
+
+/** `alice@contoso.com` → `a***e@contoso.com`; a local part of up to 2 characters → `a***@…`. */
+// provisional: replace from golden fixtures (the domain is kept)
+export function maskEmailLabel(email: string): string {
+  const at = email.lastIndexOf('@');
+  const local = at === -1 ? email : email.slice(0, at);
+  const domain = at === -1 ? '' : email.slice(at);
+  const masked =
+    local.length <= 2 ? `${local.slice(0, 1)}***` : `${local[0]}***${local[local.length - 1]}`;
+  return `${masked}${domain}`;
+}
+
+export function fail(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  preset: NativeErrorPreset,
+): void {
+  sendNativeError(reply, preset, correlationId(request));
+}
+
+export function sendJson(reply: FastifyReply, body: unknown): void {
+  void reply
+    .code(200)
+    .header('cache-control', 'no-store')
+    .header('pragma', 'no-cache')
+    .type('application/json')
+    .send(body);
+}
+
+/** The answer that sends the client to the browser-based flow. */
+export function sendRedirect(reply: FastifyReply): void {
+  sendJson(reply, { challenge_type: 'redirect' });
+}
+
+export function bodyOf(request: FastifyRequest): Body {
+  return (request.body ?? {}) as Body;
+}
+
+/**
+ * The request's `challenge_type` list, or send the matching error: the list is required and must
+ * include `redirect`.
+ */
+export function readOfferedChallengeTypes(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  body: Body,
+): Set<string> | undefined {
+  const challengeTypes = field(body, 'challenge_type');
+  if (!challengeTypes) {
+    fail(request, reply, missingParam('challenge_type'));
+    return undefined;
+  }
+  const offered = parseChallengeTypes(challengeTypes);
+  if (!offered.has('redirect')) {
+    fail(request, reply, missingRedirect());
+    return undefined;
+  }
+  return offered;
+}
+
+/** Open the request's continuation token for `clientId`, or send the matching error. */
+export function openToken(
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  body: Body,
+  clientId: string,
+): ContinuationState | undefined {
+  const token = field(body, 'continuation_token');
+  if (!token) {
+    fail(request, reply, missingParam('continuation_token'));
+    return undefined;
+  }
+  const opened = ctx.tokens.open(token, clientId);
+  if (!opened.ok) {
+    fail(
+      request,
+      reply,
+      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(),
+    );
+    return undefined;
+  }
+  return opened.state;
+}
+
+/** The user a request names: sign-in name (UPN or identity), then e-mail. */
+export function findUserByName(ctx: NativeAuthContext, name: string): User | undefined {
+  return ctx.store.users.findBySignInName(name) ?? ctx.store.users.findByEmail(name);
+}
+
+/**
+ * Generate a one-time code and deliver it to `to`. Returns the code, or sends `codeSendFailed` and
+ * returns `undefined` when it was not delivered.
+ */
+export async function sendOobCode(
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  opts: { requestType: OtpRequestType; to: string; clientId: string },
+): Promise<string | undefined> {
+  const code = generateCode(NATIVE_CODE_LENGTH);
+  const locale = primaryLanguageTag(request.headers['accept-language']);
+  const delivery = await ctx.codeDelivery.deliverCode({
+    requestType: opts.requestType,
+    channel: 'email',
+    to: opts.to,
+    code,
+    clientId: opts.clientId,
+    surface: 'native',
+    ...(locale !== undefined ? { locale } : {}),
+    correlationId: correlationId(request),
+  });
+  if (!delivery.delivered) {
+    fail(request, reply, codeSendFailed());
+    return undefined;
+  }
+  return code;
+}
+
+/** The `/challenge` answer that asks the client for the one-time code sent to `address`. */
+export function oobChallengeBody(token: string, address: string): Record<string, unknown> {
+  return {
+    continuation_token: token,
+    challenge_type: 'oob',
+    binding_method: 'prompt',
+    challenge_target_label: maskEmailLabel(address),
+    challenge_channel: 'email',
+    code_length: NATIVE_CODE_LENGTH,
+    interval: RESEND_INTERVAL_SECONDS,
+  };
+}

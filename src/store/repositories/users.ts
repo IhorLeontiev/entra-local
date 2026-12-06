@@ -199,7 +199,8 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
     create(input) {
       const id = input.id ?? randomUUID();
       const passwordHash =
-        input.password != null && input.password !== '' ? hashPassword(input.password) : null;
+        input.passwordHash ??
+        (input.password != null && input.password !== '' ? hashPassword(input.password) : null);
       insertStmt.run(
         id,
         input.tenantId,

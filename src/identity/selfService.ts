@@ -87,9 +87,24 @@ export function checkCode(
   return hashCode(state.flow, state.email, submitted.trim()) === state.codeHash ? 'ok' : 'wrong';
 }
 
+/** A password-policy violation; the only rule is the minimum length. */
+export type PasswordProblem = 'password_too_short';
+
+/** The rule `password` breaks, or `null` when it satisfies the policy (shared by hosted and native). */
+export function passwordPolicyProblem(password: string): PasswordProblem | null {
+  return password.length < MIN_PASSWORD_LENGTH ? 'password_too_short' : null;
+}
+
+/** Whether password reset is offered: it needs password mode (`REQUIRE_PASSWORD`) and `PASSWORD_RESET`. */
+export function isPasswordResetEnabled(
+  config: Pick<Config, 'requirePassword' | 'passwordReset'>,
+): boolean {
+  return config.requirePassword && config.passwordReset;
+}
+
 /** Password policy for the password-mode sign-up. Returns an error message, or `null` when valid. */
 export function validatePassword(password: string, confirm: string): string | null {
-  if (password.length < MIN_PASSWORD_LENGTH) {
+  if (passwordPolicyProblem(password) !== null) {
     return `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
   }
   if (password !== confirm) return 'The passwords do not match.';
