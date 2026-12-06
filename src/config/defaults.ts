@@ -22,6 +22,7 @@ export const DEFAULTS = {
   passwordReset: false,
   logoutRedirect: false,
   nativeAuth: false,
+  graphWrites: false,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,
