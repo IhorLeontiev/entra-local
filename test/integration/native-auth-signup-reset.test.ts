@@ -1005,7 +1005,7 @@ describe('sign-up: code sender and locale', () => {
     };
     await startApp({}, { codeSender: failing });
     const started = await suStart(NEW_EMAIL);
-    expectError(await suChallenge(tokenOf(started)), 'server_error', [90099]);
+    expectError(await suChallenge(tokenOf(started)), 'server_error', [1100001]);
   });
 
   it('passes signUp, the surface and the Accept-Language primary tag to the sender', async () => {
@@ -1356,7 +1356,7 @@ describe('password reset: start, gating and errors', () => {
     };
     await startApp({}, { codeSender: failing });
     const started = await rpStart(ADA);
-    expectError(await rpChallenge(tokenOf(started)), 'server_error', [90099]);
+    expectError(await rpChallenge(tokenOf(started)), 'server_error', [1100001]);
   });
 
   it('passes passwordReset, the surface and the Accept-Language primary tag to the sender', async () => {
