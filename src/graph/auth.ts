@@ -44,5 +44,6 @@ export async function authenticateGraph(
 export function canWriteUsers(claims: Pick<AccessTokenClaims, 'oid' | 'scp'>): boolean {
   if (claims.oid == null || claims.oid === '') return true;
   const granted = (claims.scp ?? '').split(' ').filter((s) => s !== '');
-  return granted.some((s) => DELEGATED_WRITE_SCOPES.includes(s));
+  const allowed = DELEGATED_WRITE_SCOPES.map((s) => s.toLowerCase());
+  return granted.some((s) => allowed.includes(s.toLowerCase()));
 }

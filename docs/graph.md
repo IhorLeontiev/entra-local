@@ -54,6 +54,9 @@ client credentials).
 - A **delegated** token needs `User.ReadWrite.All`, `Directory.ReadWrite.All` or
   `Directory.AccessAsUser.All` in `scp`, otherwise `403 Authorization_RequestDenied`. Every signed-in user
   gets a Graph-audience token by default, so without this rule any end user could write.
+- **This is not a security boundary.** The scope rule only stops the default tokens users get when they
+  sign in. Apps are auto-consented, so any public client can ask for `User.ReadWrite.All` and receive a
+  token that may write. Treat `GRAPH_WRITES` as development-only for that reason.
 - Other failures: `401 InvalidAuthenticationToken` (missing, invalid or wrong audience).
 
 ## .NET Graph SDK
@@ -120,7 +123,8 @@ undeclared name is a `400`. On PATCH `null` removes the value; other values are 
 `POST /v1.0/$batch` with `{"requests":[{"id","method","url","headers"?,"body"?,"dependsOn"?}]}`:
 
 - 1 to 20 requests, ids unique case-insensitively (a duplicate fails the batch with `400`).
-- `url` is relative (`/users`), without `/v1.0/`, dot segments or a nested `$batch`.
+- `url` is relative (`/users`), without `/v1.0/`, dot segments or a nested `$batch`; backslashes and
+  control characters are rejected.
 - `dependsOn` may name any id of the batch (earlier or later); unknown ids and cycles fail the batch with
   `400`. Requests run one after another in dependency order; a request whose dependency failed answers
   `424`. Responses come back in request order.
@@ -138,7 +142,12 @@ echoes the request header of the same name. Read errors carry `innerError` too.
 - Delete is a **hard delete**: the user's sign-in names are free at once; there is no restore and no
   `GET /directory/deletedItems`. Seed (directory file) users come back on restart.
 - The password rule is length only (at least 8 characters).
-- Access tokens already issued stay valid after `revokeSignInSessions` until they expire.
+- Access tokens already issued stay valid after `revokeSignInSessions` until they expire, and stateless
+  native-auth continuation tokens are not revoked (refresh tokens, SSO sessions and outstanding
+  authorization and device codes are).
+- Sign-in by name resolves the UPN first, then the oldest identity of any issuer. An identity you create
+  with the same value as another user's UPN (or the same value under two issuers) is accepted, as in
+  Entra, but it cannot be used to sign in as its owner.
 - Batches run sequentially. Some error texts and the exact `POST /users` response shape are guesses
   (marked in the [spec](../specs/2026-12-05_34-graph-user-writes.md)).
 - Permissions are not enforced per operation beyond the rules above; in a real tenant permanently

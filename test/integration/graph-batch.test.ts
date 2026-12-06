@@ -328,6 +328,24 @@ describe('step URLs', () => {
   });
 });
 
+describe('step URL parser tricks (M1)', () => {
+  it('cannot escape /graph/v1.0 or nest a batch with backslashes or control characters', async () => {
+    const urls = [
+      '/users\\..\\..\\..\\admin/apps',
+      '/users\\..\\$batch',
+      '/.\t./admin/apps',
+      '/users/..\r\n/admin/apps',
+      '/users\n/../../admin/apps',
+      '/users/%2e%2e/%2e%2e/admin/apps',
+    ];
+    const r = await batch(urls.map((url, i) => ({ id: String(i), method: 'GET', url })));
+    expect(r.status).toBe(200);
+    for (const x of r.responses) expect(x.status, x.id).toBe(400);
+    // Nothing reached the admin API or a nested batch: no response is a 200 or a nested envelope.
+    for (const x of r.responses) expect(x.body?.responses).toBeUndefined();
+  });
+});
+
 describe('hosts', () => {
   it('/v1.0/$batch on the compat host and /graph/v1.0/$batch answer alike', async () => {
     for (const url of ['/v1.0/$batch', '/graph/v1.0/$batch']) {
