@@ -100,10 +100,10 @@ describe('parseUserCreate', () => {
     ],
   };
 
-  it('derives the UPN, lower-cases the e-mail identity and keeps the issuer verbatim', () => {
+  it('leaves the UPN unset (generated at creation), lower-cases the e-mail identity, keeps the issuer', () => {
     const r = parseUserCreate(config, base);
     if (!r.ok) throw new Error('unexpected failure');
-    expect(r.value.userPrincipalName).toBe('sam@example.dev');
+    expect(r.value.userPrincipalName).toBeUndefined();
     expect(r.value.identities).toEqual([
       {
         signInType: 'emailAddress',
@@ -115,17 +115,33 @@ describe('parseUserCreate', () => {
     expect(r.value).toMatchObject({ accountEnabled: true, password: null, mail: null });
   });
 
-  it('falls back to the first userName identity and prefers a given UPN', () => {
-    const userName = parseUserCreate(config, {
-      displayName: 'S',
-      identities: [base.identities[1]],
-    });
-    expect(userName.ok && userName.value.userPrincipalName).toBe('Sam');
+  it('keeps a given UPN and requires a UPN or an identity', () => {
     const given = parseUserCreate(config, { ...base, userPrincipalName: 'Given@Example.dev' });
     expect(given.ok && given.value.userPrincipalName).toBe('Given@Example.dev');
+    const onlyUpn = parseUserCreate(config, {
+      displayName: 'S',
+      userPrincipalName: 'a@example.dev',
+    });
+    expect(onlyUpn.ok).toBe(true);
     expect(failureOf(parseUserCreate(config, { displayName: 'S' }))).toBe(
       GraphMessages.requiredValue('userPrincipalName'),
     );
+  });
+
+  it('G3: userName and length rules', () => {
+    const id = (signInType: string, issuer: string, issuerAssignedId: string) =>
+      parseUserCreate(config, {
+        displayName: 'S',
+        identities: [{ signInType, issuer, issuerAssignedId }],
+      });
+    for (const bad of ['-a', '_a', 'a b', 'a.b', 'a'.repeat(65)]) {
+      expect(id('userName', 'x', bad).ok, bad).toBe(false);
+    }
+    for (const good of ['a', '9z', 'a-b_c', 'a'.repeat(64)])
+      expect(id('userName', 'x', good).ok, good).toBe(true);
+    expect(id('userName', 'i'.repeat(512), 'a').ok).toBe(true);
+    expect(id('userName', 'i'.repeat(513), 'a').ok).toBe(false);
+    expect(id('emailAddress', 'x', `${'e'.repeat(60)}@example.dev`).ok).toBe(false);
   });
 
   it('turns an empty mail into null and drops null extensions', () => {
@@ -167,7 +183,7 @@ describe('parseUserPatch', () => {
     const r = parseUserPatch(config, {
       accountEnabled: false,
       displayName: 'N',
-      mail: '',
+      mail: 'new@example.dev',
       givenName: null,
       jobTitle: 'ignored',
       [`${P}Login`]: null,
@@ -178,12 +194,17 @@ describe('parseUserPatch', () => {
       value: {
         accountEnabled: false,
         displayName: 'N',
-        mail: null,
+        mail: 'new@example.dev',
         givenName: null,
         extensions: { Login: null, Count: 3 },
       },
     });
     expect(parseUserPatch(config, {})).toEqual({ ok: true, value: { extensions: {} } });
+  });
+
+  it('G5: rejects clearing mail', () => {
+    expect(failureOf(parseUserPatch(config, { mail: null }))).toBe(GraphMessages.mailCannotBeNull);
+    expect(failureOf(parseUserPatch(config, { mail: '' }))).toBe(GraphMessages.mailCannotBeNull);
   });
 
   it('rejects wrong types, a cleared displayName and non-objects', () => {

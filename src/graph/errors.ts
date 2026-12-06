@@ -40,8 +40,13 @@ export const GraphMessages = {
   requiredValue: (key: string): string =>
     `A value is required for property '${key}' of resource 'User'.`,
   // P
+  mailCannotBeNull: "Property 'mail' cannot be null or empty.",
+  // P
   emptyPayload: 'Empty Payload. JSON content expected.',
   insufficientPrivileges: 'Insufficient privileges to complete the operation.',
+  // P
+  batchContentType:
+    "A 'Content-Type: application/json' header is required for a request with a body.",
   // P
   invalidBatch: 'Invalid batch payload format.',
   // P
@@ -52,7 +57,7 @@ export const GraphMessages = {
     "entra-local: the request URL contains '/v1.0/'. Set the Graph SDK base URL to <origin>/v1.0 (the SDK drops the first 5 characters of the path).",
 } as const;
 
-/** `YYYY-MM-DDTHH:mm:ss` in UTC (P: parses as a `DateTimeOffset` in Kiota). */
+/** `YYYY-MM-DDTHH:mm:ss` in UTC (matches Entra; parses as a `DateTimeOffset` in Kiota). */
 function graphDate(now: Date): string {
   return now.toISOString().slice(0, 19);
 }
