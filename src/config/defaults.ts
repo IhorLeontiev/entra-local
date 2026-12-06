@@ -23,6 +23,8 @@ export const DEFAULTS = {
   logoutRedirect: false,
   nativeAuth: false,
   graphWrites: false,
+  otpSendCalloutTimeoutMs: 2000,
+  otpSendCalloutMaxRetries: 1,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,

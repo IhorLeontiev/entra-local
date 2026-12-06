@@ -48,6 +48,9 @@ the same protocols, so your MSAL-based app works against it with only configurat
   sign-in (`initiate` / `challenge`, `password` / `oob` grants), sign-up and password reset (with
   `SELF_SERVICE_SIGNUP` / `PASSWORD_RESET`) and the `continuation_token` grant; codes appear in the log and
   at `/admin/api/outbox`; see [docs/native-auth.md](docs/native-auth.md).
+- 📨 **OnOtpSend callout (opt-in, dev only)** — `OTP_SEND_CALLOUT_URL` posts every e-mail one-time code to your
+  REST endpoint like Entra External ID's custom authentication extension (signed token, documented payload,
+  retries); a failed call issues no code; see [docs/otp-send-callout.md](docs/otp-send-callout.md).
 - ✏️ **Graph user writes (opt-in, dev only)** — `GRAPH_WRITES=true` adds `POST`/`PATCH`/`DELETE` on users,
   `revokeSignInSessions`, permanent delete from the deleted items and JSON batching (`$batch`), so a service
   that provisions External ID users with the Graph SDK runs locally; see [docs/graph.md](docs/graph.md).
@@ -447,6 +450,10 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 |---|---|---|---|
 | `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs — or any app's, when no client is identified — http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
 | `GRAPH_WRITES` | `graphWrites` | `false` | **Dev only.** When `true`, serves Graph user writes (`POST`/`PATCH`/`DELETE` users, `revokeSignInSessions`, `DELETE /directory/deletedItems/{id}`) and `POST /v1.0/$batch`, and the compat host answers `/v1.0/*` as Graph (not the portal SPA). Needs an app-only token, or a delegated one with `User.ReadWrite.All`. See [Microsoft Graph](docs/graph.md). |
+| `OTP_SEND_CALLOUT_URL` | `otpSendCallout.url` | unset (off) | **Dev only.** When set, every e-mail one-time code is posted to this endpoint as Entra External ID's OnOtpSend custom authentication extension does, and a failed call issues no code. Needs `OTP_SEND_CALLOUT_RESOURCE`. See [OnOtpSend callout](docs/otp-send-callout.md). |
+| `OTP_SEND_CALLOUT_RESOURCE` | `otpSendCallout.resource` | unset | App id (GUID) or app id URI of the receiver's app registration (the token audience); required with the URL. |
+| `OTP_SEND_CALLOUT_TIMEOUT_MS` | `otpSendCallout.timeoutMs` | `2000` | Per-attempt timeout of the callout, 200-2000. |
+| `OTP_SEND_CALLOUT_MAX_RETRIES` | `otpSendCallout.maxRetries` | `1` | Retries after a timeout, connection error or 5xx, 0-1. |
 | `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication API: sign-in (`/initiate`, `/challenge`), sign-up and password reset (under `/signup/v1.0` and `/resetpassword/v1.0`; they also need `SELF_SERVICE_SIGNUP`, and `PASSWORD_RESET` with `REQUIRE_PASSWORD`), and the `password`, `oob` and `continuation_token` grants on `/token`; codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),

@@ -71,6 +71,10 @@ Verification codes also go to the in-memory outbox: `GET /admin/api/outbox?to=<e
 (newest first, last 100, hosted flows record `surface: "hosted"` with `requestType` `signUp` or
 `passwordReset`), which is easier than scraping the page in tests. See [native authentication](native-auth.md#reading-codes).
 
+With [`OTP_SEND_CALLOUT_URL`](otp-send-callout.md) set, each code is first posted to your endpoint; the
+page shows the code (and the outbox records it) only when that call succeeds, otherwise the user sees the
+error page "We could not send the verification code. Please try again.".
+
 Spec: [`specs/2026-12-05_30-self-service-signup.md`](../specs/2026-12-05_30-self-service-signup.md).
 
 ## Password reset

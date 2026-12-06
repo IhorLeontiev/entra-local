@@ -89,6 +89,14 @@ export const RawConfigSchema = z
     graphWrites: zBool,
     seedOnStart: zBool.optional(),
     seedFile: z.string().min(1).optional(),
+    otpSendCalloutUrl: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), 'must be an http: or https: URL')
+      .optional(),
+    otpSendCalloutResource: z.string().min(1).optional(),
+    otpSendCalloutTimeoutMs: zInt(200, 2000),
+    otpSendCalloutMaxRetries: zInt(0, 1),
     tokenLifetimeAuthCode: zInt(1),
     tokenLifetimeId: zInt(1),
     tokenLifetimeAccess: zInt(1),
@@ -102,6 +110,13 @@ export const RawConfigSchema = z
     nodeEnv: z.enum(NODE_ENVS),
   })
   .superRefine((v, ctx) => {
+    if (v.otpSendCalloutUrl !== undefined && v.otpSendCalloutResource === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['otpSendCalloutResource'],
+        message: 'required when OTP_SEND_CALLOUT_URL is set (app id or app id URI of the receiver)',
+      });
+    }
     const hasCert = v.tlsCertPath !== undefined;
     const hasKey = v.tlsKeyPath !== undefined;
     if (hasCert !== hasKey) {
@@ -169,6 +184,14 @@ export interface Config {
   readonly seedFile?: string;
   /** The validated, normalized directory file (present iff `seedFile` is set). */
   readonly directory?: ResolvedDirectory;
+  /** OnOtpSend custom authentication extension callout; present iff `OTP_SEND_CALLOUT_URL` is set. */
+  readonly otpSendCallout?: {
+    readonly url: string;
+    /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
+    readonly resource: string;
+    readonly timeoutMs: number;
+    readonly maxRetries: number;
+  };
   readonly tokenLifetimes: {
     readonly authCode: number;
     readonly idToken: number;
@@ -231,6 +254,16 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
     ...(raw.seedFile !== undefined ? { seedFile: raw.seedFile } : {}),
     ...(directory !== undefined ? { directory } : {}),
+    ...(raw.otpSendCalloutUrl !== undefined && raw.otpSendCalloutResource !== undefined
+      ? {
+          otpSendCallout: Object.freeze({
+            url: raw.otpSendCalloutUrl,
+            resource: raw.otpSendCalloutResource,
+            timeoutMs: raw.otpSendCalloutTimeoutMs,
+            maxRetries: raw.otpSendCalloutMaxRetries,
+          }),
+        }
+      : {}),
     tokenLifetimes: Object.freeze({
       authCode: raw.tokenLifetimeAuthCode,
       idToken: raw.tokenLifetimeId,

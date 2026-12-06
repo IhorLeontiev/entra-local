@@ -155,12 +155,19 @@ export function invalidScope(): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures
-export function codeSendFailed(): NativeErrorPreset {
+/**
+ * The code could not be sent. Entra answered `server_error` / AADSTS1100001 with the inner
+ * custom-extension code when the OnOtpSend receiver failed (seen from a real tenant's receiver
+ * failure); `extensionErrorCode` is that inner code (1003xxx) when known.
+ */
+// provisional: replace from golden fixtures (HTTP status and text)
+export function codeSendFailed(extensionErrorCode?: number): NativeErrorPreset {
   return {
     error: 'server_error',
-    errorCodes: [90099],
-    description: 'We could not send the verification code. Please try again.',
+    errorCodes: [1100001],
+    description:
+      'AADSTS1100001: Non-retryable error has occurred.' +
+      (extensionErrorCode !== undefined ? ` Custom extension error ${extensionErrorCode}.` : ''),
   };
 }
 

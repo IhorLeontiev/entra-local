@@ -11,7 +11,12 @@ import {
   type RedeemAuthCodeResult,
 } from './authCode.js';
 import type { AccessTokenClaims, IdTokenClaims } from './claims.js';
-import { buildDelegatedAccessClaims, buildIdTokenClaims, pairwiseSub } from './claims.js';
+import {
+  buildCustomExtensionAccessClaims,
+  buildDelegatedAccessClaims,
+  buildIdTokenClaims,
+  pairwiseSub,
+} from './claims.js';
 import type { SigningService } from './keys.js';
 import { mintAccessToken, mintIdToken } from './mint.js';
 import type { AppRegistration, User } from '../store/types.js';
@@ -47,6 +52,11 @@ export interface TokenService {
   mintIdToken(tenantId: string, claims: IdTokenClaims): Promise<string>;
   /** Mint a signed access token from assembled claims (low-level). */
   mintAccessToken(tenantId: string, claims: AccessTokenClaims): Promise<string>;
+  /**
+   * Mint the app-only token Entra's authentication-events service presents to a custom
+   * authentication extension; `audience` is the receiver's app registration id (GUID).
+   */
+  mintCustomExtensionToken(params: { audience: string }): Promise<string>;
   /** Validate an incoming bearer access token (signature/iss/aud/exp/nbf/scope/role). */
   validateAccessToken(
     bearer: string,
@@ -125,6 +135,18 @@ export function createTokenService(deps: CreateTokenServiceDeps): TokenService {
     buildTokenResponse: (params) => responseBuilder.buildTokenResponse(params),
     mintIdToken: (tid, claims) => mintIdToken(signing, tid, claims),
     mintAccessToken: (tid, claims) => mintAccessToken(signing, tid, claims),
+    mintCustomExtensionToken: ({ audience }) =>
+      mintAccessToken(
+        signing,
+        tenantId,
+        buildCustomExtensionAccessClaims({
+          tenantId,
+          issuer,
+          audience,
+          now: clock(),
+          lifetimeSeconds: config.tokenLifetimes.accessToken,
+        }),
+      ),
     validateAccessToken: (bearer, opts) => validator(bearer, opts),
     issueAuthCode: (params) => authCodes.issueAuthCode(params),
     redeemAuthCode: (params) => authCodes.redeemAuthCode(params),

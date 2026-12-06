@@ -134,6 +134,10 @@ Codes sent by sign-up and reset appear in the log and the outbox with `requestTy
   in memory only. `to` is a case-insensitive exact match. Hosted sign-up and password reset codes appear
   there too (`surface: "hosted"`).
 
+With [`OTP_SEND_CALLOUT_URL`](otp-send-callout.md) set, each code is first posted to your endpoint; the log
+line, outbox entry and answer appear only when that call succeeds, and a failed call is the
+`server_error` below.
+
 ## Errors
 
 Errors are HTTP 400 (an unknown tenant is the exception: its body has only `error` and
@@ -173,7 +177,7 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 | Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend |
 | Disabled account | `invalid_grant` | 50057 | checked after the credential |
 | Invalid scope | `invalid_scope` | 70011 | |
-| Code could not be sent | `server_error` | 90099 | the previous code stays valid |
+| Code could not be sent | `server_error` | 1100001 | the previous code stays valid; text `AADSTS1100001: Non-retryable error has occurred.`, plus ` Custom extension error <code>.` when the [OnOtpSend callout](otp-send-callout.md) failed (provisional text and status) |
 | Unknown tenant | `invalid_request` | none | body is only `error` and `error_description` |
 
 Some codes and texts are provisional guesses at Entra's behaviour (the password codes, the 90100 uses, the
