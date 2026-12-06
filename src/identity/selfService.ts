@@ -188,6 +188,10 @@ export interface SelfServiceBase {
   clientId: string;
   /** Primary language tag of the request, when known. */
   locale?: string | undefined;
+  /** Client IP of the request, when known (sent to the OTP callout). */
+  clientIp?: string | undefined;
+  /** Request correlation id, when known (sent to the OTP callout). */
+  correlationId?: string | undefined;
 }
 
 function html(status: number, body: string): SelfServiceOutcome {
@@ -426,6 +430,8 @@ async function issueCode(
     clientId: base.clientId,
     surface: 'hosted',
     ...(base.locale !== undefined ? { locale: base.locale } : {}),
+    ...(base.clientIp !== undefined ? { clientIp: base.clientIp } : {}),
+    ...(base.correlationId !== undefined ? { correlationId: base.correlationId } : {}),
   });
   if (!delivery.delivered) {
     return invalidRequest(base, 'We could not send the verification code. Please try again.');

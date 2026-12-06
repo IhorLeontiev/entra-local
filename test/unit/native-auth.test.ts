@@ -12,7 +12,11 @@ import {
   checkChallengeTypes,
   maskEmailLabel,
 } from '../../src/identity/nativeAuth/common.js';
-import { missingRedirect, unsupportedChallengeType } from '../../src/identity/nativeAuth/errors.js';
+import {
+  codeSendFailed,
+  missingRedirect,
+  unsupportedChallengeType,
+} from '../../src/identity/nativeAuth/errors.js';
 import { createLatestCodes } from '../../src/identity/nativeAuth/latestCode.js';
 import {
   CONTINUATION_TTL_MS,
@@ -574,5 +578,18 @@ describe('registerTokenRoute extra grants', () => {
     expect(() =>
       registerTokenRoute({} as FastifyInstance, { refresh_token: () => undefined }),
     ).toThrow(/already registered/);
+  });
+});
+
+describe('codeSendFailed', () => {
+  it('is server_error 1100001 and names the inner extension code when known', () => {
+    expect(codeSendFailed()).toEqual({
+      error: 'server_error',
+      errorCodes: [1100001],
+      description: 'AADSTS1100001: Non-retryable error has occurred.',
+    });
+    expect(codeSendFailed(1003005).description).toBe(
+      'AADSTS1100001: Non-retryable error has occurred. Custom extension error 1003005.',
+    );
   });
 });

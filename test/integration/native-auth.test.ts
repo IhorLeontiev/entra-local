@@ -884,11 +884,20 @@ describe('code sender', () => {
   const failing: CodeSender = {
     send: () => Promise.resolve({ delivered: false, reason: 'smtp down' }),
   };
+  const failingWithCode: CodeSender = {
+    send: () => Promise.resolve({ delivered: false, reason: 'receiver down', errorCode: 1003002 }),
+  };
   const throwing: CodeSender = { send: () => Promise.reject(new Error('network down')) };
+  const BASE_TEXT = 'AADSTS1100001: Non-retryable error has occurred.';
 
-  for (const [label, sender] of [
-    ['reports delivered:false', failing],
-    ['throws', throwing],
+  for (const [label, sender, text] of [
+    ['reports delivered:false', failing, BASE_TEXT],
+    [
+      'reports delivered:false with an extension error code',
+      failingWithCode,
+      `${BASE_TEXT} Custom extension error 1003002.`,
+    ],
+    ['throws', throwing, BASE_TEXT],
   ] as const) {
     it(`answers codeSendFailed when the sender ${label}`, async () => {
       await startApp({}, { codeSender: sender });
@@ -899,9 +908,7 @@ describe('code sender', () => {
         { client_id: SPA, continuation_token: token, challenge_type: ALL_TYPES },
         { 'client-request-id': 'req-9' },
       );
-      const body = expectError(res, 'server_error', [90099], {
-        description: 'We could not send the verification code. Please try again.',
-      });
+      const body = expectError(res, 'server_error', [1100001], { description: text });
       expect(body.correlation_id).toBe('req-9');
       expect(await outbox(OTP_USER)).toEqual([]);
     });
@@ -923,7 +930,7 @@ describe('code sender', () => {
     );
     expect(first.statusCode).toBe(200);
     const token = (first.json() as { continuation_token: string }).continuation_token;
-    expectError(await challenge(token), 'server_error', [90099]);
+    expectError(await challenge(token), 'server_error', [1100001]);
     await expectTokens(await tokenOob(token, sent[0]!), OTP_USER);
   });
 
