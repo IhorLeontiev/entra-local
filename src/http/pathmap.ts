@@ -30,12 +30,21 @@ export const TENANT_ENDPOINTS = {
 } as const;
 
 /**
- * Native-authentication endpoints (Entra External ID), served only with `NATIVE_AUTH=true`. Kept apart
- * from {@link TENANT_ENDPOINTS}: discovery does not advertise them.
+ * Native-authentication endpoints (Entra External ID: sign-in, sign-up, password reset), served only
+ * with `NATIVE_AUTH=true`. Kept apart from {@link TENANT_ENDPOINTS}: discovery does not advertise
+ * them.
  */
 export const NATIVE_AUTH_ENDPOINTS = {
   initiate: 'oauth2/v2.0/initiate',
   challenge: 'oauth2/v2.0/challenge',
+  signUpStart: 'signup/v1.0/start',
+  signUpChallenge: 'signup/v1.0/challenge',
+  signUpContinue: 'signup/v1.0/continue',
+  resetStart: 'resetpassword/v1.0/start',
+  resetChallenge: 'resetpassword/v1.0/challenge',
+  resetContinue: 'resetpassword/v1.0/continue',
+  resetSubmit: 'resetpassword/v1.0/submit',
+  resetPoll: 'resetpassword/v1.0/poll_completion',
 } as const;
 
 /**
@@ -88,9 +97,18 @@ export function tenantRoute(suffix: string): string {
 
 /**
  * Second path segment values that mark a `/{tenant}/...` route as API (not SPA). Used so an
- * unmatched tenant-shaped GET returns a JSON 404 instead of the SPA placeholder.
+ * unmatched tenant-shaped GET returns a JSON 404 instead of the SPA placeholder. `signup` and
+ * `resetpassword` are the native-authentication surfaces and are reserved whether or not
+ * `NATIVE_AUTH` is on.
  */
-export const TENANT_API_SEGMENTS = ['v2.0', 'discovery', 'oauth2', 'openid'] as const;
+export const TENANT_API_SEGMENTS = [
+  'v2.0',
+  'discovery',
+  'oauth2',
+  'openid',
+  'signup',
+  'resetpassword',
+] as const;
 
 /** Strip the query string from a raw request URL. */
 function pathOnly(url: string): string {

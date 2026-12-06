@@ -718,15 +718,24 @@ describe('/token errors', () => {
     expectError(await tokenOob(token, code), 'invalid_grant', [50057]);
   });
 
-  it('keeps continuation_token unregistered as a grant type', async () => {
+  it('refuses a sign-in token and garbage at the continuation_token grant', async () => {
     await startApp();
-    const res = await post(TOKEN_PATH, {
+    const init = await initiate(ALICE);
+    const token = (init.json() as { continuation_token: string }).continuation_token;
+    const signIn = await post(TOKEN_PATH, {
+      client_id: SPA,
+      grant_type: 'continuation_token',
+      continuation_token: token,
+      scope: SCOPE,
+    });
+    expectError(signIn, 'invalid_grant', [90100]);
+    const garbage = await post(TOKEN_PATH, {
       client_id: SPA,
       grant_type: 'continuation_token',
       continuation_token: 'x',
       scope: SCOPE,
     });
-    expectError(res, 'unsupported_grant_type', [70003]);
+    expectError(garbage, 'invalid_grant', [50013]);
   });
 });
 
@@ -795,12 +804,28 @@ describe('grant lookup', () => {
 describe('flag off', () => {
   it('serves no native-auth routes and no extra grants', async () => {
     ctx = await buildTestApp();
-    for (const path of [INITIATE_PATH, CHALLENGE_PATH]) {
+    const paths = [
+      INITIATE_PATH,
+      CHALLENGE_PATH,
+      ...['signup/v1.0/start', 'signup/v1.0/challenge', 'signup/v1.0/continue'].map(
+        (s) => `/${T}/${s}`,
+      ),
+      ...['start', 'challenge', 'continue', 'submit', 'poll_completion'].map(
+        (s) => `/${T}/resetpassword/v1.0/${s}`,
+      ),
+    ];
+    for (const path of paths) {
       const res = await post(path, {
         client_id: SPA,
         username: ALICE,
         challenge_type: ALL_TYPES,
       });
+      expect(res.statusCode).toBe(404);
+      expect(res.headers['content-type']).toContain('application/json');
+    }
+    // The GETs under the two new segments are JSON 404s too, not the SPA shell.
+    for (const url of [`/${T}/signup/v1.0/start`, `/${T}/resetpassword/x`]) {
+      const res = await ctx.inject({ method: 'GET', url });
       expect(res.statusCode).toBe(404);
       expect(res.headers['content-type']).toContain('application/json');
     }
