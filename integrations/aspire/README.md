@@ -60,6 +60,19 @@ builder.AddViteApp("web", "../web")
 | `WithSeedFile(path)` | Read-only bind to `/app/seed/directory.json` and `SEED_FILE`. Needs an emulator image with the directory-file feature. |
 | `WithTlsCertificate(certPem, keyPem)` | Your own PEM files instead of the developer certificate. |
 | `WithSelfServiceSignUp(bool)`, `WithPasswordSignIn(bool)`, `WithPasswordReset(bool)` | `SELF_SERVICE_SIGNUP`, `REQUIRE_PASSWORD`, `PASSWORD_RESET`. Need an image that supports them. `PASSWORD_RESET` lets anyone who reaches the port take over any account. |
+| `WithNativeAuth(bool = true)` | `NATIVE_AUTH`. When on it also sets `SELF_SERVICE_SIGNUP`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` to `true` (native flows need them); `WithNativeAuth(false)` sets only `NATIVE_AUTH=false`. A flag helper called later wins: `.WithNativeAuth().WithPasswordReset(false)`. Same account-takeover warning as `WithPasswordReset`. |
+| `WithGraphWrites(bool = true)` | `GRAPH_WRITES`: Graph user writes and `$batch`. Also switches `GraphBaseUrl` to `<origin>/v1.0`. |
+| `WithLogoutRedirect(bool = true)` | `LOGOUT_REDIRECT`: sign-out redirects to a registered `post_logout_redirect_uri`. |
+| `WithCiamIssuer()` | `ISSUER=https://<tenantId>.ciamlogin.com/<tenantId>/v2.0` (External ID form) and the `Issuer` property. Resolved lazily, so a tenant id from a later `WithSeedFile` is used. |
+| `WithOtpSendCallout(endpoint, pathAndQuery, resource, timeoutMs = 2000, maxRetries = 1)` | Sends native-auth codes to a receiver: `OTP_SEND_CALLOUT_URL` (the endpoint URL as the container sees it, plus `pathAndQuery`), `OTP_SEND_CALLOUT_RESOURCE`, `OTP_SEND_CALLOUT_TIMEOUT_MS` (200 to 2000), `OTP_SEND_CALLOUT_MAX_RETRIES` (0 to 1). Out-of-range values throw `ArgumentOutOfRangeException`. No `WaitFor` is added. |
+| `WithOtpSendCallout(url, resource, timeoutMs = 2000, maxRetries = 1)` | Same with a fixed absolute http or https URL. |
+
+The `Issuer`, `DiscoveryEndpoint` (`<authority>/v2.0/.well-known/openid-configuration`) and `GraphBaseUrl`
+properties of the resource are available to code in the AppHost, and `WithEntraLocalEnvironment` can pass them to a
+consumer through `issuerVar`, `discoveryEndpointVar` and `graphBaseUrlVar` (read lazily, so the helpers above may be
+called after it). The five helpers above only set environment variables, so they need an emulator image that knows
+them: an older image silently ignores `ISSUER`, `GRAPH_WRITES`, `NATIVE_AUTH` and the OTP callout variables. The
+package default image, `0.1.3-dvigunity.1`, has them; keep that tag or a later one.
 
 Tenant id: single source. `WithSeedFile` reads the file when the AppHost builds; a `tenant.id` in it becomes the
 resource's `TenantId` and is what consumers receive. Passing a different `tenantId` to `AddEntraLocal` as well
@@ -67,6 +80,39 @@ throws. Without either, the tenant is `11111111-1111-1111-1111-111111111111`.
 
 The default image is `ghcr.io/ihorleontiev/entra-local:<tag>` where the tag is fixed when the package is packed
 (`-p:EntraLocalImageTag=...`), never `latest`. Override it with `.WithImageTag(...)` / `.WithImage(...)`.
+
+## External ID (CIAM)
+
+To stand in for an Entra External ID tenant, combine the helpers:
+
+```csharp
+var entra = builder.AddEntraLocal("entra")
+    .WithSeedFile("directory.json")
+    .WithCiamIssuer()
+    .WithNativeAuth()
+    .WithGraphWrites()
+    .WithLogoutRedirect();
+
+var api = builder.AddProject<Projects.MyApi>("api")
+    .WithEntraLocalEnvironment(entra,
+        issuerVar: "Auth__Issuer",
+        discoveryEndpointVar: "Auth__DiscoveryEndpoint",
+        graphBaseUrlVar: "Graph__BaseUrl");
+
+entra.WithOtpSendCallout(api.GetEndpoint("http"), "/otp/callback", "<receiver app id or app id URI>");
+```
+
+- **CIAM issuer.** Tokens carry `https://<tenantId>.ciamlogin.com/<tenantId>/v2.0`, but discovery, token and JWKS
+  stay on `https://localhost:<port>`. Validate against `DiscoveryEndpoint`, never against a URL derived from the
+  issuer. SPAs also put `<tenantId>.ciamlogin.com` in MSAL `knownAuthorities`.
+- **OTP callout.** Use the receiver's http endpoint: the emulator runs on Node, which does not trust the ASP.NET
+  developer certificate for an https receiver. The `EndpointReference` overload resolves the receiver from the
+  container's network (a host project becomes `host.docker.internal`). With the string overload on Linux Docker
+  Engine, also add `WithContainerRuntimeArgs("--add-host=host.docker.internal:host-gateway")`. The receiver validates
+  the bearer token against `DiscoveryEndpoint` (issuer, audience = the resource app id, `azp`).
+- **Image.** These helpers need the package default image or later (see above); an older image ignores the settings.
+
+See [the External ID recipe](../../docs/external-id-recipe.md) for the directory file and the client side.
 
 ## Limitations
 
