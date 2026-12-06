@@ -57,12 +57,37 @@ export function deliveryAddress(user: User, identities: UserIdentity[]): string 
   return user.userPrincipalName.includes('@') ? user.userPrincipalName : null;
 }
 
-/** `alice@contoso.com` → `a***e@contoso.com`; a local part of up to 2 characters → `a***@…`. */
-// provisional: replace from golden fixtures (the domain is kept)
+/**
+ * Mask the domain: the TLD (after the last dot) is kept; in the part before it, counting only
+ * non-dot characters (dots stay), the first two are kept and then the pattern mask, mask, keep
+ * repeats. `contoso.com` → `co**o**.com`; a domain without a dot is masked as a whole.
+ */
+function maskDomain(domain: string): string {
+  const dot = domain.lastIndexOf('.');
+  const head = dot === -1 ? domain : domain.slice(0, dot);
+  const tld = dot === -1 ? '' : domain.slice(dot);
+  let position = 0;
+  let masked = '';
+  for (const ch of head) {
+    if (ch === '.') {
+      masked += ch;
+      continue;
+    }
+    masked += position < 2 || (position - 2) % 3 === 2 ? ch : '*';
+    position += 1;
+  }
+  return `${masked}${tld}`;
+}
+
+/**
+ * `alice@contoso.com` → `a***e@co**o**.com`; a local part of up to 2 characters → `a***@…`.
+ * The local part keeps its first and last character; the domain is masked by {@link maskDomain}.
+ */
+// provisional: replace from golden fixtures (the masking rule is a guess)
 export function maskEmailLabel(email: string): string {
   const at = email.lastIndexOf('@');
   const local = at === -1 ? email : email.slice(0, at);
-  const domain = at === -1 ? '' : email.slice(at);
+  const domain = at === -1 ? '' : `@${maskDomain(email.slice(at + 1))}`;
   const masked =
     local.length <= 2 ? `${local.slice(0, 1)}***` : `${local[0]}***${local[local.length - 1]}`;
   return `${masked}${domain}`;

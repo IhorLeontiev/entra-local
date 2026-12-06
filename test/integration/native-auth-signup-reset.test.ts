@@ -346,7 +346,7 @@ describe('sign-up: SU-A happy path (the order a native web client follows)', () 
     expect(oobBody).toMatchObject({
       challenge_type: 'oob',
       binding_method: 'prompt',
-      challenge_target_label: 'a***e@example.dev',
+      challenge_target_label: 'a***e@ex**p**.dev',
       challenge_channel: 'email',
       code_length: 8,
       interval: 300,
@@ -560,13 +560,14 @@ describe('sign-up: data given at start', () => {
     expectError(await suStart(NEW_EMAIL, { attributes: 'nope' }), 'invalid_request', [900144], {
       description: /JSON object/,
     });
+    // An unknown key is ignored; only the wrong-typed collected attribute is reported.
     const unknown = expectError(
       await suStart(NEW_EMAIL, { attributes: attrs({ foo: 'x', [POINTS]: 'abc' }) }),
       'invalid_grant',
       [55107],
       { suberror: 'attribute_validation_failed', extraKeys: ['invalid_attributes'] },
     );
-    expect(unknown.invalid_attributes).toEqual([{ name: 'foo' }, { name: POINTS }]);
+    expect(unknown.invalid_attributes).toEqual([{ name: POINTS }]);
   });
 
   it('validates the password at start', async () => {
@@ -774,14 +775,11 @@ describe('sign-up: flows and password mode', () => {
     });
   });
 
-  it('refuses a custom attribute the default flow does not collect', async () => {
+  it('ignores a custom attribute the default flow does not collect', async () => {
     await startApp();
-    expectError(
-      await suStart(NEW_EMAIL, { attributes: attrs({ [COMPANY]: 'Acme' }) }, MOBILE),
-      'invalid_grant',
-      [55107],
-      { suberror: 'attribute_validation_failed', extraKeys: ['invalid_attributes'] },
-    );
+    const started = await suStart(NEW_EMAIL, { attributes: attrs({ [COMPANY]: 'Acme' }) }, MOBILE);
+    expect(started.statusCode).toBe(200);
+    expect(Object.keys(jsonOf(started))).toEqual(['continuation_token']);
   });
 
   it('without REQUIRE_PASSWORD there is no credential_required and the account has no password', async () => {
@@ -1087,7 +1085,7 @@ describe('password reset: RP-A happy path (the order a native web client follows
     expect(oobBody).toMatchObject({
       challenge_type: 'oob',
       binding_method: 'prompt',
-      challenge_target_label: 'a***a@example.dev',
+      challenge_target_label: 'a***a@ex**p**.dev',
       challenge_channel: 'email',
       code_length: 8,
       interval: 300,

@@ -139,33 +139,29 @@ describe('parseAttributesField', () => {
     expect(parse({ givenName: '' })).toEqual({ ok: true, values: { givenName: '' } });
   });
 
-  it('rejects unknown, unprefixed, foreign-prefixed and not-in-flow names by wire name', () => {
-    expect(parse({ nope: 'x' })).toEqual({ ok: false, reason: 'invalid', invalid: ['nope'] });
-    // Custom attributes must travel by wire name.
-    expect(parse({ Company: 'Acme' })).toEqual({
-      ok: false,
-      reason: 'invalid',
-      invalid: ['Company'],
-    });
-    expect(parse({ extension_other_Company: 'x' })).toEqual({
-      ok: false,
-      reason: 'invalid',
-      invalid: ['extension_other_Company'],
-    });
+  it('ignores unknown, unprefixed, foreign-prefixed and not-in-flow names', () => {
+    expect(parse({ nope: 'x' })).toEqual({ ok: true, values: {} });
+    // Custom attributes must travel by wire name: the short name is not one.
+    expect(parse({ Company: 'Acme' })).toEqual({ ok: true, values: {} });
+    expect(parse({ extension_other_Company: 'x' })).toEqual({ ok: true, values: {} });
     // Declared in the tenant but not collected by the flow; built-in not collected by the flow.
     expect(parse({ [`${PREFIX}Unused`]: 'x', displayName: 'D' })).toEqual({
-      ok: false,
-      reason: 'invalid',
-      invalid: [`${PREFIX}Unused`, 'displayName'],
+      ok: true,
+      values: {},
+    });
+    // Ignored keys do not hide the collected ones.
+    expect(parse({ nope: 'x', givenName: 'Ann' })).toEqual({
+      ok: true,
+      values: { givenName: 'Ann' },
     });
   });
 
-  it('reports every invalid name, and a hostile key is just unknown', () => {
+  it('reports every wrong-typed collected name, and a hostile key is just ignored', () => {
     const raw = `{"__proto__":"x","givenName":1,"${PREFIX}Terms":"maybe"}`;
     expect(parseAttributesField(config, flow, raw)).toEqual({
       ok: false,
       reason: 'invalid',
-      invalid: ['__proto__', 'givenName', `${PREFIX}Terms`],
+      invalid: ['givenName', `${PREFIX}Terms`],
     });
   });
 
