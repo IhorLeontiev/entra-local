@@ -358,36 +358,75 @@ public class ResourceModelTests : IDisposable
     }
 
     [Theory]
-    [InlineData("", "res", 2000, 1)]
-    [InlineData("not a url", "res", 2000, 1)]
-    [InlineData("/relative", "res", 2000, 1)]
-    [InlineData("ftp://receiver.test/cb", "res", 2000, 1)]
-    [InlineData("http://receiver.test/cb", " ", 2000, 1)]
-    [InlineData("http://receiver.test/cb", "res", 199, 1)]
-    [InlineData("http://receiver.test/cb", "res", 2001, 1)]
-    [InlineData("http://receiver.test/cb", "res", 2000, -1)]
-    [InlineData("http://receiver.test/cb", "res", 2000, 2)]
-    public void Otp_callout_with_a_url_validates_its_arguments(string url, string resource, int timeoutMs, int maxRetries)
+    [InlineData("")]
+    [InlineData("not a url")]
+    [InlineData("/relative")]
+    [InlineData("ftp://receiver.test/cb")]
+    public void Otp_callout_with_a_url_rejects_an_invalid_url(string url)
     {
         var entra = NewBuilder().AddEntraLocal("entra");
-        Assert.ThrowsAny<ArgumentException>(() => entra.WithOtpSendCallout(url, resource, timeoutMs, maxRetries));
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(url, "res"));
+        Assert.Equal("url", e.ParamName);
     }
 
     [Theory]
-    [InlineData("cb", "res", 2000, 1)]
-    [InlineData("", "res", 2000, 1)]
-    [InlineData("/cb", "", 2000, 1)]
-    [InlineData("/cb", "res", 199, 1)]
-    [InlineData("/cb", "res", 2001, 1)]
-    [InlineData("/cb", "res", 2000, -1)]
-    [InlineData("/cb", "res", 2000, 2)]
-    public void Otp_callout_with_an_endpoint_validates_its_arguments(string path, string resource, int timeoutMs, int maxRetries)
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Otp_callout_with_a_url_rejects_a_blank_resource(string resource)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout("http://receiver.test/cb", resource));
+        Assert.Equal("resource", e.ParamName);
+    }
+
+    [Theory]
+    [InlineData(199, 1, "timeoutMs")]
+    [InlineData(2001, 1, "timeoutMs")]
+    [InlineData(2000, -1, "maxRetries")]
+    [InlineData(2000, 2, "maxRetries")]
+    public void Otp_callout_with_a_url_rejects_out_of_range_limits(int timeoutMs, int maxRetries, string parameter)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            entra.WithOtpSendCallout("http://receiver.test/cb", "res", timeoutMs, maxRetries));
+        Assert.Equal(parameter, e.ParamName);
+    }
+
+    [Theory]
+    [InlineData("", "pathAndQuery")]
+    [InlineData("cb", "pathAndQuery")]
+    public void Otp_callout_with_an_endpoint_rejects_a_bad_path(string path, string parameter)
     {
         var builder = NewBuilder();
         var entra = builder.AddEntraLocal("entra");
         var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
-        Assert.ThrowsAny<ArgumentException>(() =>
-            entra.WithOtpSendCallout(api.GetEndpoint("http"), path, resource, timeoutMs, maxRetries));
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(api.GetEndpoint("http"), path, "res"));
+        Assert.Equal(parameter, e.ParamName);
+    }
+
+    [Fact]
+    public void Otp_callout_with_an_endpoint_rejects_a_blank_resource()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb", ""));
+        Assert.Equal("resource", e.ParamName);
+    }
+
+    [Theory]
+    [InlineData(199, 1, "timeoutMs")]
+    [InlineData(2001, 1, "timeoutMs")]
+    [InlineData(2000, -1, "maxRetries")]
+    [InlineData(2000, 2, "maxRetries")]
+    public void Otp_callout_with_an_endpoint_rejects_out_of_range_limits(int timeoutMs, int maxRetries, string parameter)
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb", "res", timeoutMs, maxRetries));
+        Assert.Equal(parameter, e.ParamName);
     }
 
     [Fact]

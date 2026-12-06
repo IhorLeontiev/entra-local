@@ -64,6 +64,7 @@ jobs:
         env:
           ENTRA_LOCAL_TEST_IMAGE: ${{ env.IMAGE }}
           ENTRA_LOCAL_TEST_IMAGE_HAS_SEED_FILE: '1'
+          ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM: '1'
         run: dotnet test EntraLocal.Aspire.slnx
 
       - name: Pack

@@ -59,6 +59,14 @@ internal sealed class OtpReceiver : IAsyncDisposable
             return Results.Text(ContinueBody, "application/json");
         });
         await app.StartAsync();
+
+        // Warm the receiver up (JIT, routing, Kestrel) so the first real callout is not slow, then forget the request.
+        using (var warmUp = new HttpClient())
+        {
+            using var response = await warmUp.PostAsync($"http://127.0.0.1:{port}/cb", new StringContent("{}"));
+            response.EnsureSuccessStatusCode();
+        }
+        lock (receiver._requests) receiver._requests.Clear();
         return receiver;
     }
 
@@ -114,7 +122,7 @@ public sealed class CiamFixture : IAsyncLifetime
 /// </summary>
 public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
 {
-    private const string UserName = "new.user@example.test";
+    private static readonly string UserName = $"new.user.{Guid.NewGuid():N}@example.test";
 
     private EmulatorHost Host => fixture.Host;
 
@@ -142,19 +150,26 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
         };
 
         var start = await http.PostAsync($"{authority}/signup/v1.0/start", new FormUrlEncodedContent(form));
-        var startBody = JsonDocument.Parse(await start.Content.ReadAsStringAsync()).RootElement;
-        Assert.True(start.IsSuccessStatusCode, startBody.ToString());
+        var startText = await start.Content.ReadAsStringAsync();
+        Assert.True(start.IsSuccessStatusCode, $"start: {(int)start.StatusCode} {startText}");
+        var startBody = JsonDocument.Parse(startText).RootElement;
+        // A redirect answer ({"challenge_type":"redirect"}) has no token: fail with the body instead of a KeyNotFound.
+        Assert.True(startBody.TryGetProperty("continuation_token", out var startToken), $"start returned no continuation_token: {startText}");
 
         var challenge = await http.PostAsync($"{authority}/signup/v1.0/challenge", new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["client_id"] = CiamFixture.ClientAppId,
-            ["continuation_token"] = startBody.GetProperty("continuation_token").GetString()!,
+            ["continuation_token"] = startToken.GetString()!,
             ["challenge_type"] = "oob password redirect",
         }));
-        var challengeBody = JsonDocument.Parse(await challenge.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal("oob", challengeBody.GetProperty("challenge_type").GetString());
+        var challengeText = await challenge.Content.ReadAsStringAsync();
+        Assert.True(challenge.IsSuccessStatusCode, $"challenge: {(int)challenge.StatusCode} {challengeText}");
+        var challengeBody = JsonDocument.Parse(challengeText).RootElement;
+        Assert.True(challengeBody.TryGetProperty("challenge_type", out var challengeType), $"challenge has no challenge_type: {challengeText}");
+        Assert.True(challengeType.GetString() == "oob", $"challenge answered: {challengeText}");
 
-        var (authorization, body) = Assert.Single(await WaitForRequestsAsync(1));
+        // Only this test's request: other tests or retries may also have reached the shared receiver.
+        var (authorization, body) = Assert.Single(await WaitForRequestsAsync(UserName));
         var payload = JsonDocument.Parse(body).RootElement;
         Assert.Equal("signUp", payload.GetProperty("data").GetProperty("authenticationContext").GetProperty("requestType").GetString());
         var otp = payload.GetProperty("data").GetProperty("otpContext");
@@ -177,10 +192,14 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
         Assert.Equal("99045fe1-7639-4a75-9d4a-577b6ca3810f", EmulatorClient.Claims(jwt).GetProperty("azp").GetString());
     }
 
-    private async Task<IReadOnlyList<(string? Authorization, string Body)>> WaitForRequestsAsync(int count)
+    /// <summary>The receiver's requests whose body mentions the e-mail address, waiting up to 5 seconds for the first.</summary>
+    private async Task<IReadOnlyList<(string? Authorization, string Body)>> WaitForRequestsAsync(string email)
     {
-        for (var attempt = 0; attempt < 50 && fixture.Receiver.Requests.Count < count; attempt++)
+        IReadOnlyList<(string? Authorization, string Body)> Matching() =>
+            [.. fixture.Receiver.Requests.Where(r => r.Body.Contains(email, StringComparison.Ordinal))];
+
+        for (var attempt = 0; attempt < 50 && Matching().Count == 0; attempt++)
             await Task.Delay(100);
-        return fixture.Receiver.Requests;
+        return Matching();
     }
 }
