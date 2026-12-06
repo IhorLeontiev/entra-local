@@ -5,6 +5,7 @@ import type { TokenService } from '../../tokens/service.js';
 import { field, type Body } from '../clientAuth.js';
 import type { CodeDelivery } from '../codeDelivery.js';
 import type { ContinuationTokens } from './continuationToken.js';
+import type { LatestCodes } from './latestCode.js';
 import {
   confidentialClient,
   invalidClientId,
@@ -19,6 +20,8 @@ export interface NativeAuthContext {
   tokenService: TokenService;
   codeDelivery: CodeDelivery;
   tokens: ContinuationTokens;
+  /** The newest one-time code of each flow (a resend replaces the earlier one). */
+  latestCodes: LatestCodes;
   /** Epoch ms. */
   now: () => number;
 }

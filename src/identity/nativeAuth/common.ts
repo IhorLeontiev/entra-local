@@ -3,10 +3,12 @@ import type { User, UserIdentity } from '../../store/types.js';
 import { field, type Body } from '../clientAuth.js';
 import { primaryLanguageTag, type OtpRequestType } from '../codeDelivery.js';
 import { generateCode } from '../selfService.js';
+import { randomUUID } from 'node:crypto';
 import { correlationId } from '../token.js';
 import type { NativeAuthContext } from './context.js';
 import {
   CHALLENGE_TYPES,
+  codeMatches,
   type ChallengeType,
   type ContinuationState,
 } from './continuationToken.js';
@@ -47,6 +49,30 @@ export function checkChallengeTypes(
   }
   if (!offered.has('redirect')) return { failure: missingRedirect() };
   return { offered };
+}
+
+/** A fresh id for a new sign-in, sign-up or reset attempt (`flowId` of its tokens). */
+export function newFlowId(): string {
+  return randomUUID();
+}
+
+/** Record `codeHash` as the only code `flowId` accepts; call after the code was delivered. */
+export function rememberCode(ctx: NativeAuthContext, flowId: string, codeHash: string): void {
+  ctx.latestCodes.remember(flowId, codeHash);
+}
+
+/**
+ * Whether `submitted` is the code recorded in `state` and the newest one of its flow (a resend
+ * invalidated the earlier ones).
+ */
+export function codeIsCurrent(
+  ctx: NativeAuthContext,
+  state: ContinuationState,
+  submitted: string,
+): boolean {
+  return (
+    codeMatches(state, submitted) && ctx.latestCodes.isLatest(state.flowId, state.codeHash ?? '')
+  );
 }
 
 /** Where a one-time code is sent: `mail`, else an e-mail sign-in identity, else a UPN with `@`. */

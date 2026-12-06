@@ -487,6 +487,10 @@ describe('sign-up: resend, retries and the other step order', () => {
     expectError(await suOob(tokenOf(second), firstCode), 'invalid_grant', [50181], {
       suberror: 'invalid_oob_value',
     });
+    // The first token with the first code is refused too: the resend invalidated that code.
+    expectError(await suOob(tokenOf(first), firstCode), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
     expectError(await suOob(tokenOf(second), secondCode), 'credential_required', [55103], {
       extraKeys: NEXT_TOKEN,
     });
@@ -1184,6 +1188,10 @@ describe('password reset: resend and retries', () => {
     expect(secondCode).not.toBe(firstCode);
 
     expectError(await rpOob(tokenOf(second), firstCode), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+    // The first token with the first code is refused too: the resend invalidated that code.
+    expectError(await rpOob(tokenOf(first), firstCode), 'invalid_grant', [50181], {
       suberror: 'invalid_oob_value',
     });
     // A wrong code does not spend the token.
