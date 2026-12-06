@@ -149,6 +149,42 @@ public static class EntraLocalBuilderExtensions
         builder.WithEnvironment("PASSWORD_RESET", Flag(enabled));
 
     /// <summary>
+    /// Sets <c>NATIVE_AUTH</c> (the native authentication API used by mobile and SPA External ID clients). When
+    /// enabled it also sets <c>SELF_SERVICE_SIGNUP</c>, <c>PASSWORD_RESET</c> and <c>REQUIRE_PASSWORD</c> to true,
+    /// because native flows need them; when disabled it only sets <c>NATIVE_AUTH=false</c>. Later flag helpers
+    /// win, for example <c>.WithNativeAuth().WithPasswordReset(false)</c>. Anyone who can reach the port can take
+    /// over any account while password reset is on; keep the emulator bound to localhost.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithNativeAuth(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.WithEnvironment("NATIVE_AUTH", Flag(enabled));
+        if (!enabled) return builder;
+        return builder
+            .WithEnvironment("SELF_SERVICE_SIGNUP", Flag(true))
+            .WithEnvironment("PASSWORD_RESET", Flag(true))
+            .WithEnvironment("REQUIRE_PASSWORD", Flag(true));
+    }
+
+    /// <summary>
+    /// Sets <c>GRAPH_WRITES</c> (Microsoft Graph write endpoints and batching) and makes
+    /// <see cref="EntraLocalResource.GraphBaseUrl"/> use <c>{origin}/v1.0</c>.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithGraphWrites(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Resource.GraphWrites = enabled;
+        return builder.WithEnvironment("GRAPH_WRITES", Flag(enabled));
+    }
+
+    /// <summary>Sets <c>LOGOUT_REDIRECT</c> (honour <c>post_logout_redirect_uri</c> on sign-out).</summary>
+    public static IResourceBuilder<EntraLocalResource> WithLogoutRedirect(
+        this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
+        builder.WithEnvironment("LOGOUT_REDIRECT", Flag(enabled));
+
+    /// <summary>
     /// Passes the emulator settings to a Microsoft.Identity.Web consumer as <c>{section}__Instance</c>,
     /// <c>{section}__TenantId</c> and <c>{section}__ClientId</c>. Does not add <c>WaitFor</c>; add it if
     /// the consumer must start after the emulator is healthy.

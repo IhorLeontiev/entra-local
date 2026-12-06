@@ -245,6 +245,63 @@ public class ResourceModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Native_auth_sets_the_four_flags()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth().Resource);
+
+        Assert.Equal("true", env["NATIVE_AUTH"]);
+        Assert.Equal("true", env["SELF_SERVICE_SIGNUP"]);
+        Assert.Equal("true", env["PASSWORD_RESET"]);
+        Assert.Equal("true", env["REQUIRE_PASSWORD"]);
+    }
+
+    [Fact]
+    public async Task Native_auth_disabled_sets_only_its_own_flag()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth(false).Resource);
+
+        Assert.Equal("false", env["NATIVE_AUTH"]);
+        Assert.DoesNotContain("SELF_SERVICE_SIGNUP", env.Keys);
+        Assert.DoesNotContain("PASSWORD_RESET", env.Keys);
+        Assert.DoesNotContain("REQUIRE_PASSWORD", env.Keys);
+    }
+
+    [Fact]
+    public async Task A_later_flag_helper_wins_over_native_auth()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth().WithPasswordReset(false).Resource);
+
+        Assert.Equal("true", env["NATIVE_AUTH"]);
+        Assert.Equal("false", env["PASSWORD_RESET"]);
+        Assert.Equal("true", env["SELF_SERVICE_SIGNUP"]);
+    }
+
+    [Fact]
+    public async Task Graph_writes_and_logout_redirect_set_their_variables()
+    {
+        var on = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithGraphWrites().WithLogoutRedirect().Resource);
+        Assert.Equal("true", on["GRAPH_WRITES"]);
+        Assert.Equal("true", on["LOGOUT_REDIRECT"]);
+
+        var off = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithGraphWrites(false).WithLogoutRedirect(false).Resource);
+        Assert.Equal("false", off["GRAPH_WRITES"]);
+        Assert.Equal("false", off["LOGOUT_REDIRECT"]);
+    }
+
+    [Fact]
+    public void Graph_base_url_follows_graph_writes()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443);
+        Assert.Equal("https://localhost:9443/graph/v1.0", entra.Resource.GraphBaseUrl);
+
+        entra.WithGraphWrites();
+        Assert.Equal("https://localhost:9443/v1.0", entra.Resource.GraphBaseUrl);
+
+        entra.WithGraphWrites(false);
+        Assert.Equal("https://localhost:9443/graph/v1.0", entra.Resource.GraphBaseUrl);
+    }
+
+    [Fact]
     public async Task Identity_web_helper_uses_the_default_section()
     {
         var builder = NewBuilder();
