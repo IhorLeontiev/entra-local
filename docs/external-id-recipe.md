@@ -43,8 +43,9 @@ CIAM issuer the token `iss` differs from the metadata origin, so keep the issuer
 if you configure `TokenValidationParameters` yourself: `ValidIssuer` is the CIAM issuer, metadata comes from
 `<origin>/<tenantId>/v2.0/.well-known/openid-configuration`.
 
-Client-credentials tokens: request the scope `<api app guid>/.default` (the bare GUID gives `aud=<guid>`; the
-`api://` form gives `aud=api://...`, which Microsoft.Identity.Web rejects).
+Client-credentials tokens: request the scope `<api app guid>/.default`. A scope on a registered app id URI
+(`api://.../.default`) works too: the emulator maps it to the app's GUID as the audience, as Entra v2.0 does, so
+`aud` is the GUID either way.
 
 ## 4. SPA (MSAL.js)
 
@@ -66,25 +67,32 @@ var credential = new ClientSecretCredential(tenantId, clientId, clientSecret, ne
     AuthorityHost = new Uri("https://localhost:8443"),
     DisableInstanceDiscovery = true,
 });
-var graph = new GraphServiceClient(credential, ["<api app guid>/.default"], "https://localhost:8443/v1.0");
+var graph = new GraphServiceClient(credential, ["https://graph.microsoft.com/.default"],
+    "https://localhost:8443/v1.0");
 ```
 
-The app-only token must come from an app in the directory file with a secret; the emulator accepts app-only
-tokens for writes.
+The scope is `https://graph.microsoft.com/.default`: the emulator validates `aud` against the Graph resource id
+(see [Graph](graph.md)). The app-only token must come from an app in the directory file with a secret; the
+emulator accepts app-only tokens for writes.
 
 ## 6. OTP receiver
 
-With `OTP_SEND_CALLOUT_URL` set, the emulator POSTs the one-time code of native sign-up, sign-in and password
-reset to the receiver, the way External ID calls a custom authentication extension.
+With `OTP_SEND_CALLOUT_URL` set, the emulator POSTs one-time codes to the receiver, the way External ID calls a
+custom authentication extension. The contract is the emulator's OTP send callout, described in
+[OTP send callout](otp-send-callout.md) (added by that feature). Codes of native sign-up, sign-in and password
+reset go to the receiver, and so do the codes of hosted sign-up and hosted password reset.
 
 - Use an http receiver URL. The emulator runs on Node, which does not trust the ASP.NET developer certificate.
 - From a container the receiver on the host is `host.docker.internal`; on Linux Docker Engine add
   `--add-host=host.docker.internal:host-gateway` to the emulator container.
 - The request carries `Authorization: Bearer <token>`. Validate it like any API token against the emulator
   discovery document: issuer = the CIAM issuer, audience = the GUID of the app named by
-  `OTP_SEND_CALLOUT_RESOURCE`, `azp` = `99045fe1-7639-4a75-9d4a-577b6ca3810f` (the authentication events service).
-- The body names the flow in `data.authenticationContext.requestType` (`signUp`, `signIn` or `passwordReset`),
-  the address in `data.otpContext.identifier` and the code in `data.otpContext.oneTimeCode`.
+  `OTP_SEND_CALLOUT_RESOURCE`, `azp` = `99045fe1-7639-4a75-9d4a-577b6ca3810f` (the well-known authentication
+  events app id, which the emulator uses for these tokens).
+- The body names the flow in `data.authenticationContext.requestType`, the address in
+  `data.otpContext.identifier` and the code in `data.otpContext.oneTimeCode`. Microsoft documents only the
+  `signUp` request type; the `signIn` and `passwordReset` strings are provisional until captured from a real
+  tenant.
 - Answer 200 with the `continueWithDefaultBehavior` action:
   `{"data":{"@odata.type":"microsoft.graph.OnOtpSendResponseData","actions":[{"@odata.type":"microsoft.graph.OtpSend.continueWithDefaultBehavior"}]}}`.
 

@@ -64,15 +64,22 @@ builder.AddViteApp("web", "../web")
 | `WithGraphWrites(bool = true)` | `GRAPH_WRITES`: Graph user writes and `$batch`. Also switches `GraphBaseUrl` to `<origin>/v1.0`. |
 | `WithLogoutRedirect(bool = true)` | `LOGOUT_REDIRECT`: sign-out redirects to a registered `post_logout_redirect_uri`. |
 | `WithCiamIssuer()` | `ISSUER=https://<tenantId>.ciamlogin.com/<tenantId>/v2.0` (External ID form) and the `Issuer` property. Resolved lazily, so a tenant id from a later `WithSeedFile` is used. |
-| `WithOtpSendCallout(endpoint, pathAndQuery, resource, timeoutMs = 2000, maxRetries = 1)` | Sends native-auth codes to a receiver: `OTP_SEND_CALLOUT_URL` (the endpoint URL as the container sees it, plus `pathAndQuery`), `OTP_SEND_CALLOUT_RESOURCE`, `OTP_SEND_CALLOUT_TIMEOUT_MS` (200 to 2000), `OTP_SEND_CALLOUT_MAX_RETRIES` (0 to 1). Out-of-range values throw `ArgumentOutOfRangeException`. No `WaitFor` is added. |
+| `WithOtpSendCallout(endpoint, pathAndQuery, resource, timeoutMs = 2000, maxRetries = 1)` | Sends one-time codes (native, hosted sign-up and hosted password reset) to a receiver through the emulator's OTP send callout (see [OTP send callout](../../docs/otp-send-callout.md)): `OTP_SEND_CALLOUT_URL` (the endpoint URL as the container sees it, plus `pathAndQuery`), `OTP_SEND_CALLOUT_RESOURCE`, `OTP_SEND_CALLOUT_TIMEOUT_MS` (200 to 2000), `OTP_SEND_CALLOUT_MAX_RETRIES` (0 to 1). Out-of-range values throw `ArgumentOutOfRangeException`. No `WaitFor` is added. |
 | `WithOtpSendCallout(url, resource, timeoutMs = 2000, maxRetries = 1)` | Same with a fixed absolute http or https URL. |
 
 The `Issuer`, `DiscoveryEndpoint` (`<authority>/v2.0/.well-known/openid-configuration`) and `GraphBaseUrl`
 properties of the resource are available to code in the AppHost, and `WithEntraLocalEnvironment` can pass them to a
 consumer through `issuerVar`, `discoveryEndpointVar` and `graphBaseUrlVar` (read lazily, so the helpers above may be
-called after it). The five helpers above only set environment variables, so they need an emulator image that knows
-them: an older image silently ignores `ISSUER`, `GRAPH_WRITES`, `NATIVE_AUTH` and the OTP callout variables. The
-package default image, `0.1.3-dvigunity.1`, has them; keep that tag or a later one.
+called after it). The helpers above only set environment variables, so they need an emulator image that knows
+them. `ISSUER` has always been supported; `NATIVE_AUTH`, `GRAPH_WRITES`, `LOGOUT_REDIRECT` and the OTP callout
+variables are new in image `0.1.3-dvigunity.1`, and an older image silently ignores them. The package default image
+is `0.1.3-dvigunity.1`; keep that tag or a later one.
+
+## Breaking changes (0.2.0-dvigunity.1)
+
+- `WithEntraLocalEnvironment` gained three optional parameters (`issuerVar`, `discoveryEndpointVar`,
+  `graphBaseUrlVar`). Source compatible; binary incompatible for libraries compiled against 0.1.x (recompile them).
+- The new helpers need image `0.1.3-dvigunity.1` or later.
 
 Tenant id: single source. `WithSeedFile` reads the file when the AppHost builds; a `tenant.id` in it becomes the
 resource's `TenantId` and is what consumers receive. Passing a different `tenantId` to `AddEntraLocal` as well
