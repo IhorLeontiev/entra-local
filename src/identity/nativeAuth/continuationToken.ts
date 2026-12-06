@@ -16,6 +16,10 @@ export const CONTINUATION_TTL_MS = 15 * 60_000;
 
 export type NativeFlow = 'signin' | 'signup' | 'reset';
 
+/** The values a client may list in `challenge_type`. */
+export const CHALLENGE_TYPES = ['password', 'oob', 'redirect'] as const;
+export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
+
 export const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
 export const SIGN_UP_STEPS = [
   'started',
@@ -43,6 +47,8 @@ export interface SignInState extends StateBase {
   flow: 'signin';
   step: SignInStep;
   userId: string;
+  /** The `challenge_type` list the client sent at `/initiate`; `/challenge` falls back to it. */
+  challengeTypes: ChallengeType[];
 }
 
 export interface SignUpState extends StateBase {
@@ -98,7 +104,14 @@ function isValidState(state: ContinuationState): boolean {
   if (state.codeHash !== undefined && !isString(state.codeHash)) return false;
   switch (state.flow) {
     case 'signin':
-      return (SIGN_IN_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
+      return (
+        (SIGN_IN_STEPS as readonly string[]).includes(state.step) &&
+        isString(state.userId) &&
+        Array.isArray(state.challengeTypes) &&
+        (state.challengeTypes as unknown[]).every(
+          (t) => isString(t) && (CHALLENGE_TYPES as readonly string[]).includes(t),
+        )
+      );
     case 'reset':
       return (RESET_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
     case 'signup': {

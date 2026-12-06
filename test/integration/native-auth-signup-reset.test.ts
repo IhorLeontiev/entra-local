@@ -30,6 +30,7 @@ const RP = `/${T}/resetpassword/v1.0`;
 const SPA = 'cccccccc-1111-0000-0000-000000000002'; // in the sign-up flow
 const MOBILE = 'cccccccc-1111-0000-0000-000000000003'; // in no flow: the default flow applies
 const DAEMON = 'cccccccc-1111-0000-0000-000000000004'; // confidential
+const UNKNOWN_GUID = 'cccccccc-1111-0000-0000-00000000ffff'; // well-formed, not registered
 const DOMAIN = 'example.onmicrosoft.com';
 const EXT = 'extension_dddddddd111100000000000000000001_';
 const COMPANY = `${EXT}Company`;
@@ -854,13 +855,19 @@ describe('sign-up: gating', () => {
       [900144],
       { description: /challenge_type/ },
     );
-    expectError(await suStart(NEW_EMAIL, {}, SPA, 'password oob'), 'invalid_request', [900144], {
+    expectError(await suStart(NEW_EMAIL, {}, SPA, 'password oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
     const started = await suStart(NEW_EMAIL);
-    expectError(await suChallenge(tokenOf(started), SPA, 'oob'), 'invalid_request', [900144], {
+    expectError(await suChallenge(tokenOf(started), SPA, 'oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
+    expectError(
+      await suChallenge(tokenOf(started), SPA, 'password magic redirect'),
+      'invalid_request',
+      [90100],
+      { description: /unsupported challenge type/ },
+    );
   });
 });
 
@@ -969,10 +976,15 @@ describe('sign-up: wrong steps, flows, clients and tokens', () => {
     expectError(
       await post(`${SU}/start`, { username: NEW_EMAIL, challenge_type: ALL_TYPES }),
       'invalid_request',
-      [900144],
+      [90100],
+      { description: /client_id parameter/ },
     );
-    expectError(await suStart(NEW_EMAIL, {}, 'unknown-client'), 'invalid_client', [700016]);
-    expectError(await suStart(NEW_EMAIL, {}, DAEMON), 'unauthorized_client', [700016]);
+    // A malformed client_id is invalid; a well-formed unknown one is unauthorized.
+    expectError(await suStart(NEW_EMAIL, {}, 'unknown-client'), 'invalid_request', [90100]);
+    expectError(await suStart(NEW_EMAIL, {}, UNKNOWN_GUID), 'unauthorized_client', [700016]);
+    expectError(await suStart(NEW_EMAIL, {}, DAEMON), 'invalid_client', [700016], {
+      suberror: 'nativeauthapi_disabled',
+    });
     expectError(await suChallenge('garbage'), 'invalid_grant', [50013]);
     expectError(await suOob('garbage', '1'), 'invalid_grant', [50013]);
     // A token is bound to its client.
@@ -1264,14 +1276,14 @@ describe('password reset: start, gating and errors', () => {
       [900144],
       { description: /challenge_type/ },
     );
-    expectError(await rpStart(ADA, {}, SPA, 'oob'), 'invalid_request', [900144], {
+    expectError(await rpStart(ADA, {}, SPA, 'oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
     const started = await rpStart(ADA);
     expectError(
       await rpChallenge(tokenOf(started), SPA, 'password oob'),
       'invalid_request',
-      [900144],
+      [901007],
       {
         description: /redirect/,
       },
@@ -1284,10 +1296,14 @@ describe('password reset: start, gating and errors', () => {
     expectError(
       await post(`${RP}/start`, { username: ADA, challenge_type: ALL_TYPES }),
       'invalid_request',
-      [900144],
+      [90100],
+      { description: /client_id parameter/ },
     );
-    expectError(await rpStart(ADA, {}, 'unknown-client'), 'invalid_client', [700016]);
-    expectError(await rpStart(ADA, {}, DAEMON), 'unauthorized_client', [700016]);
+    expectError(await rpStart(ADA, {}, 'unknown-client'), 'invalid_request', [90100]);
+    expectError(await rpStart(ADA, {}, UNKNOWN_GUID), 'unauthorized_client', [700016]);
+    expectError(await rpStart(ADA, {}, DAEMON), 'invalid_client', [700016], {
+      suberror: 'nativeauthapi_disabled',
+    });
     expectError(await rpChallenge('garbage'), 'invalid_grant', [50013]);
     expectError(await rpOob('garbage', '1'), 'invalid_grant', [50013]);
     expectError(await rpSubmit('garbage', NEW_PASSWORD), 'invalid_grant', [50013]);
@@ -1506,8 +1522,9 @@ describe('continuation_token grant', () => {
         grant_type: 'continuation_token',
         scope: SCOPE,
       }),
-      'unauthorized_client',
+      'invalid_client',
       [700016],
+      { suberror: 'nativeauthapi_disabled' },
     );
 
     vi.useFakeTimers({ toFake: ['Date'] });
