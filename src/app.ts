@@ -9,6 +9,7 @@ import { registerGraphRoutes, registerHealth } from './http/plugins.js';
 import { registerSpaFallback } from './http/spaFallback.js';
 import { registerAdminApi } from './admin/plugin.js';
 import { createCodeDelivery, type CodeSender } from './identity/codeDelivery.js';
+import { announceOtpCallout, createOtpCalloutSender } from './identity/otpCallout.js';
 import { registerDiscoveryRoute } from './identity/discovery.js';
 import { registerOAuthRoutes } from './identity/oauth.js';
 import type { NewSigningKey } from './store/types.js';
@@ -95,12 +96,28 @@ export async function buildApp(
   }
   await registerTokens(app);
   registerTokenService(app);
+  const calloutLog = {
+    info: (message: string): void => app.log.info(message),
+    warn: (message: string): void => app.log.warn(message),
+    error: (message: string): void => app.log.error(message),
+  };
+  const otpCallout = config.otpSendCallout;
+  if (otpCallout && !options.codeSender) announceOtpCallout(otpCallout, app.store, calloutLog);
   app.decorate(
     'codeDelivery',
     createCodeDelivery({
       log: (message) => app.log.info(message),
       warn: (message) => app.log.warn(message),
-      sender: options.codeSender,
+      sender:
+        options.codeSender ??
+        (otpCallout
+          ? createOtpCalloutSender({
+              config,
+              store: app.store,
+              mintToken: (audience) => app.tokenService.mintCustomExtensionToken({ audience }),
+              log: calloutLog,
+            })
+          : undefined),
     }),
   );
 
