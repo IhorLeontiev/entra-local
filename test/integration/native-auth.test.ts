@@ -373,7 +373,7 @@ describe('sequence B: oob sign-in', () => {
     expect(chalBody).toMatchObject({
       challenge_type: 'oob',
       binding_method: 'prompt',
-      challenge_target_label: 'o***r@example.dev',
+      challenge_target_label: 'o***r@ex**p**.dev',
       challenge_channel: 'email',
       code_length: 8,
       interval: 300,

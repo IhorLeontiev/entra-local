@@ -401,10 +401,18 @@ describe('hashNativeCode / codeMatches', () => {
 });
 
 describe('maskEmailLabel', () => {
-  it('masks the middle of the local part and keeps the domain', () => {
-    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@contoso.com');
-    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@contoso.com');
-    expect(maskEmailLabel('a@contoso.com')).toBe('a***@contoso.com');
+  it('masks the middle of the local part and the domain, keeping the TLD', () => {
+    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@co**o**.com');
+    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@co**o**.com');
+    expect(maskEmailLabel('a@contoso.com')).toBe('a***@co**o**.com');
+    expect(maskEmailLabel('otp.user@example.dev')).toBe('o***r@ex**p**.dev');
+  });
+
+  it('counts domain positions over non-dot characters and keeps the dots', () => {
+    // ab.cdefgh -> a b . c d e f g h: keep a b, mask c d, keep e, mask f g, keep h.
+    expect(maskEmailLabel('x@ab.cdefgh.org')).toBe('x***@ab.**e**h.org');
+    expect(maskEmailLabel('x@a.b')).toBe('x***@a.b');
+    expect(maskEmailLabel('x@localhost')).toBe('x***@lo**l**s*');
   });
 });
 

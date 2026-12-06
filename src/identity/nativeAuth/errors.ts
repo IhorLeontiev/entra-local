@@ -188,7 +188,7 @@ export function credentialRequired(continuationToken: string): NativeErrorPreset
   return {
     error: 'credential_required',
     errorCodes: [55103],
-    description: 'AADSTS55103: Credential required. Send a request to the /challenge endpoint.',
+    description: 'AADSTS55103: Credential required.',
     extra: { continuation_token: continuationToken },
   };
 }
@@ -208,7 +208,7 @@ export function attributesRequired(
   return {
     error: 'attributes_required',
     errorCodes: [55106],
-    description: 'AADSTS55106: User attributes required.',
+    description: 'User attributes required',
     extra: { continuation_token: continuationToken, required_attributes: requiredAttributes },
   };
 }

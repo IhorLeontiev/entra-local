@@ -122,8 +122,9 @@ function coerce(
  * Parse the `attributes` request field: a JSON object whose keys are built-in names or custom
  * attribute wire names (`extension_<appId>_<Name>`) and whose values are strings (or JSON
  * booleans / integers). Values are coerced to the declared type (a boolean may be `"true"`, an
- * int64 `"42"`). A key that is unknown or that the flow does not collect, or a value of the wrong
- * type, is `invalid` (reported by wire name). An empty string is kept for every type: it counts as missing.
+ * int64 `"42"`). A key that is unknown or that the flow does not collect is ignored (as Entra
+ * does); a value of the wrong type for a collected attribute is `invalid` (reported by wire name).
+ * An empty string is kept for every type: it counts as missing.
  */
 export function parseAttributesField(
   config: Pick<Config, 'directory'>,
@@ -146,10 +147,7 @@ export function parseAttributesField(
     const builtIn = BUILT_IN_ATTRIBUTES.find((b) => b.toLowerCase() === key.toLowerCase());
     const name = builtIn ?? parseExtensionName(config, key);
     const attr = name === undefined ? undefined : flow.attributes.find((a) => a.name === name);
-    if (!attr) {
-      invalid.push(builtIn ?? key);
-      continue;
-    }
+    if (!attr) continue;
     if (value === '') {
       values[attr.name] = '';
       continue;
