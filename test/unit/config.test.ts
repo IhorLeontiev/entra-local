@@ -44,6 +44,7 @@ describe('loadConfig — defaults & shape (criterion 2)', () => {
     expect(config.passwordReset).toBe(false);
     expect(config.logoutRedirect).toBe(false);
     expect(config.nativeAuth).toBe(false);
+    expect(config.graphWrites).toBe(false);
     expect(config.tokenLifetimes).toEqual({
       authCode: 300,
       idToken: 3600,
@@ -238,6 +239,12 @@ describe('loadConfig — precedence env > file > defaults (criterion 3)', () => 
     expect(loadConfig(baseEnv({ NATIVE_AUTH: 'true' })).nativeAuth).toBe(true);
     const file = writeConfigFile({ nativeAuth: true });
     expect(loadConfig(baseEnv({ CONFIG_FILE: file })).nativeAuth).toBe(true);
+  });
+
+  it('loads graphWrites=true from GRAPH_WRITES env and from the config file', () => {
+    expect(loadConfig(baseEnv({ GRAPH_WRITES: 'true' })).graphWrites).toBe(true);
+    const file = writeConfigFile({ graphWrites: true });
+    expect(loadConfig(baseEnv({ CONFIG_FILE: file })).graphWrites).toBe(true);
   });
 
   it('absent config file is not an error', () => {

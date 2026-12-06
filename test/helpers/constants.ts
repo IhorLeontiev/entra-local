@@ -37,6 +37,7 @@ export function makeTestConfig(dbPath: string): Config {
     passwordReset: false,
     logoutRedirect: false,
     nativeAuth: false,
+    graphWrites: false,
     tokenLifetimes: Object.freeze({
       authCode: 300,
       idToken: 3600,
