@@ -116,13 +116,17 @@ export function readOfferedChallengeTypes(
   return checked.offered;
 }
 
-/** Open the request's continuation token for `clientId`, or send the matching error. */
+/**
+ * Open the request's continuation token for `clientId`, or send the matching error;
+ * `invalidError` is the OAuth error an unreadable token gets on this endpoint.
+ */
 export function openToken(
   ctx: NativeAuthContext,
   request: FastifyRequest,
   reply: FastifyReply,
   body: Body,
   clientId: string,
+  invalidError: 'invalid_grant' | 'invalid_request',
 ): ContinuationState | undefined {
   const token = field(body, 'continuation_token');
   if (!token) {
@@ -134,7 +138,7 @@ export function openToken(
     fail(
       request,
       reply,
-      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(),
+      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(invalidError),
     );
     return undefined;
   }

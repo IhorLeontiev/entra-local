@@ -110,7 +110,7 @@ export async function handleChallenge(
 
   // Any sign-in step is accepted, so calling `/challenge` again with the newest token is a resend.
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_grant');
   if (!state) return;
   if (state.flow !== 'signin') return fail(request, reply, wrongStep());
   const offered = checked ? checked.offered : new Set(state.challengeTypes);
@@ -184,7 +184,7 @@ function nativeGrant(
     if ('failure' in client) return fail(request, reply, client.failure);
     const app = client.app;
 
-    const state = openToken(ctx, request, reply, body, app.appId);
+    const state = openToken(ctx, request, reply, body, app.appId, 'invalid_grant');
     if (!state) return;
     const userId = accepts(state);
     if (userId === undefined) return fail(request, reply, wrongStep());

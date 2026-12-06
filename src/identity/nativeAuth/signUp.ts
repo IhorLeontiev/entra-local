@@ -251,7 +251,7 @@ export async function handleSignUpChallenge(
   if (!offered) return;
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_grant');
   if (!state) return;
   if (!inSteps<SignUpState>(state, 'signup', ['started', 'oob', 'password_required'])) {
     return fail(request, reply, wrongStep());
@@ -292,7 +292,7 @@ export async function handleSignUpContinue(
   if ('failure' in client) return fail(request, reply, client.failure);
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_request');
   if (!state) return;
   if (state.flow !== 'signup') return fail(request, reply, wrongStep());
 

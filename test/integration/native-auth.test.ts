@@ -664,15 +664,15 @@ describe('/challenge errors', () => {
 
     const raw = Buffer.from(token, 'base64url');
     raw[raw.length - 1] = raw[raw.length - 1]! ^ 0x01;
-    expectError(await challenge(raw.toString('base64url')), 'invalid_grant', [50013]);
-    expectError(await challenge('garbage'), 'invalid_grant', [50013]);
+    expectError(await challenge(raw.toString('base64url')), 'invalid_grant', [55200]);
+    expectError(await challenge('garbage'), 'invalid_grant', [55200]);
 
     const other = await post(CHALLENGE_PATH, {
       client_id: OTHER_PUBLIC,
       continuation_token: token,
       challenge_type: ALL_TYPES,
     });
-    expectError(other, 'invalid_grant', [50013]);
+    expectError(other, 'invalid_grant', [55200]);
   });
 
   it('rejects an expired token', async () => {
@@ -681,7 +681,7 @@ describe('/challenge errors', () => {
     const token = (init.json() as { continuation_token: string }).continuation_token;
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    expectError(await challenge(token), 'expired_token', [70020]);
+    expectError(await challenge(token), 'expired_token', [552003]);
   });
 
   it('answers redirect for a password user whose client offers only oob and redirect', async () => {
@@ -751,17 +751,17 @@ describe('/token errors', () => {
     // An initiate token is neither a password nor an oob token.
     const init = await initiate(ALICE);
     const initToken = (init.json() as { continuation_token: string }).continuation_token;
-    expectError(await tokenPassword(initToken, ALICE_PASSWORD), 'invalid_grant', [90100]);
-    expectError(await tokenOob(initToken, '12345678'), 'invalid_grant', [90100]);
+    expectError(await tokenPassword(initToken, ALICE_PASSWORD), 'invalid_request', [90100]);
+    expectError(await tokenOob(initToken, '12345678'), 'invalid_request', [90100]);
 
     // A password-step token cannot redeem oob.
     const chal = await challenge(initToken);
     const passwordToken = (chal.json() as { continuation_token: string }).continuation_token;
-    expectError(await tokenOob(passwordToken, '12345678'), 'invalid_grant', [90100]);
+    expectError(await tokenOob(passwordToken, '12345678'), 'invalid_request', [90100]);
 
     // An oob-step token cannot redeem password.
     const { token: oobToken } = await oobChallenge();
-    expectError(await tokenPassword(oobToken, ALICE_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await tokenPassword(oobToken, ALICE_PASSWORD), 'invalid_request', [90100]);
   });
 
   it('rejects an invalid scope', async () => {
@@ -788,7 +788,7 @@ describe('/token errors', () => {
     expectError(
       await tokenPassword(token, ALICE_PASSWORD, { client_id: OTHER_PUBLIC }),
       'invalid_grant',
-      [50013],
+      [55200],
     );
     // Flip the last byte (appending a character is ignored when the length is a multiple of 4).
     const raw = Buffer.from(token, 'base64url');
@@ -796,7 +796,7 @@ describe('/token errors', () => {
     expectError(
       await tokenPassword(raw.toString('base64url'), ALICE_PASSWORD),
       'invalid_grant',
-      [50013],
+      [55200],
     );
   });
 
@@ -809,7 +809,7 @@ describe('/token errors', () => {
     const token = (chal.json() as { continuation_token: string }).continuation_token;
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    expectError(await tokenPassword(token, ALICE_PASSWORD), 'expired_token', [70020]);
+    expectError(await tokenPassword(token, ALICE_PASSWORD), 'expired_token', [552003]);
   });
 
   it('rejects a disabled account with a correct code (50057)', async () => {
@@ -830,14 +830,14 @@ describe('/token errors', () => {
       continuation_token: token,
       scope: SCOPE,
     });
-    expectError(signIn, 'invalid_grant', [90100]);
+    expectError(signIn, 'invalid_request', [90100]);
     const garbage = await post(TOKEN_PATH, {
       client_id: SPA,
       grant_type: 'continuation_token',
       continuation_token: 'x',
       scope: SCOPE,
     });
-    expectError(garbage, 'invalid_grant', [50013]);
+    expectError(garbage, 'invalid_grant', [55200]);
   });
 });
 

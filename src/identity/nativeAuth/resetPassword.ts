@@ -104,7 +104,7 @@ export async function handleResetChallenge(
   if (!offered) return;
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['started', 'oob'])) {
     return fail(request, reply, wrongStep());
@@ -145,7 +145,7 @@ export async function handleResetContinue(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['oob'])) return fail(request, reply, wrongStep());
 
@@ -169,7 +169,7 @@ export async function handleResetSubmit(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['verified'])) {
     return fail(request, reply, wrongStep());
@@ -200,7 +200,7 @@ export async function handleResetPoll(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['submitted'])) {
     return fail(request, reply, wrongStep());
