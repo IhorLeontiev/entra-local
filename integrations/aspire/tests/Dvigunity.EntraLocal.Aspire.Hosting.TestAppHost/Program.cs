@@ -25,6 +25,17 @@ if (settings["TlsCert"] is { Length: > 0 } cert && settings["TlsKey"] is { Lengt
 
 if (settings["SeedFile"] is { Length: > 0 } seed) entra.WithSeedFile(seed);
 
+// External ID helpers (need an image with ISSUER, NATIVE_AUTH and the OTP send callout).
+if (settings["CiamIssuer"] == "true") entra.WithCiamIssuer();
+if (settings["NativeAuth"] == "true") entra.WithNativeAuth();
+if (settings["OtpCalloutUrl"] is { Length: > 0 } calloutUrl && settings["OtpCalloutResource"] is { Length: > 0 } calloutResource)
+{
+    entra.WithOtpSendCallout(calloutUrl, calloutResource);
+    // Docker Desktop resolves host.docker.internal itself; Linux Docker Engine needs the host-gateway mapping (test only).
+    if (OperatingSystem.IsLinux())
+        entra.WithContainerRuntimeArgs("--add-host=host.docker.internal:host-gateway");
+}
+
 builder.Build().Run();
 
 public partial class Program;
