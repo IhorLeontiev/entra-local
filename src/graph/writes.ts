@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import { graphMetadataContextUrl } from '../http/pathmap.js';
+import { createBatchHandler } from './batch.js';
 import { authenticateGraph, canWriteUsers } from './auth.js';
 import { GraphMessages, graphErrorHandler, sendGraphError } from './errors.js';
 import { toGraphUser, type GraphDeps } from './handlers.js';
@@ -128,6 +129,8 @@ export function createGraphWritesPlugin(root: FastifyInstance): FastifyPluginCal
         .type('application/json')
         .send({ '@odata.context': graphMetadataContextUrl(config, 'Edm.Boolean'), value: true });
     });
+
+    graph.post('/v1.0/$batch', createBatchHandler(root, deps));
 
     done();
   };
