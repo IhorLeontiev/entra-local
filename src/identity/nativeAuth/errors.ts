@@ -4,7 +4,8 @@ import { sendOAuthError, type OAuthErrorOptions } from '../oauthErrors.js';
 
 /**
  * The only place for native-authentication error codes and texts. Every error is HTTP 400 with the
- * canonical AADSTS-style body (`oauthErrors.ts`); `correlation_id` echoes `client-request-id`.
+ * canonical AADSTS-style body (`oauthErrors.ts`); `correlation_id` echoes `client-request-id`, and the
+ * description carries the `Trace ID` / `Correlation ID` / `Timestamp` suffix the builder appends.
  * Values marked provisional are guesses at Entra External ID's wire contract, to be replaced from
  * golden fixtures captured against a real tenant.
  */

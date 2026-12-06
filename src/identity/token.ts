@@ -9,6 +9,7 @@ import { authenticateClient, field, type Body } from './clientAuth.js';
 import { autoGrantedRoles, resolveClientCredentialScope } from './clientCredentials.js';
 import { DEVICE_CODE_GRANT, handleDeviceCodeGrant } from './deviceCode.js';
 import { sendOAuthError } from './oauthErrors.js';
+import { entraTraceHeaders } from './requestTrace.js';
 
 /**
  * `POST /{tenant}/oauth2/v2.0/token`: the token endpoint, multiplexed by `grant_type` via the
@@ -364,7 +365,7 @@ export function registerTokenRoute(
 
   app.post(
     tenantRoute(TENANT_ENDPOINTS.token),
-    { preHandler: tenantGuard('oauth') },
+    { preHandler: tenantGuard('oauth'), onSend: entraTraceHeaders },
     async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
       const body = (request.body ?? {}) as Body;
       const grantType = field(body, 'grant_type');

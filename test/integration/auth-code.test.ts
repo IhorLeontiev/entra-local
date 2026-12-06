@@ -888,6 +888,25 @@ describe('canonical OAuth error convention (criterion 9)', () => {
     assertAadstsShape(res);
   });
 
+  it('carries the trace suffix and an x-ms-request-id equal to trace_id', async () => {
+    ctx = await buildTestApp();
+    const res = await ctx.inject({
+      method: 'POST',
+      url: TOKEN_PATH,
+      headers: { ...FORM_HEADERS, 'client-request-id': 'corr-42' },
+      payload: form({ grant_type: 'made_up_grant' }),
+    });
+    expect(res.statusCode).toBe(400);
+    const body = res.json() as Record<string, string>;
+    expect(body.correlation_id).toBe('corr-42');
+    expect(body.error_description).toMatch(
+      /\r\nTrace ID: \S+\r\nCorrelation ID: corr-42\r\nTimestamp: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z$/,
+    );
+    expect(body.error_description).toContain(`Trace ID: ${body.trace_id}`);
+    expect(res.headers['x-ms-request-id']).toBe(body.trace_id);
+    expect(res.headers['client-request-id']).toBe('corr-42');
+  });
+
   it('missing grant_type → invalid_request (400, no-store)', async () => {
     ctx = await buildTestApp();
     const res = await ctx.inject({
