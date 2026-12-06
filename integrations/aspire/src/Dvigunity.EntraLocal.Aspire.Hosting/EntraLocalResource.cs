@@ -28,6 +28,9 @@ public sealed partial class EntraLocalResource : ContainerResource, IResourceWit
     /// <summary>The (normalised) tenant id passed to <c>AddEntraLocal</c>, if any.</summary>
     internal string? ExplicitTenantId { get; }
 
+    /// <summary>True after <c>WithCiamIssuer</c>: <see cref="Issuer"/> uses the External ID (ciamlogin.com) form.</summary>
+    internal bool CiamIssuer { get; set; }
+
     /// <summary>True after <c>WithGraphWrites</c>: <see cref="GraphBaseUrl"/> uses the <c>/v1.0</c> prefix.</summary>
     internal bool GraphWrites { get; set; }
 
@@ -42,6 +45,17 @@ public sealed partial class EntraLocalResource : ContainerResource, IResourceWit
 
     /// <summary>The authority: <c>https://localhost:{port}/{tenantId}</c>.</summary>
     public string Authority => $"{Origin}/{TenantId}";
+
+    /// <summary>
+    /// The <c>iss</c> claim the emulator puts in tokens: <c>{origin}/{tenantId}/v2.0</c>, or after
+    /// <c>WithCiamIssuer</c> the External ID form <c>https://{tenantId}.ciamlogin.com/{tenantId}/v2.0</c>.
+    /// </summary>
+    public string Issuer => CiamIssuer
+        ? $"https://{TenantId}.ciamlogin.com/{TenantId}/v2.0"
+        : $"{Origin}/{TenantId}/v2.0";
+
+    /// <summary>The OpenID Connect discovery document URL: <c>{authority}/v2.0/.well-known/openid-configuration</c>.</summary>
+    public string DiscoveryEndpoint => $"{Authority}/v2.0/.well-known/openid-configuration";
 
     /// <summary>
     /// The Microsoft Graph base URL for SDK clients: <c>{origin}/v1.0</c> after <c>WithGraphWrites</c>, else

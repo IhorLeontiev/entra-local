@@ -289,6 +289,52 @@ public class ResourceModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Ciam_issuer_sets_ISSUER_and_the_Issuer_property()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443);
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0", entra.Resource.Issuer);
+
+        entra.WithCiamIssuer();
+        var expected = $"https://{DefaultTenant}.ciamlogin.com/{DefaultTenant}/v2.0";
+        Assert.Equal(expected, entra.Resource.Issuer);
+        Assert.Equal(expected, (await EnvAsync(entra.Resource))["ISSUER"]);
+    }
+
+    [Fact]
+    public async Task Ciam_issuer_follows_a_seed_file_tenant_added_afterwards()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant}\" }} }}");
+        var entra = NewBuilder().AddEntraLocal("entra").WithCiamIssuer();
+        entra.WithSeedFile(seed);
+
+        var expected = $"https://{FileTenant}.ciamlogin.com/{FileTenant}/v2.0";
+        Assert.Equal(expected, entra.Resource.Issuer);
+        Assert.Equal(expected, (await EnvAsync(entra.Resource))["ISSUER"]);
+    }
+
+    [Fact]
+    public void Discovery_endpoint_is_derived_from_the_authority()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443).WithCiamIssuer();
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0/.well-known/openid-configuration", entra.Resource.DiscoveryEndpoint);
+    }
+
+    [Fact]
+    public async Task Environment_helper_passes_issuer_discovery_and_graph_urls_lazily()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra", 9443);
+        var web = builder.AddContainer("web", "img").WithEntraLocalEnvironment(
+            entra, issuerVar: "ISS", discoveryEndpointVar: "DISC", graphBaseUrlVar: "GRAPH");
+        entra.WithCiamIssuer().WithGraphWrites(); // after the consumer: values are read lazily
+        var env = await EnvAsync(web.Resource);
+
+        Assert.Equal($"https://{DefaultTenant}.ciamlogin.com/{DefaultTenant}/v2.0", env["ISS"]);
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0/.well-known/openid-configuration", env["DISC"]);
+        Assert.Equal("https://localhost:9443/v1.0", env["GRAPH"]);
+    }
+
+    [Fact]
     public void Graph_base_url_follows_graph_writes()
     {
         var entra = NewBuilder().AddEntraLocal("entra", 9443);
@@ -433,12 +479,14 @@ public class ResourceModelTests : IDisposable
         var entra = builder.AddEntraLocal("entra");
         var api = builder.AddContainer("api", "img")
             .WithEntraLocalIdentityWeb(entra, "client-1")
-            .WithEntraLocalEnvironment(entra, "A", "B", "C", "D");
+            .WithEntraLocalEnvironment(entra, "A", "B", "C", "D", "E", "F", "G");
         var env = await EnvAsync(api.Resource);
 
         Assert.DoesNotContain(env.Values, v => v.Contains("localhost"));
         Assert.DoesNotContain("AzureAd__Instance", env.Keys);
         Assert.DoesNotContain("A", env.Keys);
+        Assert.DoesNotContain("E", env.Keys);
+        Assert.DoesNotContain("G", env.Keys);
     }
 
     [Fact]
