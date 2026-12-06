@@ -1,9 +1,9 @@
-# Native authentication (sign-in)
+# Native authentication
 
 Microsoft Entra External ID *native authentication* lets an app render its own sign-in UI and call the
 identity service directly (`initiate`, `challenge`, `token`) instead of redirecting the browser. Entra
-Local can emulate the sign-in half of it, so you can develop and test such a client locally. Sign-up and
-password reset through native authentication are not emulated yet.
+Local emulates sign-in, sign-up and password reset through it, so you can develop and test such a client
+locally.
 
 It is **off by default**: with the flag off nothing changes for existing clients.
 
@@ -20,6 +20,17 @@ It is **off by default**: with the flag off nothing changes for existing clients
 ```bash
 NATIVE_AUTH=true pnpm start
 ```
+
+Sign-up and password reset need their own settings as well (they only change what `start` answers; with
+the setting off the call answers `{ "challenge_type": "redirect" }`):
+
+| Flow | Needs |
+|---|---|
+| Sign-up | `NATIVE_AUTH` and `SELF_SERVICE_SIGNUP` |
+| Password reset | `NATIVE_AUTH`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` |
+
+With `REQUIRE_PASSWORD` on, sign-up also collects a password (`credential_required`); with it off the new
+account has no password and signs in with a code.
 
 ## Configure the client
 
@@ -50,9 +61,57 @@ NATIVE_AUTH=true pnpm start
 A continuation token stays valid for 15 minutes and can be reused, so a client may retry the same token
 after a wrong password or code. Tokens stop working when the emulator restarts.
 
+## Sign-up
+
+Endpoints: `POST <authority>/signup/v1.0/start`, `/challenge` and `/continue`. All take `client_id`; the
+`challenge_type` list must include `redirect`.
+
+1. `start` with `username` (the e-mail address) and `challenge_type`, optionally `password` and `attributes`.
+   Answers `{ "continuation_token" }`. An address that is already a user or a sign-in identity is
+   `user_already_exists`; the address must look like `name@domain.tld`.
+2. `challenge` with the token and `challenge_type`: sends an 8-digit code and answers the `oob` body (as for
+   sign-in). Calling it again sends a new code.
+3. `continue` with `grant_type=oob` and `oob`. The answer is the next need, as an error that carries a fresh
+   `continuation_token` to continue with:
+   - `credential_required`: send `grant_type=password` and `password` to `continue` with that token (you may
+     also call `challenge` first; it answers `{ "challenge_type": "password" }`).
+   - `attributes_required`: with `required_attributes` (`[{ "name", "type", "required": true }]`); send
+     `grant_type=attributes` and `attributes`.
+   - Otherwise `{ "continuation_token" }`: the account exists.
+4. `token` with `grant_type=continuation_token`, `continuation_token` and `scope` signs the new user in.
+
+**Attributes.** They come from the [user flow](directory-file.md) of the calling app; an app in no flow
+collects `givenName` and `surname` (display name "given surname"). `attributes` is a JSON object in a string:
+built-in attributes by name, custom attributes by wire name `extension_<extensionAppId without
+dashes>_<Name>`. Values may be strings: booleans as `"true"` / `"false"`, int64 as `"42"`. An unknown or
+wrong-typed attribute is `attribute_validation_failed` with `invalid_attributes: [{ "name" }]`; retry with the
+token in the error (at `start` there is no token). A boolean that is not `true` counts as missing.
+
+An early `password` or `attributes` at `start` is validated at once and kept, so the code can finish the
+sign-up. The password is never stored in the token, only its scrypt hash.
+
+## Password reset
+
+Endpoints: `POST <authority>/resetpassword/v1.0/start`, `/challenge`, `/continue`, `/submit` and
+`/poll_completion`.
+
+1. `start` with `username` (user principal name, sign-in identity or e-mail) and `challenge_type`. An unknown
+   or disabled account is `user_not_found`.
+2. `challenge` with the token and `challenge_type`: sends the code and answers the `oob` body. Calling it again
+   sends a new code.
+3. `continue` with `grant_type=oob` and `oob` answers `{ "continuation_token" }`.
+4. `submit` with the token and `new_password` (at least 8 characters) answers `{ "continuation_token",
+   "poll_interval": 1 }`. The password is applied at once; an account without a password gets one.
+5. `poll_completion` with the token answers `{ "status": "succeeded", "continuation_token" }`.
+6. `token` with `grant_type=continuation_token` and that token signs the user in.
+
+Codes sent by sign-up and reset appear in the log and the outbox with `requestType` `signUp` /
+`passwordReset` and `surface: "native"`.
+
 ## Reading codes
 
-- **Log:** `[simulated e-mail] verification code for <address>: <code> (signIn, client <clientId>)`.
+- **Log:** `[simulated e-mail] verification code for <address>: <code> (signIn, client <clientId>)` (the
+  request type is `signIn`, `signUp` or `passwordReset`).
 - **Outbox:** `GET /admin/api/outbox?to=<address>` answers `{ "value": [ { "id", "createdAt",
   "requestType", "channel", "to", "code", "clientId", "surface" } ] }`, newest first, the last 100,
   in memory only. `to` is a case-insensitive exact match. Hosted sign-up and password reset codes appear
@@ -74,6 +133,14 @@ Errors are HTTP 400 (an unknown tenant is the exception: its body has only `erro
 | Expired token | `expired_token` | 70020 | |
 | Token used at the wrong step | `invalid_grant` | 90100 | |
 | Wrong password | `invalid_grant` | 50126 | the token can be retried |
+| Address already taken (sign-up) | `user_already_exists` | 1003037 | also for a replayed final step |
+| Invalid address (sign-up) | `invalid_request` | 90100 | |
+| Password required (sign-up) | `credential_required` | 55103 | carries `continuation_token` |
+| Attributes required (sign-up) | `attributes_required` | 55106 | carries `continuation_token` and `required_attributes` |
+| Invalid attributes | `invalid_grant` | 55107 | `suberror: attribute_validation_failed`, `invalid_attributes`, `continuation_token` (none at `start`) |
+| `attributes` not a JSON object | `invalid_request` | 900144 | |
+| Password shorter than 8 characters | `invalid_grant` | 399246 | `suberror: password_too_short` |
+| Grant not supported by `continue` | `unsupported_grant_type` | 70003 | |
 | Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value` |
 | Disabled account | `invalid_grant` | 50057 | checked after the credential |
 | Invalid scope | `invalid_scope` | 70011 | |
@@ -88,7 +155,14 @@ Some codes and texts are provisional guesses at Entra's behaviour; see the
 - Continuation tokens are not single-use and do not survive a restart.
 - The account decides the method (a password user never falls back to a code); the client's list only
   limits what may be offered.
-- `REQUIRE_PASSWORD` is ignored: a password is checked whenever the account has one.
-- Sign-up, password reset and `grant_type=continuation_token` are not supported yet.
+- Sign-in ignores `REQUIRE_PASSWORD`: a password is checked whenever the account has one. Sign-up asks for
+  a password only when it is on.
+- Only `password_too_short` is reported for a password (the one rule is "at least 8 characters"), never
+  `password_too_weak`.
+- The final steps of sign-up and reset can be replayed until their token expires (a replayed sign-up is
+  `user_already_exists`; a replayed `submit` applies the password again).
+- Hosted sign-up does not collect the user flow's attributes or create identities; native sign-up does.
+- `required_attributes` has no `options.regex`; `username` on the `continuation_token` grant is ignored.
+- A password reset is applied at `submit`, and `poll_completion` is immediately `succeeded`.
 
 Spec: [`specs/2026-12-05_36-native-auth.md`](../specs/2026-12-05_36-native-auth.md).
