@@ -5,8 +5,10 @@ import {
   defaultDisplayName,
   generateCode,
   hashCode,
+  isPasswordResetEnabled,
   isPlausibleEmail,
   normalizeEmail,
+  passwordPolicyProblem,
   validatePassword,
   type SelfServiceState,
 } from '../../src/identity/selfService.js';
@@ -87,6 +89,20 @@ describe('password policy', () => {
   });
   it('requires the confirmation to match', () => {
     expect(validatePassword('12345678', '12345679')).toMatch(/do not match/);
+  });
+  it('passwordPolicyProblem reports only password_too_short', () => {
+    expect(passwordPolicyProblem('')).toBe('password_too_short');
+    expect(passwordPolicyProblem('1234567')).toBe('password_too_short');
+    expect(passwordPolicyProblem('12345678')).toBeNull();
+  });
+});
+
+describe('isPasswordResetEnabled', () => {
+  it('needs password mode and PASSWORD_RESET', () => {
+    expect(isPasswordResetEnabled({ requirePassword: true, passwordReset: true })).toBe(true);
+    expect(isPasswordResetEnabled({ requirePassword: true, passwordReset: false })).toBe(false);
+    expect(isPasswordResetEnabled({ requirePassword: false, passwordReset: true })).toBe(false);
+    expect(isPasswordResetEnabled({ requirePassword: false, passwordReset: false })).toBe(false);
   });
 });
 
