@@ -1,7 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   BUILT_IN_ATTRIBUTES,
-  isValueOfType,
   type CustomAttributeDataType,
 } from '../../config/customAttributes.js';
 import type { ResolvedUserFlow } from '../../config/directoryFile.js';
@@ -30,6 +29,7 @@ import {
   readOfferedChallengeTypes,
   sendJson,
   sendOobCode,
+  sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
@@ -102,20 +102,17 @@ function coerce(
     case 'boolean': {
       if (typeof value === 'boolean') return value;
       const text = typeof value === 'string' ? value.toLowerCase() : '';
-      return text === 'true' ? true : text === 'false' ? false : undefined;
+      if (text === 'true') return true;
+      if (text === 'false') return false;
+      return undefined;
     }
     case 'int64': {
-      // Only safe integers, so a stored value is exactly what was sent (no silent rounding). A
-      // string must be canonical: no `+`, no leading zeros, no `-0`.
-      let n: number | undefined;
-      if (typeof value === 'number') n = value;
-      else if (typeof value === 'string' && /^-?\d+$/.test(value)) {
-        const parsed = Number(value);
-        n = String(parsed) === value ? parsed : undefined;
-      }
-      return n !== undefined && Number.isSafeInteger(n) && isValueOfType('int64', n)
-        ? n
-        : undefined;
+      // Only safe integers (all within int64), so a stored value is exactly what was sent (no
+      // silent rounding). A string must be canonical: no `+`, no leading zeros, no `-0`.
+      if (typeof value === 'number') return Number.isSafeInteger(value) ? value : undefined;
+      if (typeof value !== 'string' || !/^-?\d+$/.test(value)) return undefined;
+      const n = Number(value);
+      return Number.isSafeInteger(n) && String(n) === value ? n : undefined;
     }
   }
 }
@@ -170,9 +167,6 @@ function reissue(
   patch: { step?: SignUpStep; codeHash?: string; passwordHash?: string } = {},
 ): string {
   const { v: _v, exp: _exp, codeHash: _codeHash, ...rest } = state;
-  void _v;
-  void _exp;
-  void _codeHash;
   return ctx.tokens.issue({ ...rest, ...patch });
 }
 
@@ -197,7 +191,7 @@ export async function handleSignUpStart(
     !offered.has('oob') ||
     (ctx.config.requirePassword && !offered.has('password'))
   ) {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
 
   const email = normalizeEmail(username);
@@ -262,12 +256,12 @@ export async function handleSignUpChallenge(
   }
 
   if (state.step === 'password_required') {
-    if (!offered.has('password')) return sendJson(reply, { challenge_type: 'redirect' });
+    if (!offered.has('password')) return sendRedirect(reply);
     return sendJson(reply, { challenge_type: 'password', continuation_token: reissue(ctx, state) });
   }
 
   // `started` or `oob`: send a code. Calling again with the newest token is a resend.
-  if (!offered.has('oob')) return sendJson(reply, { challenge_type: 'redirect' });
+  if (!offered.has('oob')) return sendRedirect(reply);
   const code = await sendOobCode(ctx, request, reply, {
     requestType: 'signUp',
     to: state.email,

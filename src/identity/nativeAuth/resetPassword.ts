@@ -11,6 +11,7 @@ import {
   readOfferedChallengeTypes,
   sendJson,
   sendOobCode,
+  sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
@@ -73,7 +74,7 @@ export async function handleResetStart(
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
 
-  if (!isPasswordResetEnabled(ctx.config)) return sendJson(reply, { challenge_type: 'redirect' });
+  if (!isPasswordResetEnabled(ctx.config)) return sendRedirect(reply);
 
   // A disabled account is indistinguishable from an unknown one.
   const user = findUserByName(ctx, username.trim());
@@ -81,7 +82,7 @@ export async function handleResetStart(
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (address === null || !offered.has('oob')) {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
 
   sendJson(reply, {
@@ -115,7 +116,7 @@ export async function handleResetChallenge(
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (address === null || !offered.has('oob')) {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
 
   const code = await sendOobCode(ctx, request, reply, {
