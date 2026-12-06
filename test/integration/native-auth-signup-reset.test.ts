@@ -598,6 +598,36 @@ describe('sign-up: data given at start', () => {
     ]);
   });
 
+  it('counts an empty int64 or boolean as missing, not invalid', async () => {
+    await startApp();
+    const { token, code } = await startToOob(NEW_EMAIL, { password: PASSWORD });
+    const needAttributes = await suOob(token, code);
+    const body = expectError(
+      await suAttributes(tokenOf(needAttributes), {
+        ...FULL_ATTRIBUTES,
+        [POINTS]: '',
+        [TERMS]: '',
+      }),
+      'attributes_required',
+      [55106],
+      { extraKeys: NEXT_TOKEN_AND_ATTRIBUTES },
+    );
+    expect((body.required_attributes as { name: string }[]).map((a) => a.name)).toEqual([
+      POINTS,
+      TERMS,
+    ]);
+  });
+
+  it('refuses an int64 that would lose precision', async () => {
+    await startApp();
+    expectError(
+      await suStart(NEW_EMAIL, { attributes: attrs({ [POINTS]: '9007199254740993' }) }),
+      'invalid_grant',
+      [55107],
+      { suberror: 'attribute_validation_failed', extraKeys: ['invalid_attributes'] },
+    );
+  });
+
   it('counts an empty value and a false consent as missing', async () => {
     await startApp();
     const { token, code } = await startToOob(NEW_EMAIL, { password: PASSWORD });
@@ -1367,6 +1397,15 @@ describe('password reset: wrong steps, flows and parameters', () => {
     expectError(await tokenContinuation(completed), 'invalid_grant', [50034]);
   });
 
+  it('answers 50034 at challenge, and sends no code, when the user was disabled after start', async () => {
+    await startApp();
+    const started = tokenOf(await rpStart(ADA));
+    const ada = ctx.app.store.users.getByUpn(ADA)!;
+    ctx.app.store.users.update(ada.id, { accountEnabled: false });
+    expectError(await rpChallenge(started), 'user_not_found', [50034]);
+    expect(await outbox(ADA)).toEqual([]);
+  });
+
   it('answers 50034 at challenge when the user was deleted after start', async () => {
     await startApp();
     const started = tokenOf(await rpStart(ADA));
@@ -1436,6 +1475,22 @@ describe('continuation_token grant', () => {
     expectError(await tokenContinuation(completed), 'invalid_grant', [50057]);
     ctx.app.store.users.delete(user.id);
     expectError(await tokenContinuation(completed), 'invalid_grant', [50034]);
+  });
+});
+
+describe('error bodies on the native paths', () => {
+  it('answers an OAuth-shaped error for a wrong content type under signup and resetpassword', async () => {
+    await startApp();
+    for (const path of [`${SU}/start`, `${RP}/start`]) {
+      const res = await ctx.inject({
+        method: 'POST',
+        url: path,
+        headers: { 'content-type': 'text/plain' },
+        payload: 'client_id=x',
+      });
+      expect(res.statusCode).toBeGreaterThanOrEqual(400);
+      expect(typeof jsonOf(res).error).toBe('string');
+    }
   });
 });
 

@@ -64,7 +64,7 @@ describe('parseAttributesField', () => {
         values: { Terms: expected },
       });
     }
-    for (const bad of ['yes', '1', 1, null, '', 'truee']) {
+    for (const bad of ['yes', '1', 1, null, 'truee']) {
       expect(parse({ [`${PREFIX}Terms`]: bad })).toEqual({
         ok: false,
         reason: 'invalid',
@@ -76,17 +76,37 @@ describe('parseAttributesField', () => {
   it('coerces int64 from JSON integers and integer strings only', () => {
     expect(parse({ [`${PREFIX}Points`]: 7 })).toEqual({ ok: true, values: { Points: 7 } });
     expect(parse({ [`${PREFIX}Points`]: '-7' })).toEqual({ ok: true, values: { Points: -7 } });
+    for (const bad of [1.5, '1.5', 'abc', ' 7', '7 ', true, null, 2 ** 63, '9223372036854775808']) {
+      expect(parse({ [`${PREFIX}Points`]: bad })).toEqual({
+        ok: false,
+        reason: 'invalid',
+        invalid: [`${PREFIX}Points`],
+      });
+    }
+  });
+
+  it('keeps an empty string for boolean and int64 too (missing, not invalid)', () => {
+    expect(parse({ [`${PREFIX}Terms`]: '', [`${PREFIX}Points`]: '' })).toEqual({
+      ok: true,
+      values: { Terms: '', Points: '' },
+    });
+  });
+
+  it('accepts int64 only as exact safe integers', () => {
+    expect(parse({ [`${PREFIX}Points`]: '9007199254740991' })).toEqual({
+      ok: true,
+      values: { Points: 9007199254740991 },
+    });
+    expect(parse({ [`${PREFIX}Points`]: '0' })).toEqual({ ok: true, values: { Points: 0 } });
     for (const bad of [
-      1.5,
-      '1.5',
-      'abc',
-      '',
-      ' 7',
-      '7 ',
-      true,
-      null,
-      2 ** 63,
-      '9223372036854775808',
+      '9007199254740993',
+      '9007199254740992',
+      '-9007199254740992',
+      9007199254740992,
+      '+5',
+      '007',
+      '-0',
+      '00',
     ]) {
       expect(parse({ [`${PREFIX}Points`]: bad })).toEqual({
         ok: false,

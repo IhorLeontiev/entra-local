@@ -30,7 +30,7 @@ the setting off the call answers `{ "challenge_type": "redirect" }`):
 | Password reset | `NATIVE_AUTH`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` |
 
 With `REQUIRE_PASSWORD` on, sign-up also collects a password (`credential_required`); with it off the new
-account has no password and signs in with a code.
+account has no password unless one was given at `start`, and signs in with a code.
 
 ## Configure the client
 
