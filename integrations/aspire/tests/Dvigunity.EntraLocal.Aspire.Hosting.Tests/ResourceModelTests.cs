@@ -42,7 +42,7 @@ public class ResourceModelTests : IDisposable
         Assert.Equal("ihorleontiev/entra-local", image.Image);
         Assert.Equal(EntraLocalContainerImageTags.Tag, image.Tag);
         Assert.NotEqual("latest", image.Tag);
-        Assert.Equal("0.1.2-dvigunity.1", image.Tag);
+        Assert.Equal("0.1.3-dvigunity.1", image.Tag);
     }
 
     [Fact]
