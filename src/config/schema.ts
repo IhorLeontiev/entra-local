@@ -86,6 +86,7 @@ export const RawConfigSchema = z
     passwordReset: zBool,
     logoutRedirect: zBool,
     nativeAuth: zBool,
+    graphWrites: zBool,
     seedOnStart: zBool.optional(),
     seedFile: z.string().min(1).optional(),
     tokenLifetimeAuthCode: zInt(1),
@@ -161,6 +162,8 @@ export interface Config {
   readonly logoutRedirect: boolean;
   /** Entra External ID native authentication API (/initiate, /challenge, password and oob grants); default false. */
   readonly nativeAuth: boolean;
+  /** Microsoft Graph user writes (POST/PATCH/DELETE users, revokeSignInSessions, `$batch`); default false. */
+  readonly graphWrites: boolean;
   readonly seedOnStart?: boolean;
   /** Absolute path of the declarative directory file (`SEED_FILE`), when configured. */
   readonly seedFile?: string;
@@ -224,6 +227,7 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
     passwordReset: raw.passwordReset,
     logoutRedirect: raw.logoutRedirect,
     nativeAuth: raw.nativeAuth,
+    graphWrites: raw.graphWrites,
     ...(raw.seedOnStart !== undefined ? { seedOnStart: raw.seedOnStart } : {}),
     ...(raw.seedFile !== undefined ? { seedFile: raw.seedFile } : {}),
     ...(directory !== undefined ? { directory } : {}),

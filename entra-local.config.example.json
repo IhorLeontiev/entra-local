@@ -15,6 +15,7 @@
   "passwordReset": false,
   "logoutRedirect": false,
   "nativeAuth": false,
+  "graphWrites": false,
   "tokenLifetimes": {
     "authCode": 300,
     "idToken": 3600,
