@@ -212,9 +212,10 @@ export async function sendOobCode(
     surface: 'native',
     ...(locale !== undefined ? { locale } : {}),
     correlationId: correlationId(request),
+    clientIp: request.ip,
   });
   if (!delivery.delivered) {
-    fail(request, reply, codeSendFailed());
+    fail(request, reply, codeSendFailed(delivery.errorCode));
     return undefined;
   }
   return code;

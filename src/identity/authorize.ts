@@ -15,6 +15,7 @@ import {
 import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
+import { correlationId } from './token.js';
 import {
   isPasswordResetEnabled,
   runSelfServiceStep,
@@ -676,6 +677,8 @@ async function handleSelfService(
     issuer: ctx.issuer,
     clientId: v.app.appId,
     locale: primaryLanguageTag(request.headers['accept-language']),
+    clientIp: request.ip,
+    correlationId: correlationId(request),
   };
   const outcome = await runSelfServiceStep(
     {

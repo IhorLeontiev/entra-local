@@ -54,6 +54,10 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
     graphWrites: env.GRAPH_WRITES,
     seedOnStart: env.SEED_ON_START,
     seedFile: env.SEED_FILE,
+    otpSendCalloutUrl: env.OTP_SEND_CALLOUT_URL,
+    otpSendCalloutResource: env.OTP_SEND_CALLOUT_RESOURCE,
+    otpSendCalloutTimeoutMs: env.OTP_SEND_CALLOUT_TIMEOUT_MS,
+    otpSendCalloutMaxRetries: env.OTP_SEND_CALLOUT_MAX_RETRIES,
     tokenLifetimeAuthCode: env.TOKEN_LIFETIME_AUTH_CODE_SECONDS,
     tokenLifetimeId: env.TOKEN_LIFETIME_ID_SECONDS,
     tokenLifetimeAccess: env.TOKEN_LIFETIME_ACCESS_SECONDS,
@@ -99,6 +103,15 @@ const ConfigFileSchema = z
     graphWrites: z.unknown(),
     seedOnStart: z.unknown(),
     seedFile: z.unknown(),
+    otpSendCallout: z
+      .object({
+        url: z.unknown(),
+        resource: z.unknown(),
+        timeoutMs: z.unknown(),
+        maxRetries: z.unknown(),
+      })
+      .partial()
+      .optional(),
     tokenLifetimes: z
       .object({
         authCode: z.unknown(),
@@ -133,6 +146,7 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
   const file = ConfigFileSchema.parse(parsed);
   const tls = file.tls ?? {};
   const lifetimes = file.tokenLifetimes ?? {};
+  const otp = file.otpSendCallout ?? {};
   return defined({
     host: file.host,
     port: file.port,
@@ -158,6 +172,10 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
     graphWrites: file.graphWrites,
     seedOnStart: file.seedOnStart,
     seedFile: file.seedFile,
+    otpSendCalloutUrl: otp.url,
+    otpSendCalloutResource: otp.resource,
+    otpSendCalloutTimeoutMs: otp.timeoutMs,
+    otpSendCalloutMaxRetries: otp.maxRetries,
     tokenLifetimeAuthCode: lifetimes.authCode,
     tokenLifetimeId: lifetimes.idToken,
     tokenLifetimeAccess: lifetimes.accessToken,
@@ -196,6 +214,10 @@ const FLAT_TO_ENV: Record<string, string> = {
   graphWrites: 'GRAPH_WRITES',
   seedOnStart: 'SEED_ON_START',
   seedFile: 'SEED_FILE',
+  otpSendCalloutUrl: 'OTP_SEND_CALLOUT_URL',
+  otpSendCalloutResource: 'OTP_SEND_CALLOUT_RESOURCE',
+  otpSendCalloutTimeoutMs: 'OTP_SEND_CALLOUT_TIMEOUT_MS',
+  otpSendCalloutMaxRetries: 'OTP_SEND_CALLOUT_MAX_RETRIES',
   tokenLifetimeAuthCode: 'TOKEN_LIFETIME_AUTH_CODE_SECONDS',
   tokenLifetimeId: 'TOKEN_LIFETIME_ID_SECONDS',
   tokenLifetimeAccess: 'TOKEN_LIFETIME_ACCESS_SECONDS',
@@ -226,6 +248,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 
   const issues: { key: string; message: string }[] = [];
+
+  // An empty OTP_SEND_CALLOUT_URL or OTP_SEND_CALLOUT_RESOURCE counts as unset (like SEED_FILE).
+  if (typeof merged.otpSendCalloutUrl === 'string' && merged.otpSendCalloutUrl.trim() === '') {
+    delete merged.otpSendCalloutUrl;
+  }
+  if (
+    typeof merged.otpSendCalloutResource === 'string' &&
+    merged.otpSendCalloutResource.trim() === ''
+  ) {
+    delete merged.otpSendCalloutResource;
+  }
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
   // fails fast with the JSON path of each problem. An empty value counts as unset.

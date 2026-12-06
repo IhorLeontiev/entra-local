@@ -19,9 +19,14 @@ export interface CodeDeliveryRequest {
   /** Primary language tag of the request (`Accept-Language`), when known. */
   locale?: string;
   correlationId?: string;
+  /** Client IP of the request, when known (hosted and native pass it). */
+  clientIp?: string;
 }
 
-export type CodeDeliveryResult = { delivered: true } | { delivered: false; reason: string };
+/** `errorCode`: the custom-extension error code (1003xxx) when a callout sender failed. */
+export type CodeDeliveryResult =
+  | { delivered: true }
+  | { delivered: false; reason: string; errorCode?: number };
 
 /** A pluggable transport for verification codes. */
 export interface CodeSender {
