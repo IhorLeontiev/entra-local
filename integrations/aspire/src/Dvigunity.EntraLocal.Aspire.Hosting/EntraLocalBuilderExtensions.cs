@@ -179,6 +179,24 @@ public static class EntraLocalBuilderExtensions
         return builder.WithEnvironment("GRAPH_WRITES", Flag(enabled));
     }
 
+    /// <summary>
+    /// Makes the emulator issue tokens with the Microsoft Entra External ID issuer
+    /// <c>https://{tenantId}.ciamlogin.com/{tenantId}/v2.0</c> (sets <c>ISSUER</c>, resolved lazily so a tenant id
+    /// from a later <see cref="WithSeedFile"/> is used) and updates <see cref="EntraLocalResource.Issuer"/>. Discovery,
+    /// token and JWKS URLs stay on the localhost origin; point consumers at
+    /// <see cref="EntraLocalResource.DiscoveryEndpoint"/> instead of deriving metadata from the issuer. SPAs also put
+    /// <c>{tenantId}.ciamlogin.com</c> in MSAL <c>knownAuthorities</c>. Needs an emulator image with the
+    /// <c>ISSUER</c> setting.
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithCiamIssuer(
+        this IResourceBuilder<EntraLocalResource> builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var resource = builder.Resource;
+        resource.CiamIssuer = true;
+        return builder.WithEnvironment(ctx => ctx.EnvironmentVariables["ISSUER"] = resource.Issuer);
+    }
+
     /// <summary>Sets <c>LOGOUT_REDIRECT</c> (honour <c>post_logout_redirect_uri</c> on sign-out).</summary>
     public static IResourceBuilder<EntraLocalResource> WithLogoutRedirect(
         this IResourceBuilder<EntraLocalResource> builder, bool enabled = true) =>
@@ -213,12 +231,17 @@ public static class EntraLocalBuilderExtensions
     /// <summary>
     /// Passes the emulator settings under caller-chosen environment variable names. A null name is skipped.
     /// The authority is <c>https://localhost:{port}/{tenantId}</c>, the instance has a trailing slash and
-    /// known authorities is <c>localhost:{port}</c>.
+    /// known authorities is <c>localhost:{port}</c>. <paramref name="issuerVar"/>,
+    /// <paramref name="discoveryEndpointVar"/> and <paramref name="graphBaseUrlVar"/> receive
+    /// <see cref="EntraLocalResource.Issuer"/>, <see cref="EntraLocalResource.DiscoveryEndpoint"/> and
+    /// <see cref="EntraLocalResource.GraphBaseUrl"/>; all values are read lazily, so <c>WithCiamIssuer</c> and
+    /// <c>WithGraphWrites</c> may be called after this helper.
     /// </summary>
     public static IResourceBuilder<T> WithEntraLocalEnvironment<T>(
         this IResourceBuilder<T> builder, IResourceBuilder<EntraLocalResource> entraLocal,
         string? authorityVar = null, string? instanceVar = null, string? tenantIdVar = null,
-        string? knownAuthoritiesVar = null) where T : IResourceWithEnvironment
+        string? knownAuthoritiesVar = null, string? issuerVar = null, string? discoveryEndpointVar = null,
+        string? graphBaseUrlVar = null) where T : IResourceWithEnvironment
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(entraLocal);
@@ -232,6 +255,9 @@ public static class EntraLocalBuilderExtensions
             if (instanceVar is not null) ctx.EnvironmentVariables[instanceVar] = entra.Instance;
             if (tenantIdVar is not null) ctx.EnvironmentVariables[tenantIdVar] = entra.TenantId;
             if (knownAuthoritiesVar is not null) ctx.EnvironmentVariables[knownAuthoritiesVar] = entra.KnownAuthority;
+            if (issuerVar is not null) ctx.EnvironmentVariables[issuerVar] = entra.Issuer;
+            if (discoveryEndpointVar is not null) ctx.EnvironmentVariables[discoveryEndpointVar] = entra.DiscoveryEndpoint;
+            if (graphBaseUrlVar is not null) ctx.EnvironmentVariables[graphBaseUrlVar] = entra.GraphBaseUrl;
         });
     }
 
