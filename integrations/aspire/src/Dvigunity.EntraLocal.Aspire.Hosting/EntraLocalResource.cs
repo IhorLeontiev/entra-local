@@ -28,6 +28,9 @@ public sealed partial class EntraLocalResource : ContainerResource, IResourceWit
     /// <summary>The (normalised) tenant id passed to <c>AddEntraLocal</c>, if any.</summary>
     internal string? ExplicitTenantId { get; }
 
+    /// <summary>True after <c>WithGraphWrites</c>: <see cref="GraphBaseUrl"/> uses the <c>/v1.0</c> prefix.</summary>
+    internal bool GraphWrites { get; set; }
+
     /// <summary>The fixed host port the emulator is published on.</summary>
     public int Port { get; }
 
@@ -39,6 +42,14 @@ public sealed partial class EntraLocalResource : ContainerResource, IResourceWit
 
     /// <summary>The authority: <c>https://localhost:{port}/{tenantId}</c>.</summary>
     public string Authority => $"{Origin}/{TenantId}";
+
+    /// <summary>
+    /// The Microsoft Graph base URL for SDK clients: <c>{origin}/v1.0</c> after <c>WithGraphWrites</c>, else
+    /// <c>{origin}/graph/v1.0</c>. The compat host answers <c>/v1.0</c> only with Graph writes on; batching (a write
+    /// feature) needs <c>/v1.0</c> as the first path segment for the .NET Graph SDK serializer, while reads also
+    /// work on <c>/graph/v1.0</c>.
+    /// </summary>
+    public string GraphBaseUrl => GraphWrites ? $"{Origin}/v1.0" : $"{Origin}/graph/v1.0";
 
     /// <summary>The MSAL <c>knownAuthorities</c> entry: <c>localhost:{port}</c>.</summary>
     public string KnownAuthority => $"localhost:{Port}";
