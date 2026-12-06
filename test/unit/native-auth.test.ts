@@ -9,15 +9,17 @@ import {
 } from '../../src/identity/codeDelivery.js';
 import {
   deliveryAddress,
+  checkChallengeTypes,
   maskEmailLabel,
-  parseChallengeTypes,
 } from '../../src/identity/nativeAuth/common.js';
+import { missingRedirect, unsupportedChallengeType } from '../../src/identity/nativeAuth/errors.js';
 import {
   CONTINUATION_TTL_MS,
   codeMatches,
   createContinuationTokens,
   hashNativeCode,
   inSteps,
+  type ChallengeType,
   type ContinuationState,
   type ResetState,
   type SignInState,
@@ -197,6 +199,7 @@ describe('createContinuationTokens', () => {
     step: 'initiated' as const,
     clientId: 'c1',
     userId: 'u1',
+    challengeTypes: ['password', 'redirect'] as ChallengeType[],
   };
 
   it('opens a token for the client it was issued to', () => {
@@ -282,11 +285,15 @@ describe('createContinuationTokens: sign-up and reset states', () => {
       { flow: 'signup', step: 'started', email: 'a@b.dev', codeHash: 7 },
       { flow: 'reset', step: 'started' }, // no userId
       { flow: 'reset', step: 'password', userId: 'u1' }, // sign-in step
-      { flow: 'signin', step: 'started', userId: 'u1' }, // sign-up step
-      { flow: 'signin', step: 'oob' }, // no userId
+      { flow: 'signin', step: 'started', userId: 'u1', challengeTypes: [] }, // sign-up step
+      { flow: 'signin', step: 'oob', challengeTypes: [] }, // no userId
+      { flow: 'signin', step: 'oob', userId: 'u1' }, // no challengeTypes
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: 'oob' }, // not a list
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: ['magic'] }, // unknown type
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [7] },
       { flow: 'other', step: 'started', userId: 'u1' },
-      { flow: 'signin', step: 'oob', userId: 'u1', v: 2 },
-      { flow: 'signin', step: 'oob', userId: 'u1', exp: 'soon' },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], v: 2 },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], exp: 'soon' },
     ];
     for (const state of bad) {
       expect(tokens.open(forge(state), 'c1')).toEqual({ ok: false, reason: 'invalid' });
@@ -316,6 +323,7 @@ describe('hashNativeCode / codeMatches', () => {
     step: 'oob' as const,
     clientId: 'c1',
     userId: 'u1',
+    challengeTypes: ['oob', 'redirect'] as ChallengeType[],
     codeHash: hashNativeCode('u1', '12345678'),
     exp: 0,
   };
@@ -380,15 +388,30 @@ describe('maskEmailLabel', () => {
   });
 });
 
-describe('parseChallengeTypes', () => {
-  it('splits on whitespace and ignores unknown types', () => {
-    expect([...parseChallengeTypes('password  oob\tredirect')].sort()).toEqual([
+describe('checkChallengeTypes', () => {
+  it('splits on whitespace and returns the offered set', () => {
+    const checked = checkChallengeTypes('password  oob\tredirect');
+    expect('offered' in checked && [...checked.offered].sort()).toEqual([
       'oob',
       'password',
       'redirect',
     ]);
-    expect([...parseChallengeTypes('password magic')]).toEqual(['password']);
-    expect(parseChallengeTypes('').size).toBe(0);
+    const lone = checkChallengeTypes('  redirect ');
+    expect('offered' in lone && [...lone.offered]).toEqual(['redirect']);
+  });
+
+  it('refuses an unknown type, checked before the missing redirect', () => {
+    expect(checkChallengeTypes('password magic redirect')).toEqual({
+      failure: unsupportedChallengeType(),
+    });
+    expect(checkChallengeTypes('password magic')).toEqual({
+      failure: unsupportedChallengeType(),
+    });
+  });
+
+  it('refuses a list without redirect', () => {
+    expect(checkChallengeTypes('password oob')).toEqual({ failure: missingRedirect() });
+    expect(checkChallengeTypes('')).toEqual({ failure: missingRedirect() });
   });
 });
 

@@ -458,25 +458,49 @@ describe('/initiate errors and method selection', () => {
     expect(body.continuation_token).toBeUndefined();
   });
 
-  it('rejects each missing parameter with 900144', async () => {
+  it('rejects each missing parameter with 900144 (client_id is 90100)', async () => {
     await startApp();
     const full = { client_id: SPA, username: ALICE, challenge_type: ALL_TYPES };
-    for (const name of ['client_id', 'username', 'challenge_type'] as const) {
+    for (const name of ['username', 'challenge_type'] as const) {
       const fields: Record<string, string> = { ...full };
       delete fields[name];
       expectError(await post(INITIATE_PATH, fields), 'invalid_request', [900144], {
         description: new RegExp(`'${name}'`),
       });
     }
+    const { client_id: _clientId, ...noClient } = full;
+    void _clientId;
+    expectError(await post(INITIATE_PATH, noClient), 'invalid_request', [90100], {
+      description: /client_id parameter/,
+    });
+  });
+
+  it('rejects an empty and a non-GUID client_id with 90100', async () => {
+    await startApp();
+    for (const clientId of ['', 'unknown-client']) {
+      const res = await post(INITIATE_PATH, {
+        client_id: clientId,
+        username: ALICE,
+        challenge_type: ALL_TYPES,
+      });
+      expectError(res, 'invalid_request', [90100], {
+        description: /client_id parameter is empty or not valid/,
+      });
+    }
   });
 
   it("requires 'redirect' in challenge_type", async () => {
     await startApp();
-    expectError(await initiate(ALICE, 'password oob'), 'invalid_request', [900144], {
+    expectError(await initiate(ALICE, 'password oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
-    // Unknown values are ignored: nothing is left, so redirect is missing.
-    expectError(await initiate(ALICE, 'magic'), 'invalid_request', [900144]);
+    // An unsupported value is reported before the missing redirect.
+    expectError(await initiate(ALICE, 'magic'), 'invalid_request', [90100], {
+      description: /unsupported challenge type/,
+    });
+    expectError(await initiate(ALICE, 'password magic redirect'), 'invalid_request', [90100], {
+      description: /unsupported challenge type/,
+    });
   });
 
   it('answers redirect when the account cannot use an offered method', async () => {
@@ -500,13 +524,13 @@ describe('/initiate errors and method selection', () => {
       username: ALICE,
       challenge_type: ALL_TYPES,
     });
-    expectError(init, 'invalid_client', [700016], { description: new RegExp(unknown) });
+    expectError(init, 'unauthorized_client', [700016], { description: new RegExp(unknown) });
     const chal = await post(CHALLENGE_PATH, {
       client_id: unknown,
       continuation_token: 'x',
       challenge_type: ALL_TYPES,
     });
-    expectError(chal, 'invalid_client', [700016]);
+    expectError(chal, 'unauthorized_client', [700016]);
     const tok = await post(TOKEN_PATH, {
       client_id: unknown,
       continuation_token: 'x',
@@ -514,7 +538,7 @@ describe('/initiate errors and method selection', () => {
       password: 'x',
       scope: SCOPE,
     });
-    expectError(tok, 'invalid_client', [700016]);
+    expectError(tok, 'unauthorized_client', [700016]);
   });
 
   it('rejects a confidential client on all three endpoints', async () => {
@@ -524,15 +548,16 @@ describe('/initiate errors and method selection', () => {
       username: ALICE,
       challenge_type: ALL_TYPES,
     });
-    expectError(init, 'unauthorized_client', [700016]);
+    expectError(init, 'invalid_client', [700016], { suberror: 'nativeauthapi_disabled' });
     expectError(
       await post(CHALLENGE_PATH, {
         client_id: CONFIDENTIAL,
         continuation_token: 'x',
         challenge_type: ALL_TYPES,
       }),
-      'unauthorized_client',
+      'invalid_client',
       [700016],
+      { suberror: 'nativeauthapi_disabled' },
     );
     expectError(
       await post(TOKEN_PATH, {
@@ -542,8 +567,9 @@ describe('/initiate errors and method selection', () => {
         oob: '1',
         scope: SCOPE,
       }),
-      'unauthorized_client',
+      'invalid_client',
       [700016],
+      { suberror: 'nativeauthapi_disabled' },
     );
   });
 
@@ -581,16 +607,54 @@ describe('/challenge errors', () => {
     const init = await initiate(ALICE);
     const token = (init.json() as { continuation_token: string }).continuation_token;
     const full = { client_id: SPA, continuation_token: token, challenge_type: ALL_TYPES };
-    for (const name of ['client_id', 'continuation_token', 'challenge_type'] as const) {
-      const fields: Record<string, string> = { ...full };
-      delete fields[name];
-      expectError(await post(CHALLENGE_PATH, fields), 'invalid_request', [900144], {
-        description: new RegExp(`'${name}'`),
-      });
-    }
-    expectError(await challenge(token, 'password oob'), 'invalid_request', [900144], {
+    const { continuation_token: _token, ...noToken } = full;
+    void _token;
+    expectError(await post(CHALLENGE_PATH, noToken), 'invalid_request', [900144], {
+      description: /'continuation_token'/,
+    });
+    const { client_id: _clientId, ...noClient } = full;
+    void _clientId;
+    expectError(await post(CHALLENGE_PATH, noClient), 'invalid_request', [90100], {
+      description: /client_id parameter/,
+    });
+    expectError(await challenge(token, 'password oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
+    expectError(await challenge(token, 'password magic redirect'), 'invalid_request', [90100], {
+      description: /unsupported challenge type/,
+    });
+  });
+
+  it('takes the challenge_type list from /initiate when /challenge sends none', async () => {
+    await startApp();
+    // A password user: the stored list offers password.
+    const pw = await initiate(ALICE);
+    const pwToken = (pw.json() as { continuation_token: string }).continuation_token;
+    const { challenge_type: _omit, ...noTypes } = {
+      client_id: SPA,
+      continuation_token: pwToken,
+      challenge_type: ALL_TYPES,
+    };
+    void _omit;
+    const pwChallenge = await post(CHALLENGE_PATH, noTypes);
+    expect(pwChallenge.statusCode).toBe(200);
+    expect(pwChallenge.json()).toMatchObject({ challenge_type: 'password' });
+
+    // An OTP user: oob, and a resend without challenge_type works the same.
+    const otp = await initiate(OTP_USER);
+    let otpToken = (otp.json() as { continuation_token: string }).continuation_token;
+    for (let i = 0; i < 2; i++) {
+      const res = await post(CHALLENGE_PATH, {
+        client_id: SPA,
+        continuation_token: otpToken,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ challenge_type: 'oob' });
+      otpToken = (res.json() as { continuation_token: string }).continuation_token;
+    }
+    // The list carried by the token still gates: an oob-less initiate list gives redirect.
+    const gated = await initiate(OTP_USER, 'password redirect');
+    expect(gated.json()).toEqual({ challenge_type: 'redirect' });
   });
 
   it('rejects a tampered token and a token issued to another client', async () => {
@@ -653,13 +717,18 @@ describe('/token errors', () => {
       password: ALICE_PASSWORD,
       scope: SCOPE,
     };
-    for (const name of ['client_id', 'continuation_token', 'password'] as const) {
+    for (const name of ['continuation_token', 'password'] as const) {
       const fields: Record<string, string> = { ...full };
       delete fields[name];
       expectError(await post(TOKEN_PATH, fields), 'invalid_request', [900144], {
         description: new RegExp(`'${name}'`),
       });
     }
+    const { client_id: _clientId, ...noClient } = full;
+    void _clientId;
+    expectError(await post(TOKEN_PATH, noClient), 'invalid_request', [90100], {
+      description: /client_id parameter/,
+    });
     const { scope: _scope, ...noScope } = full;
     void _scope;
     expectError(await post(TOKEN_PATH, noScope), 'invalid_scope', [70011]);
@@ -721,7 +790,14 @@ describe('/token errors', () => {
       'invalid_grant',
       [50013],
     );
-    expectError(await tokenPassword(`${token}A`, ALICE_PASSWORD), 'invalid_grant', [50013]);
+    // Flip the last byte (appending a character is ignored when the length is a multiple of 4).
+    const raw = Buffer.from(token, 'base64url');
+    raw[raw.length - 1] = raw[raw.length - 1]! ^ 0x01;
+    expectError(
+      await tokenPassword(raw.toString('base64url'), ALICE_PASSWORD),
+      'invalid_grant',
+      [50013],
+    );
   });
 
   it('rejects an expired token', async () => {

@@ -62,7 +62,7 @@ describe('Host routing: login. host', () => {
       payload: '',
     });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: 'invalid_request', error_codes: [900144] });
+    expect(res.json()).toMatchObject({ error: 'invalid_request', error_codes: [90100] });
   });
 
   it('returns a JSON login descriptor at /', async () => {

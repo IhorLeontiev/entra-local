@@ -29,30 +29,50 @@ export function missingParam(name: string): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures
+/** The `challenge_type` list must contain `redirect` (R1: the client has to support the fallback). */
 export function missingRedirect(): NativeErrorPreset {
   return {
     error: 'invalid_request',
-    errorCodes: [900144],
-    description: "AADSTS900144: The 'challenge_type' parameter must include 'redirect'.",
+    errorCodes: [901007],
+    description:
+      "AADSTS901007: The challenge_type list parameter does not include the 'redirect' type.",
   };
 }
 
-// provisional: replace from golden fixtures (error code, 400 versus 401)
+// provisional: replace from golden fixtures (error code and text)
+export function unsupportedChallengeType(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description:
+      'AADSTS90100: The challenge_type list parameter contains an unsupported challenge type.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function invalidClientId(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'AADSTS90100: The client_id parameter is empty or not valid.',
+  };
+}
+
 export function unknownClient(clientId: string, tenantId: string): NativeErrorPreset {
   return {
-    error: 'invalid_client',
+    error: 'unauthorized_client',
     errorCodes: [700016],
     description: `AADSTS700016: Application with identifier '${clientId}' was not found in the directory '${tenantId}'.`,
   };
 }
 
-// provisional: replace from golden fixtures (error code)
+// provisional: replace from golden fixtures (error code and text; the suberror is from R1)
 export function confidentialClient(): NativeErrorPreset {
   return {
-    error: 'unauthorized_client',
+    error: 'invalid_client',
     errorCodes: [700016],
-    description: 'Native authentication is only available to public clients.',
+    suberror: 'nativeauthapi_disabled',
+    description: 'AADSTS700016: Native authentication is only available to public clients.',
   };
 }
 

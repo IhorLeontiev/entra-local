@@ -5,7 +5,11 @@ import { primaryLanguageTag, type OtpRequestType } from '../codeDelivery.js';
 import { generateCode } from '../selfService.js';
 import { correlationId } from '../token.js';
 import type { NativeAuthContext } from './context.js';
-import type { ContinuationState } from './continuationToken.js';
+import {
+  CHALLENGE_TYPES,
+  type ChallengeType,
+  type ContinuationState,
+} from './continuationToken.js';
 import {
   codeSendFailed,
   expiredContinuation,
@@ -13,6 +17,7 @@ import {
   missingParam,
   missingRedirect,
   sendNativeError,
+  unsupportedChallengeType,
   type NativeErrorPreset,
 } from './errors.js';
 
@@ -23,13 +28,25 @@ export const NATIVE_CODE_LENGTH = 8;
 // provisional: replace from golden fixtures
 export const RESEND_INTERVAL_SECONDS = 300;
 
-export type ChallengeType = 'password' | 'oob' | 'redirect';
+export type { ChallengeType };
 
-const KNOWN_CHALLENGE_TYPES: readonly string[] = ['password', 'oob', 'redirect'];
-
-/** The challenge types a client offers (whitespace separated); unknown values are ignored. */
-export function parseChallengeTypes(raw: string): Set<string> {
-  return new Set(raw.split(/\s+/).filter((t) => KNOWN_CHALLENGE_TYPES.includes(t)));
+/**
+ * The challenge types a client offers (whitespace separated). An unknown value is an error (checked
+ * first), and so is a list without `redirect`.
+ */
+export function checkChallengeTypes(
+  raw: string,
+): { offered: Set<ChallengeType> } | { failure: NativeErrorPreset } {
+  const types = raw.split(/\s+/).filter((t) => t !== '');
+  const offered = new Set<ChallengeType>();
+  for (const type of types) {
+    if (!(CHALLENGE_TYPES as readonly string[]).includes(type)) {
+      return { failure: unsupportedChallengeType() };
+    }
+    offered.add(type as ChallengeType);
+  }
+  if (!offered.has('redirect')) return { failure: missingRedirect() };
+  return { offered };
 }
 
 /** Where a one-time code is sent: `mail`, else an e-mail sign-in identity, else a UPN with `@`. */
@@ -78,25 +95,25 @@ export function bodyOf(request: FastifyRequest): Body {
 }
 
 /**
- * The request's `challenge_type` list, or send the matching error: the list is required and must
- * include `redirect`.
+ * The request's `challenge_type` list, or send the matching error: the list is required, may hold
+ * only known types and must include `redirect`.
  */
 export function readOfferedChallengeTypes(
   request: FastifyRequest,
   reply: FastifyReply,
   body: Body,
-): Set<string> | undefined {
+): Set<ChallengeType> | undefined {
   const challengeTypes = field(body, 'challenge_type');
   if (!challengeTypes) {
     fail(request, reply, missingParam('challenge_type'));
     return undefined;
   }
-  const offered = parseChallengeTypes(challengeTypes);
-  if (!offered.has('redirect')) {
-    fail(request, reply, missingRedirect());
+  const checked = checkChallengeTypes(challengeTypes);
+  if ('failure' in checked) {
+    fail(request, reply, checked.failure);
     return undefined;
   }
-  return offered;
+  return checked.offered;
 }
 
 /** Open the request's continuation token for `clientId`, or send the matching error. */
