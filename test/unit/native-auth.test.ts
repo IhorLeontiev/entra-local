@@ -8,17 +8,22 @@ import {
   type CodeSender,
 } from '../../src/identity/codeDelivery.js';
 import {
+  deliveryAddress,
+  maskEmailLabel,
+  parseChallengeTypes,
+} from '../../src/identity/nativeAuth/common.js';
+import {
   CONTINUATION_TTL_MS,
   codeMatches,
   createContinuationTokens,
   hashNativeCode,
+  inSteps,
+  type ContinuationState,
+  type ResetState,
+  type SignInState,
+  type SignUpState,
 } from '../../src/identity/nativeAuth/continuationToken.js';
-import {
-  chooseSignInMethod,
-  deliveryAddress,
-  maskEmailLabel,
-  parseChallengeTypes,
-} from '../../src/identity/nativeAuth/signIn.js';
+import { chooseSignInMethod } from '../../src/identity/nativeAuth/signIn.js';
 import type { FastifyInstance } from 'fastify';
 import { registerTokenRoute } from '../../src/identity/token.js';
 import { generateCode } from '../../src/identity/selfService.js';
@@ -225,6 +230,85 @@ describe('createContinuationTokens', () => {
   });
 });
 
+describe('createContinuationTokens: sign-up and reset states', () => {
+  const key = randomBytes(32);
+  const tokens = createContinuationTokens({ key });
+  const forge = (state: Record<string, unknown>): string =>
+    createSealedStateCodec<Record<string, unknown>>(
+      key,
+      'entra-local/native-auth/continuation/v1',
+    ).seal({ v: 1, clientId: 'c1', exp: Date.now() + 60_000, ...state });
+
+  it('round-trips a sign-up state with a password hash and attributes', () => {
+    const issued = {
+      flow: 'signup' as const,
+      step: 'attributes_required' as const,
+      clientId: 'c1',
+      email: 'ann@example.dev',
+      passwordHash: 'scrypt$x',
+      attributes: { givenName: 'Ann', Terms: true, Points: 3 },
+    };
+    const opened = tokens.open(tokens.issue(issued), 'c1');
+    expect(opened.ok).toBe(true);
+    if (opened.ok) expect(opened.state).toMatchObject({ v: 1, ...issued });
+  });
+
+  it('round-trips a completed sign-up and a reset state', () => {
+    const done = tokens.open(
+      tokens.issue({
+        flow: 'signup',
+        step: 'completed',
+        clientId: 'c1',
+        email: 'ann@example.dev',
+        userId: 'u1',
+      }),
+      'c1',
+    );
+    expect(done.ok && done.state.flow === 'signup' && done.state.userId).toBe('u1');
+    const reset = tokens.open(
+      tokens.issue({ flow: 'reset', step: 'verified', clientId: 'c1', userId: 'u1' }),
+      'c1',
+    );
+    expect(reset.ok && reset.state.flow).toBe('reset');
+  });
+
+  it('refuses forged states that are malformed for their flow', () => {
+    const bad: Record<string, unknown>[] = [
+      { flow: 'signup', step: 'started' }, // no email
+      { flow: 'signup', step: 'completed', email: 'a@b.dev' }, // completed without userId
+      { flow: 'signup', step: 'initiated', email: 'a@b.dev' }, // sign-in step
+      { flow: 'signup', step: 'started', email: 'a@b.dev', passwordHash: 7 },
+      { flow: 'signup', step: 'started', email: 'a@b.dev', attributes: [] },
+      { flow: 'signup', step: 'started', email: 'a@b.dev', codeHash: 7 },
+      { flow: 'reset', step: 'started' }, // no userId
+      { flow: 'reset', step: 'password', userId: 'u1' }, // sign-in step
+      { flow: 'signin', step: 'started', userId: 'u1' }, // sign-up step
+      { flow: 'signin', step: 'oob' }, // no userId
+      { flow: 'other', step: 'started', userId: 'u1' },
+      { flow: 'signin', step: 'oob', userId: 'u1', v: 2 },
+      { flow: 'signin', step: 'oob', userId: 'u1', exp: 'soon' },
+    ];
+    for (const state of bad) {
+      expect(tokens.open(forge(state), 'c1')).toEqual({ ok: false, reason: 'invalid' });
+    }
+    expect(tokens.open(forge({ flow: 'reset', step: 'started', userId: 'u1' }), 'c1').ok).toBe(
+      true,
+    );
+  });
+
+  it('inSteps narrows by flow and step', () => {
+    const signup = { flow: 'signup', step: 'oob', email: 'a@b.dev' } as SignUpState;
+    const reset = { flow: 'reset', step: 'oob', userId: 'u1' } as ResetState;
+    const signin = { flow: 'signin', step: 'oob', userId: 'u1' } as SignInState;
+    expect(inSteps<SignUpState>(signup, 'signup', ['started', 'oob'])).toBe(true);
+    expect(inSteps<SignUpState>(signup, 'signup', ['started'])).toBe(false);
+    expect(inSteps<SignUpState>(reset, 'signup', ['started', 'oob'])).toBe(false);
+    expect(inSteps<ResetState>(reset, 'reset', ['oob'])).toBe(true);
+    expect(inSteps<SignInState>(signin, 'signin', ['oob'])).toBe(true);
+    expect(inSteps<SignInState>(signup, 'signin', ['oob'])).toBe(false);
+  });
+});
+
 describe('hashNativeCode / codeMatches', () => {
   const state = {
     v: 1 as const,
@@ -239,6 +323,42 @@ describe('hashNativeCode / codeMatches', () => {
   it('hashes flow, user and code', () => {
     expect(hashNativeCode('u1', '12345678')).toMatch(/^[0-9a-f]{64}$/);
     expect(hashNativeCode('u1', '12345678')).not.toBe(hashNativeCode('u2', '12345678'));
+  });
+
+  it('defaults to the sign-in flow and keeps the flows apart', () => {
+    expect(hashNativeCode('u1', '12345678')).toBe(hashNativeCode('u1', '12345678', 'signin'));
+    expect(hashNativeCode('u1', '12345678', 'reset')).not.toBe(hashNativeCode('u1', '12345678'));
+    expect(hashNativeCode('u1', '12345678', 'signup')).not.toBe(
+      hashNativeCode('u1', '12345678', 'reset'),
+    );
+  });
+
+  it('uses the e-mail address as subject for sign-up and the user id otherwise', () => {
+    const signup: ContinuationState = {
+      v: 1,
+      flow: 'signup',
+      step: 'oob',
+      clientId: 'c1',
+      email: 'ann@example.dev',
+      codeHash: hashNativeCode('ann@example.dev', '12345678', 'signup'),
+      exp: 0,
+    };
+    expect(codeMatches(signup, '12345678')).toBe(true);
+    expect(codeMatches({ ...signup, email: 'bob@example.dev' }, '12345678')).toBe(false);
+    const reset: ContinuationState = {
+      v: 1,
+      flow: 'reset',
+      step: 'oob',
+      clientId: 'c1',
+      userId: 'u1',
+      codeHash: hashNativeCode('u1', '12345678', 'reset'),
+      exp: 0,
+    };
+    expect(codeMatches(reset, '12345678')).toBe(true);
+    // A sign-in code is not a reset code, even for the same user.
+    expect(codeMatches({ ...reset, codeHash: hashNativeCode('u1', '12345678') }, '12345678')).toBe(
+      false,
+    );
   });
 
   it('matches the right code, trimmed, and nothing else', () => {
