@@ -335,6 +335,88 @@ public class ResourceModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Otp_callout_with_a_url_sets_the_four_variables()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra")
+            .WithOtpSendCallout("http://host.docker.internal:5000/cb?x=1", "api://otp-receiver", 500, 0);
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("http://host.docker.internal:5000/cb?x=1", env["OTP_SEND_CALLOUT_URL"]);
+        Assert.Equal("api://otp-receiver", env["OTP_SEND_CALLOUT_RESOURCE"]);
+        Assert.Equal("500", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("0", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Fact]
+    public async Task Otp_callout_defaults_are_the_emulator_maximums()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra").WithOtpSendCallout("https://receiver.test/cb", "res");
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("2000", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("1", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Theory]
+    [InlineData("", "res", 2000, 1)]
+    [InlineData("not a url", "res", 2000, 1)]
+    [InlineData("/relative", "res", 2000, 1)]
+    [InlineData("ftp://receiver.test/cb", "res", 2000, 1)]
+    [InlineData("http://receiver.test/cb", " ", 2000, 1)]
+    [InlineData("http://receiver.test/cb", "res", 199, 1)]
+    [InlineData("http://receiver.test/cb", "res", 2001, 1)]
+    [InlineData("http://receiver.test/cb", "res", 2000, -1)]
+    [InlineData("http://receiver.test/cb", "res", 2000, 2)]
+    public void Otp_callout_with_a_url_validates_its_arguments(string url, string resource, int timeoutMs, int maxRetries)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        Assert.ThrowsAny<ArgumentException>(() => entra.WithOtpSendCallout(url, resource, timeoutMs, maxRetries));
+    }
+
+    [Theory]
+    [InlineData("cb", "res", 2000, 1)]
+    [InlineData("", "res", 2000, 1)]
+    [InlineData("/cb", "", 2000, 1)]
+    [InlineData("/cb", "res", 199, 1)]
+    [InlineData("/cb", "res", 2001, 1)]
+    [InlineData("/cb", "res", 2000, -1)]
+    [InlineData("/cb", "res", 2000, 2)]
+    public void Otp_callout_with_an_endpoint_validates_its_arguments(string path, string resource, int timeoutMs, int maxRetries)
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        Assert.ThrowsAny<ArgumentException>(() =>
+            entra.WithOtpSendCallout(api.GetEndpoint("http"), path, resource, timeoutMs, maxRetries));
+    }
+
+    [Fact]
+    public async Task Otp_callout_with_an_endpoint_defers_the_url_to_aspire()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb?x=1", "api://otp-receiver");
+
+        // Run the environment callbacks without resolving: the URL stays a ReferenceExpression.
+        var env = new Dictionary<string, object>();
+        var context = new EnvironmentCallbackContext(
+            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), environmentVariables: env);
+        foreach (var annotation in entra.Resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            await annotation.Callback(context);
+
+        var url = Assert.IsType<ReferenceExpression>(env["OTP_SEND_CALLOUT_URL"]);
+        Assert.Equal("{0}/cb?x=1", url.Format);
+        var provider = Assert.IsType<EndpointReferenceExpression>(Assert.Single(url.ValueProviders));
+        Assert.Equal(EndpointProperty.Url, provider.Property);
+        Assert.Equal("http", provider.Endpoint.EndpointName);
+        Assert.Same(api.Resource, provider.Endpoint.Resource);
+        Assert.Equal("api://otp-receiver", env["OTP_SEND_CALLOUT_RESOURCE"]);
+        Assert.Equal("2000", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("1", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Fact]
     public void Graph_base_url_follows_graph_writes()
     {
         var entra = NewBuilder().AddEntraLocal("entra", 9443);

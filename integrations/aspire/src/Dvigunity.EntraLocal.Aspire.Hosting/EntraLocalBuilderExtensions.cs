@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Aspire.Hosting.ApplicationModel;
 
@@ -195,6 +196,76 @@ public static class EntraLocalBuilderExtensions
         var resource = builder.Resource;
         resource.CiamIssuer = true;
         return builder.WithEnvironment(ctx => ctx.EnvironmentVariables["ISSUER"] = resource.Issuer);
+    }
+
+    /// <summary>
+    /// Sends the one-time passcode (OTP) the native authentication API would e-mail to a receiver instead, like the
+    /// Entra External ID custom authentication extension: the emulator POSTs it to the receiver endpoint with a
+    /// bearer token for <paramref name="resource"/>. Sets <c>OTP_SEND_CALLOUT_URL</c> (the endpoint URL as seen
+    /// from the emulator container, so a host project resolves to <c>host.docker.internal</c>, followed by
+    /// <paramref name="pathAndQuery"/>), <c>OTP_SEND_CALLOUT_RESOURCE</c>, <c>OTP_SEND_CALLOUT_TIMEOUT_MS</c> and
+    /// <c>OTP_SEND_CALLOUT_MAX_RETRIES</c>. Use the receiver's http endpoint: Node does not trust the ASP.NET
+    /// developer certificate. Does not add <c>WaitFor</c> (the receiver usually waits for the emulator). Needs an
+    /// emulator image with the OTP send callout.
+    /// </summary>
+    /// <param name="builder">The emulator resource.</param>
+    /// <param name="endpoint">The receiver endpoint, for example <c>api.GetEndpoint("http")</c>.</param>
+    /// <param name="pathAndQuery">Starts with <c>/</c>, for example <c>/otp/callback?tenant=a</c>.</param>
+    /// <param name="resource">App id (GUID) or app id URI of the application the callout token is issued for.</param>
+    /// <param name="timeoutMs">Per-attempt timeout, 200 to 2000.</param>
+    /// <param name="maxRetries">Retries after a failed attempt, 0 to 1.</param>
+    public static IResourceBuilder<EntraLocalResource> WithOtpSendCallout(
+        this IResourceBuilder<EntraLocalResource> builder, EndpointReference endpoint, string pathAndQuery,
+        string resource, int timeoutMs = 2000, int maxRetries = 1)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(endpoint);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pathAndQuery);
+        if (!pathAndQuery.StartsWith('/'))
+            throw new ArgumentException($"pathAndQuery must start with '/', got '{pathAndQuery}'.", nameof(pathAndQuery));
+        ValidateOtpCallout(resource, timeoutMs, maxRetries);
+
+        var url = ReferenceExpression.Create($"{endpoint.Property(EndpointProperty.Url)}{pathAndQuery}");
+        return builder
+            .WithEnvironment("OTP_SEND_CALLOUT_URL", url)
+            .WithOtpCalloutSettings(resource, timeoutMs, maxRetries);
+    }
+
+    /// <summary>
+    /// Same as the <see cref="EndpointReference"/> overload with a fixed absolute http or https URL. From a
+    /// container, <c>localhost</c> is the container itself: use <c>host.docker.internal</c> for a receiver on the
+    /// host (on Linux Docker Engine also add <c>--add-host=host.docker.internal:host-gateway</c> with
+    /// <c>WithContainerRuntimeArgs</c>).
+    /// </summary>
+    public static IResourceBuilder<EntraLocalResource> WithOtpSendCallout(
+        this IResourceBuilder<EntraLocalResource> builder, string url, string resource,
+        int timeoutMs = 2000, int maxRetries = 1)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            throw new ArgumentException($"url must be an absolute http or https URL, got '{url}'.", nameof(url));
+        ValidateOtpCallout(resource, timeoutMs, maxRetries);
+
+        return builder
+            .WithEnvironment("OTP_SEND_CALLOUT_URL", url)
+            .WithOtpCalloutSettings(resource, timeoutMs, maxRetries);
+    }
+
+    private static IResourceBuilder<EntraLocalResource> WithOtpCalloutSettings(
+        this IResourceBuilder<EntraLocalResource> builder, string resource, int timeoutMs, int maxRetries) =>
+        builder
+            .WithEnvironment("OTP_SEND_CALLOUT_RESOURCE", resource)
+            .WithEnvironment("OTP_SEND_CALLOUT_TIMEOUT_MS", timeoutMs.ToString(CultureInfo.InvariantCulture))
+            .WithEnvironment("OTP_SEND_CALLOUT_MAX_RETRIES", maxRetries.ToString(CultureInfo.InvariantCulture));
+
+    private static void ValidateOtpCallout(string resource, int timeoutMs, int maxRetries)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource);
+        ArgumentOutOfRangeException.ThrowIfLessThan(timeoutMs, 200);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(timeoutMs, 2000);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxRetries, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxRetries, 1);
     }
 
     /// <summary>Sets <c>LOGOUT_REDIRECT</c> (honour <c>post_logout_redirect_uri</c> on sign-out).</summary>
