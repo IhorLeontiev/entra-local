@@ -247,6 +247,26 @@ describe('refresh tokens hashed + rotation (criterion 7)', () => {
     expect(refreshTokens.getByHash(sha256('plain-token-2'))?.revoked).toBe(true);
   });
 
+  it('revokeAllForUser revokes every live token of that user only', () => {
+    const { refreshTokens, users } = ctx.store;
+    const alice = users.getByUpn('alice@entralocal.dev')!;
+    const bob = users.getByUpn('bob@entralocal.dev')!;
+    const base = {
+      appId: 'cccccccc-0000-0000-0000-000000000001',
+      scopes: 'openid',
+      expiresAt: FIXED_NOW + 86400,
+    };
+    refreshTokens.insert({ ...base, userId: alice.id, token: 'all-a1' });
+    refreshTokens.insert({ ...base, userId: alice.id, token: 'all-a2' });
+    refreshTokens.insert({ ...base, userId: bob.id, token: 'all-b1' });
+    refreshTokens.revoke(sha256('all-a2'));
+
+    expect(refreshTokens.revokeAllForUser(alice.id)).toBe(1);
+    expect(refreshTokens.getByHash(sha256('all-a1'))?.revoked).toBe(true);
+    expect(refreshTokens.getByHash(sha256('all-b1'))?.revoked).toBe(false);
+    expect(refreshTokens.revokeAllForUser(alice.id)).toBe(0);
+  });
+
   it('revokeFamily revokes the whole rotation chain (ancestors + descendants) but not siblings', () => {
     const { refreshTokens } = ctx.store;
     const alice = ctx.store.users.getByUpn('alice@entralocal.dev')!;
@@ -346,5 +366,19 @@ describe('sessions repository (criterion 4)', () => {
     expect(sessions.deleteExpired(FIXED_NOW)).toBe(1);
     expect(sessions.delete(s.id)).toBe(true);
     expect(sessions.get(s.id)).toBeUndefined();
+  });
+
+  it('deleteForUser removes only the given user sessions', () => {
+    const { sessions, users } = ctx.store;
+    const alice = users.getByUpn('alice@entralocal.dev')!;
+    const bob = users.getByUpn('bob@entralocal.dev')!;
+    const a1 = sessions.create({ userId: alice.id, expiresAt: FIXED_NOW + 60 });
+    const a2 = sessions.create({ userId: alice.id, expiresAt: FIXED_NOW + 60 });
+    const b1 = sessions.create({ userId: bob.id, expiresAt: FIXED_NOW + 60 });
+    expect(sessions.deleteForUser(alice.id)).toBe(2);
+    expect(sessions.get(a1.id)).toBeUndefined();
+    expect(sessions.get(a2.id)).toBeUndefined();
+    expect(sessions.get(b1.id)?.userId).toBe(bob.id);
+    expect(sessions.deleteForUser(alice.id)).toBe(0);
   });
 });

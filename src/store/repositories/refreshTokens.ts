@@ -41,6 +41,8 @@ export interface RefreshTokensRepository {
    * transaction. Returns the number of rows that transitioned to revoked.
    */
   revokeFamily(tokenHash: string): number;
+  /** Revoke every live refresh token of a user (all apps, all chains). Returns the rows revoked. */
+  revokeAllForUser(userId: string): number;
   deleteExpired(now: number): number;
 }
 
@@ -57,6 +59,9 @@ export function createRefreshTokensRepository(
   const selectChildren = db.prepare('SELECT token FROM refresh_tokens WHERE rotated_from = ?');
   const revokeStmt = db.prepare(
     'UPDATE refresh_tokens SET revoked = 1 WHERE token = ? AND revoked = 0',
+  );
+  const revokeAllForUserStmt = db.prepare(
+    'UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ? AND revoked = 0',
   );
   const deleteExpiredStmt = db.prepare('DELETE FROM refresh_tokens WHERE expires_at <= ?');
 
@@ -121,6 +126,9 @@ export function createRefreshTokensRepository(
         }
         return revoked;
       });
+    },
+    revokeAllForUser(userId) {
+      return Number(revokeAllForUserStmt.run(userId).changes);
     },
     deleteExpired(now) {
       return Number(deleteExpiredStmt.run(now).changes);

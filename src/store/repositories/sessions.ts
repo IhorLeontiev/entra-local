@@ -17,6 +17,8 @@ export interface SessionsRepository {
   create(input: NewSession): Session;
   get(id: string): Session | undefined;
   delete(id: string): boolean;
+  /** Delete every SSO session of a user. Returns the number of rows deleted. */
+  deleteForUser(userId: string): number;
   deleteExpired(now: number): number;
 }
 
@@ -26,6 +28,7 @@ export function createSessionsRepository(db: Database, clock: Clock): SessionsRe
   );
   const selectById = db.prepare('SELECT * FROM sessions WHERE id = ?');
   const deleteStmt = db.prepare('DELETE FROM sessions WHERE id = ?');
+  const deleteForUserStmt = db.prepare('DELETE FROM sessions WHERE user_id = ?');
   const deleteExpiredStmt = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
 
   const repo: SessionsRepository = {
@@ -40,6 +43,9 @@ export function createSessionsRepository(db: Database, clock: Clock): SessionsRe
     },
     delete(id) {
       return Number(deleteStmt.run(id).changes) > 0;
+    },
+    deleteForUser(userId) {
+      return Number(deleteForUserStmt.run(userId).changes);
     },
     deleteExpired(now) {
       return Number(deleteExpiredStmt.run(now).changes);
