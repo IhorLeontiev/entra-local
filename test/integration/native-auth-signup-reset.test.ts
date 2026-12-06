@@ -1105,12 +1105,13 @@ describe('password reset: RP-A happy path (the order a native web client follows
 
     const verified = await rpOob(oobBody.continuation_token as string, sent[0]!.code);
     expect(verified.statusCode).toBe(200);
-    expect(Object.keys(jsonOf(verified))).toEqual(['continuation_token']);
+    expect(Object.keys(jsonOf(verified)).sort()).toEqual(['continuation_token', 'expires_in']);
+    expect(jsonOf(verified).expires_in).toBe(600);
 
     const submitted = await rpSubmit(tokenOf(verified), NEW_PASSWORD);
     expect(submitted.statusCode).toBe(200);
     expect(Object.keys(jsonOf(submitted)).sort()).toEqual(['continuation_token', 'poll_interval']);
-    expect(jsonOf(submitted).poll_interval).toBe(1);
+    expect(jsonOf(submitted).poll_interval).toBe(2);
 
     const polled = await rpPoll(tokenOf(submitted));
     expect(polled.statusCode).toBe(200);
@@ -1141,7 +1142,7 @@ describe('password reset: RP-A happy path (the order a native web client follows
     expect(jsonOf(started)).toHaveProperty('continuation_token');
   });
 
-  it('gives a password-less account a password', async () => {
+  it('refuses a password-less account at start (user_has_no_password, 500222)', async () => {
     await startApp();
     const email = 'nopw@example.dev';
     const user = ctx.app.store.users.create({
@@ -1151,10 +1152,25 @@ describe('password reset: RP-A happy path (the order a native web client follows
       displayName: 'No Password',
     });
     expect(user.hasPassword).toBe(false);
-    const verified = await resetToVerified(email, email);
-    expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
-    expect(ctx.app.store.users.verifyPassword(user.id, NEW_PASSWORD)).toBe(true);
-    expect(await canSignInWith(email, NEW_PASSWORD)).toBe(true);
+    expectError(await rpStart(email), 'invalid_request', [500222], {
+      description: /does not have a password/,
+    });
+    expect(await outbox(email)).toEqual([]);
+  });
+
+  it('gives the code-verified token a 600 s lifetime; a started token keeps 15 minutes', async () => {
+    await startApp();
+    const startedToken = tokenOf(await rpStart(ADA));
+    const { token, code } = await resetToOob(ADA, ADA);
+    const verified = tokenOf(await rpOob(token, code));
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const issued = Date.now();
+    vi.setSystemTime(issued + 590_000);
+    expect((await rpSubmit(verified, SEED.userPassword)).statusCode).toBe(200);
+    vi.setSystemTime(issued + 601_000);
+    expectError(await rpSubmit(verified, SEED.userPassword), 'expired_token', [552003]);
+    expect((await rpChallenge(startedToken)).statusCode).toBe(200);
   });
 });
 
@@ -1242,13 +1258,13 @@ describe('password reset: start, gating and errors', () => {
     );
   });
 
-  it('answers redirect when reset is off, password mode is off, or oob is not offered', async () => {
+  it('refuses reset when it is off or password mode is off, and redirects when oob is not offered', async () => {
     await startApp({ passwordReset: false });
-    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    expectError(await rpStart(ADA), 'invalid_request', [90100], { description: /not enabled/ });
     await ctx.close();
 
     await startApp({ requirePassword: false });
-    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    expectError(await rpStart(ADA), 'invalid_request', [90100], { description: /not enabled/ });
     await ctx.close();
 
     await startApp();
@@ -1264,7 +1280,12 @@ describe('password reset: start, gating and errors', () => {
 
   it('answers redirect for an account with nowhere to send a code', async () => {
     await startApp();
-    ctx.app.store.users.create({ tenantId: T, userPrincipalName: 'noaddress', displayName: 'N' });
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: 'noaddress',
+      displayName: 'N',
+      password: SEED.userPassword,
+    });
     expect(jsonOf(await rpStart('noaddress'))).toEqual({ challenge_type: 'redirect' });
   });
 

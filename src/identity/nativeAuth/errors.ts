@@ -264,6 +264,24 @@ export function passwordPolicyError(reason: PasswordPolicyReason): NativeErrorPr
 }
 
 // provisional: replace from golden fixtures (error code and text)
+export function userHasNoPassword(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [500222],
+    description: 'AADSTS500222: The user does not have a password.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function passwordResetDisabled(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'Self-service password reset is not enabled for this tenant.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
 export function unsupportedGrant(grantType: string): NativeErrorPreset {
   return {
     error: 'invalid_grant',

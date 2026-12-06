@@ -233,6 +233,26 @@ describe('createContinuationTokens', () => {
   });
 });
 
+describe('createContinuationTokens: ttl override', () => {
+  it('issues a token with its own lifetime', () => {
+    let now = 1_000_000;
+    const tokens = createContinuationTokens({ now: () => now });
+    const state = {
+      flow: 'reset' as const,
+      step: 'verified' as const,
+      clientId: 'c1',
+      userId: 'u1',
+    };
+    const short = tokens.issue(state, 600_000);
+    const normal = tokens.issue(state);
+    now += 600_000;
+    expect(tokens.open(short, 'c1').ok).toBe(true);
+    now += 1;
+    expect(tokens.open(short, 'c1')).toEqual({ ok: false, reason: 'expired' });
+    expect(tokens.open(normal, 'c1').ok).toBe(true);
+  });
+});
+
 describe('createContinuationTokens: sign-up and reset states', () => {
   const key = randomBytes(32);
   const tokens = createContinuationTokens({ key });
