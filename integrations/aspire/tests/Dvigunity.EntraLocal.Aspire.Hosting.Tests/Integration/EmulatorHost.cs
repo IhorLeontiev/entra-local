@@ -44,7 +44,7 @@ public sealed class EmulatorHost : IAsyncDisposable
 
     public static async Task<EmulatorHost> StartAsync(
         TlsMode mode, string? seedFileContent = null, bool ciamIssuer = false, bool nativeAuth = false,
-        string? otpCalloutUrl = null, string? otpCalloutResource = null)
+        string? otpCalloutUrl = null, string? otpCalloutResource = null, int? otpReceiverContainerPort = null)
     {
         DockerEnvironment.EnsureImage();
 
@@ -81,6 +81,13 @@ public sealed class EmulatorHost : IAsyncDisposable
             if (otpCalloutUrl is not null && otpCalloutResource is not null)
             {
                 args.Add($"--EntraTest:OtpCalloutUrl={otpCalloutUrl}");
+                args.Add($"--EntraTest:OtpCalloutResource={otpCalloutResource}");
+            }
+
+            if (otpReceiverContainerPort is { } receiverPort && otpCalloutResource is not null)
+            {
+                args.Add($"--EntraTest:OtpReceiverImage={DockerEnvironment.ReceiverImage}");
+                args.Add($"--EntraTest:OtpReceiverPort={receiverPort}");
                 args.Add($"--EntraTest:OtpCalloutResource={otpCalloutResource}");
             }
 

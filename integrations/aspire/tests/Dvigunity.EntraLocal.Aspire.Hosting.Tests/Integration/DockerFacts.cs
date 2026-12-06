@@ -54,6 +54,10 @@ internal static class DockerEnvironment
     public static string Image =>
         Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE") is { Length: > 0 } image ? image : "entra-local:aspire-test";
 
+    /// <summary>Image of the OTP receiver container: ENTRA_LOCAL_TEST_RECEIVER_IMAGE, else node:24-slim (it only needs node).</summary>
+    public static string ReceiverImage =>
+        Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_RECEIVER_IMAGE") is { Length: > 0 } image ? image : "node:24-slim";
+
     private static bool Probe()
     {
         try
