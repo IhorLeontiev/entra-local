@@ -142,7 +142,7 @@ Errors are HTTP 400 (an unknown tenant is the exception: its body has only `erro
 
 As in Entra, `error_description` ends with the lines `Trace ID: <trace_id>`, `Correlation ID:
 <correlation_id>` and `Timestamp: <timestamp>` (each after a CRLF), and `timestamp` reads
-`YYYY-MM-DD HH:MM:SSZ`. The same envelope is used by every `/token` grant and by device-code polling. The
+`YYYY-MM-DD HH:MM:SSZ`. The same envelope is used by every `/token` grant and by device-code polling; the `/devicecode` endpoint's own errors carry the suffix too but no `x-ms-request-id` header (only the native routes and `/token` have that hook). The
 native routes and `/token` set the response header `x-ms-request-id` (equal to `trace_id`) and echo a
 `client-request-id` request header made of 1 to 256 printable characters without spaces. Authorize redirect
 errors, the unknown-tenant body and the hosted pages are unchanged.

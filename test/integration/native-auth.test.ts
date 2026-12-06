@@ -299,6 +299,18 @@ describe('sequence A: initiate, challenge (password), token password, refresh', 
     expect(res.headers['client-request-id']).toBe('req-123');
   });
 
+  it('exposes the trace headers to cross-origin browser clients', async () => {
+    await startApp();
+    const res = await post(
+      INITIATE_PATH,
+      { client_id: SPA, username: ALICE, challenge_type: ALL_TYPES },
+      { origin: 'https://app.example.dev' },
+    );
+    const exposed = String(res.headers['access-control-expose-headers']).toLowerCase();
+    expect(exposed).toContain('x-ms-request-id');
+    expect(exposed).toContain('client-request-id');
+  });
+
   it('sets x-ms-request-id on successful answers and equal to trace_id on errors', async () => {
     await startApp();
     const ok = await initiate(ALICE);
@@ -629,6 +641,29 @@ describe('/challenge errors', () => {
     });
   });
 
+  it('uses the stored list, and a list sent to /challenge replaces it for later resends', async () => {
+    await startApp();
+    const otp = ctx.app.store.users.findBySignInName(OTP_USER)!;
+
+    // Stored list without password: once the user has a password, /challenge without a list redirects.
+    const a = await initiate(OTP_USER, 'oob redirect');
+    const tokenA = (a.json() as { continuation_token: string }).continuation_token;
+    ctx.app.store.users.update(otp.id, { password: ALICE_PASSWORD });
+    const noList = await post(CHALLENGE_PATH, { client_id: SPA, continuation_token: tokenA });
+    expect(noList.json()).toEqual({ challenge_type: 'redirect' });
+    ctx.app.store.users.update(otp.id, { password: null });
+
+    // A list sent to /challenge is carried into the next token and used by a resend without a list.
+    const b = await initiate(OTP_USER, ALL_TYPES);
+    const tokenB = (b.json() as { continuation_token: string }).continuation_token;
+    const sentList = await challenge(tokenB, 'oob redirect');
+    expect(sentList.json()).toMatchObject({ challenge_type: 'oob' });
+    const tokenC = (sentList.json() as { continuation_token: string }).continuation_token;
+    ctx.app.store.users.update(otp.id, { password: ALICE_PASSWORD });
+    const resend = await post(CHALLENGE_PATH, { client_id: SPA, continuation_token: tokenC });
+    expect(resend.json()).toEqual({ challenge_type: 'redirect' });
+  });
+
   it('takes the challenge_type list from /initiate when /challenge sends none', async () => {
     await startApp();
     // A password user: the stored list offers password.
@@ -871,6 +906,26 @@ describe('code sender', () => {
       expect(await outbox(OTP_USER)).toEqual([]);
     });
   }
+
+  it('keeps the earlier code valid when a resend fails to send', async () => {
+    const sent: string[] = [];
+    const sender: CodeSender = {
+      send: (req) => {
+        if (sent.length > 0) return Promise.resolve({ delivered: false, reason: 'smtp down' });
+        sent.push(req.code);
+        return Promise.resolve({ delivered: true });
+      },
+    };
+    await startApp({}, { codeSender: sender });
+    const init = await initiate(OTP_USER);
+    const first = await challenge(
+      (init.json() as { continuation_token: string }).continuation_token,
+    );
+    expect(first.statusCode).toBe(200);
+    const token = (first.json() as { continuation_token: string }).continuation_token;
+    expectError(await challenge(token), 'server_error', [90099]);
+    await expectTokens(await tokenOob(token, sent[0]!), OTP_USER);
+  });
 
   it('passes the Accept-Language primary tag to the sender', async () => {
     const seen: CodeDeliveryRequest[] = [];
