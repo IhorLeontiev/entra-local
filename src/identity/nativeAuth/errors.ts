@@ -1,4 +1,5 @@
 import type { FastifyReply } from 'fastify';
+import type { PasswordPolicyReason } from '../passwordPolicy.js';
 import { sendOAuthError, type OAuthErrorOptions } from '../oauthErrors.js';
 
 /**
@@ -215,13 +216,27 @@ export function malformedAttributes(): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures (placeholder error code and text)
-export function passwordTooShort(): NativeErrorPreset {
+const PASSWORD_ERRORS: Record<PasswordPolicyReason, { suberror: string; description: string }> = {
+  too_short: {
+    suberror: 'password_too_short',
+    description: 'AADSTS399246: The password is too short.',
+  },
+  too_long: {
+    suberror: 'password_too_long',
+    description: 'AADSTS399246: The password is too long.',
+  },
+  too_weak: {
+    suberror: 'password_too_weak',
+    description: 'AADSTS399246: The password does not meet the complexity requirements.',
+  },
+};
+
+// provisional: replace from golden fixtures (placeholder error code and texts)
+export function passwordPolicyError(reason: PasswordPolicyReason): NativeErrorPreset {
   return {
     error: 'invalid_grant',
     errorCodes: [399246],
-    suberror: 'password_too_short',
-    description: 'AADSTS399246: The password is too short.',
+    ...PASSWORD_ERRORS[reason],
   };
 }
 
