@@ -73,7 +73,13 @@ export async function buildApp(
   // the token/discovery/JWKS endpoints cross-origin (reflects the request Origin; dev-tool scope).
   await app.register(formbody);
   await app.register(cookie);
-  await app.register(cors, { origin: true, credentials: true, maxAge: 3600 });
+  await app.register(cors, {
+    origin: true,
+    credentials: true,
+    maxAge: 3600,
+    // Entra's trace headers: browser clients (native auth SDKs) read them cross-origin.
+    exposedHeaders: ['x-ms-request-id', 'client-request-id'],
+  });
 
   // Confine each typed host (`login.`/`portal.`/`graph.`) to its slice of the path map; the
   // legacy `localhost`/`127.0.0.1` compat host (and the collapsed single-origin config) serves

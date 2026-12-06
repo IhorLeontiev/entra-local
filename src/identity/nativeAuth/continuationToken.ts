@@ -8,13 +8,23 @@ import { createSealedStateCodec } from '../authState.js';
  * server-side, so a token stays valid (and replayable) until it expires, which is what lets a
  * client retry the same token after a wrong password or code. A token is bound to the client it was
  * issued to, and every issued token gets a fresh lifetime. Tokens do not survive an emulator restart
- * (per-process key). A sign-up token never carries a plaintext password: only its scrypt hash.
+ * (per-process key). The one thing kept server-side is the newest code of each flow (`flowId`,
+ * `latestCode.ts`), so that a resend invalidates the earlier code. A sign-up token never carries a
+ * plaintext password: only its scrypt hash.
  */
 
 /** Lifetime of every issued continuation token. */
 export const CONTINUATION_TTL_MS = 15 * 60_000;
 
 export type NativeFlow = 'signin' | 'signup' | 'reset';
+
+/** The values a client may list in `challenge_type`. */
+export const CHALLENGE_TYPES = ['password', 'oob', 'redirect'] as const;
+export type ChallengeType = (typeof CHALLENGE_TYPES)[number];
+
+export function isChallengeType(value: unknown): value is ChallengeType {
+  return (CHALLENGE_TYPES as readonly unknown[]).includes(value);
+}
 
 export const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
 export const SIGN_UP_STEPS = [
@@ -33,6 +43,12 @@ export type ResetStep = (typeof RESET_STEPS)[number];
 interface StateBase {
   v: 1;
   clientId: string;
+  /**
+   * Random id of the whole sign-in, sign-up or reset attempt, minted at its first step and carried by
+   * every token of it. It keys the server-side record of the newest one-time code (`latestCode.ts`),
+   * which is how a resend invalidates the code sent before it.
+   */
+  flowId: string;
   /** `step: 'oob'` only: {@link hashNativeCode} of the code that was sent. */
   codeHash?: string;
   /** Epoch ms after which the token is rejected. */
@@ -43,6 +59,8 @@ export interface SignInState extends StateBase {
   flow: 'signin';
   step: SignInStep;
   userId: string;
+  /** The `challenge_type` list the client sent at `/initiate`; `/challenge` falls back to it. */
+  challengeTypes: ChallengeType[];
 }
 
 export interface SignUpState extends StateBase {
@@ -76,7 +94,8 @@ export type OpenResult =
   | { ok: false; reason: 'invalid' | 'expired' };
 
 export interface ContinuationTokens {
-  issue(p: NewContinuationState): string;
+  /** Seal `p` into a token valid for `ttlMs` (default {@link CONTINUATION_TTL_MS}). */
+  issue(p: NewContinuationState, ttlMs?: number): string;
   /** Unseal `token` and check it was issued to `clientId` and is unexpired. */
   open(token: string, clientId: string): OpenResult;
 }
@@ -95,10 +114,16 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 /** Shape check of an unsealed snapshot: a state forged with our key is still refused when malformed. */
 function isValidState(state: ContinuationState): boolean {
   if (state.v !== 1 || !isString(state.clientId) || typeof state.exp !== 'number') return false;
+  if (!isString(state.flowId)) return false;
   if (state.codeHash !== undefined && !isString(state.codeHash)) return false;
   switch (state.flow) {
     case 'signin':
-      return (SIGN_IN_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
+      return (
+        (SIGN_IN_STEPS as readonly string[]).includes(state.step) &&
+        isString(state.userId) &&
+        Array.isArray(state.challengeTypes) &&
+        (state.challengeTypes as unknown[]).every(isChallengeType)
+      );
     case 'reset':
       return (RESET_STEPS as readonly string[]).includes(state.step) && isString(state.userId);
     case 'signup': {
@@ -127,8 +152,8 @@ export function createContinuationTokens(
     'entra-local/native-auth/continuation/v1',
   );
   return {
-    issue(p) {
-      return codec.seal({ v: 1, ...p, exp: now() + CONTINUATION_TTL_MS } as ContinuationState);
+    issue(p, ttlMs = CONTINUATION_TTL_MS) {
+      return codec.seal({ v: 1, ...p, exp: now() + ttlMs } as ContinuationState);
     },
     open(token, clientId) {
       const state = codec.open(token);

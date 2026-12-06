@@ -1,11 +1,14 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { field } from '../clientAuth.js';
-import { isPasswordResetEnabled, passwordPolicyProblem } from '../selfService.js';
+import { checkPasswordPolicy } from '../passwordPolicy.js';
+import { isPasswordResetEnabled } from '../selfService.js';
 import {
   bodyOf,
+  codeIsCurrent,
   deliveryAddress,
   fail,
   findUserByName,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
@@ -14,20 +17,16 @@ import {
   sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
-import {
-  codeMatches,
-  hashNativeCode,
-  inSteps,
-  type ResetState,
-  type ResetStep,
-} from './continuationToken.js';
+import { hashNativeCode, inSteps, type ResetState, type ResetStep } from './continuationToken.js';
 import {
   invalidOob,
   missingParam,
-  passwordTooShort,
+  passwordPolicyError,
+  passwordResetDisabled,
   unsupportedGrant,
   userDisabled,
   userGone,
+  userHasNoPassword,
   userNotFound,
   wrongStep,
 } from './errors.js';
@@ -40,23 +39,36 @@ import {
  * with a `completed` token for the `continuation_token` grant.
  */
 
-// provisional: replace from golden fixtures
-export const POLL_INTERVAL_SECONDS = 1;
+/** Seconds the client waits between `/poll_completion` calls (the R1 example value). */
+export const POLL_INTERVAL_SECONDS = 2;
 
-/** A token for the reset of `userId` at `step` (no code hash: only the `oob` token carries one). */
+/**
+ * Lifetime in seconds of the token `/continue` answers with (R1: the code-verified token lives
+ * 10 minutes).
+ */
+export const RESET_CONTINUE_EXPIRES_IN_SECONDS = 600;
+
+/**
+ * A token for the reset of `userId` at `step`. Only the `oob` token carries a `codeHash`; `ttlMs`
+ * overrides the standard continuation lifetime.
+ */
 function resetToken(
   ctx: NativeAuthContext,
-  state: Pick<ResetState, 'clientId' | 'userId'>,
+  state: Pick<ResetState, 'clientId' | 'userId' | 'flowId'>,
   step: ResetStep,
-  codeHash?: string,
+  { codeHash, ttlMs }: { codeHash?: string; ttlMs?: number } = {},
 ): string {
-  return ctx.tokens.issue({
-    flow: 'reset',
-    step,
-    clientId: state.clientId,
-    userId: state.userId,
-    ...(codeHash !== undefined ? { codeHash } : {}),
-  });
+  return ctx.tokens.issue(
+    {
+      flow: 'reset',
+      step,
+      clientId: state.clientId,
+      flowId: state.flowId,
+      userId: state.userId,
+      ...(codeHash !== undefined ? { codeHash } : {}),
+    },
+    ttlMs,
+  );
 }
 
 export async function handleResetStart(
@@ -74,11 +86,13 @@ export async function handleResetStart(
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
 
-  if (!isPasswordResetEnabled(ctx.config)) return sendRedirect(reply);
+  if (!isPasswordResetEnabled(ctx.config)) return fail(request, reply, passwordResetDisabled());
 
   // A disabled account is indistinguishable from an unknown one.
   const user = findUserByName(ctx, username.trim());
   if (!user || !user.accountEnabled) return fail(request, reply, userNotFound());
+  // An account without a password has nothing to reset (before the redirect checks).
+  if (!user.hasPassword) return fail(request, reply, userHasNoPassword());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (address === null || !offered.has('oob')) {
@@ -86,7 +100,11 @@ export async function handleResetStart(
   }
 
   sendJson(reply, {
-    continuation_token: resetToken(ctx, { clientId: client.app.appId, userId: user.id }, 'started'),
+    continuation_token: resetToken(
+      ctx,
+      { clientId: client.app.appId, flowId: newFlowId(), userId: user.id },
+      'started',
+    ),
   });
 }
 
@@ -103,7 +121,7 @@ export async function handleResetChallenge(
   if (!offered) return;
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['started', 'oob'])) {
     return fail(request, reply, wrongStep());
@@ -126,13 +144,9 @@ export async function handleResetChallenge(
   });
   if (code === undefined) return;
 
-  sendJson(
-    reply,
-    oobChallengeBody(
-      resetToken(ctx, state, 'oob', hashNativeCode(user.id, code, 'reset')),
-      address,
-    ),
-  );
+  const codeHash = hashNativeCode(user.id, code, 'reset');
+  ctx.latestCodes.remember(state.flowId, codeHash);
+  sendJson(reply, oobChallengeBody(resetToken(ctx, state, 'oob', { codeHash }), address));
 }
 
 export async function handleResetContinue(
@@ -144,7 +158,7 @@ export async function handleResetContinue(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['oob'])) return fail(request, reply, wrongStep());
 
@@ -154,9 +168,14 @@ export async function handleResetContinue(
 
   const oob = field(body, 'oob');
   if (!oob) return fail(request, reply, missingParam('oob'));
-  if (!codeMatches(state, oob)) return fail(request, reply, invalidOob());
+  if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
 
-  sendJson(reply, { continuation_token: resetToken(ctx, state, 'verified') });
+  sendJson(reply, {
+    continuation_token: resetToken(ctx, state, 'verified', {
+      ttlMs: RESET_CONTINUE_EXPIRES_IN_SECONDS * 1000,
+    }),
+    expires_in: RESET_CONTINUE_EXPIRES_IN_SECONDS,
+  });
 }
 
 export async function handleResetSubmit(
@@ -168,7 +187,7 @@ export async function handleResetSubmit(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['verified'])) {
     return fail(request, reply, wrongStep());
@@ -176,7 +195,8 @@ export async function handleResetSubmit(
 
   const newPassword = field(body, 'new_password');
   if (!newPassword) return fail(request, reply, missingParam('new_password'));
-  if (passwordPolicyProblem(newPassword) !== null) return fail(request, reply, passwordTooShort());
+  const problem = checkPasswordPolicy(newPassword);
+  if (problem) return fail(request, reply, passwordPolicyError(problem));
 
   const user = ctx.store.users.getById(state.userId);
   if (!user) return fail(request, reply, userGone());
@@ -198,7 +218,7 @@ export async function handleResetPoll(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const state = openToken(ctx, request, reply, body, client.app.appId);
+  const state = openToken(ctx, request, reply, body, client.app.appId, 'invalid_request');
   if (!state) return;
   if (!inSteps<ResetState>(state, 'reset', ['submitted'])) {
     return fail(request, reply, wrongStep());

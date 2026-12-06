@@ -43,7 +43,7 @@ picker mode the created account has no password.
    (`data-testid="el-simulated-code"` on the code element, handy for browser tests) and logged. It expires
    after 10 minutes; **Resend code** issues a new one. A wrong code asks you to resend.
 4. **Profile.** Given name, surname and display name (default "given surname"), plus password and
-   confirmation in password mode (at least 8 characters, must match). The verified e-mail cannot be changed.
+   confirmation in password mode (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match). The verified e-mail cannot be changed.
 5. **Done.** The user is created (random object id; user principal name and `mail` are the lower-cased
    e-mail) and the original authorize request completes as a normal sign-in: SSO session, authorization
    code to your redirect URI, tokens from `/token`.
@@ -90,9 +90,13 @@ With `REQUIRE_PASSWORD=true` and `PASSWORD_RESET=true` the password sign-in form
 2. **E-mail.** Looked up among **enabled** accounts by user principal name or `mail`, case-insensitively.
    An unknown address shows "We couldn't find an account with that email address."
 3. **Verify your email.** The same simulated e-mail panel and code as sign-up (6 digits, 10 minutes, resend).
-4. **New password** and confirmation (at least 8 characters, must match).
+4. **New password** and confirmation (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match).
 5. **Done.** The password is updated and the user is signed in: the original authorize request completes
    as after a normal sign-in. Existing refresh tokens and sessions are **not** revoked.
+
+> **Password characters.** Any non-alphanumeric character counts as a symbol and Unicode is accepted, also in
+> reset. External ID allows Unicode for users created through self-service sign-up or Graph, and its
+> [password policy](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy) does not settle password reset.
 
 > **Seed files.** If the account is declared in a directory seed file (the `SEED_FILE` feature) and the file
 > sets a password for it, that password is applied again on the next start and overwrites a password you

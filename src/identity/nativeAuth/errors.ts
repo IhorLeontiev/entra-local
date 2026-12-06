@@ -1,9 +1,11 @@
 import type { FastifyReply } from 'fastify';
 import { sendOAuthError, type OAuthErrorOptions } from '../oauthErrors.js';
+import type { PasswordPolicyReason } from '../passwordPolicy.js';
 
 /**
  * The only place for native-authentication error codes and texts. Every error is HTTP 400 with the
- * canonical AADSTS-style body (`oauthErrors.ts`); `correlation_id` echoes `client-request-id`.
+ * canonical AADSTS-style body (`oauthErrors.ts`); `correlation_id` echoes `client-request-id`, and the
+ * description carries the `Trace ID` / `Correlation ID` / `Timestamp` suffix the builder appends.
  * Values marked provisional are guesses at Entra External ID's wire contract, to be replaced from
  * golden fixtures captured against a real tenant.
  */
@@ -27,30 +29,50 @@ export function missingParam(name: string): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures
+/** The `challenge_type` list must contain `redirect` (R1: the client has to support the fallback). */
 export function missingRedirect(): NativeErrorPreset {
   return {
     error: 'invalid_request',
-    errorCodes: [900144],
-    description: "AADSTS900144: The 'challenge_type' parameter must include 'redirect'.",
+    errorCodes: [901007],
+    description:
+      "AADSTS901007: The challenge_type list parameter does not include the 'redirect' type.",
   };
 }
 
-// provisional: replace from golden fixtures (error code, 400 versus 401)
+// provisional: replace from golden fixtures (error code and text)
+export function unsupportedChallengeType(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description:
+      'AADSTS90100: The challenge_type list parameter contains an unsupported challenge type.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function invalidClientId(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'AADSTS90100: The client_id parameter is empty or not valid.',
+  };
+}
+
 export function unknownClient(clientId: string, tenantId: string): NativeErrorPreset {
   return {
-    error: 'invalid_client',
+    error: 'unauthorized_client',
     errorCodes: [700016],
     description: `AADSTS700016: Application with identifier '${clientId}' was not found in the directory '${tenantId}'.`,
   };
 }
 
-// provisional: replace from golden fixtures (error code)
+// provisional: replace from golden fixtures (error code and text; the suberror is from R1)
 export function confidentialClient(): NativeErrorPreset {
   return {
-    error: 'unauthorized_client',
+    error: 'invalid_client',
     errorCodes: [700016],
-    description: 'Native authentication is only available to public clients.',
+    suberror: 'nativeauthapi_disabled',
+    description: 'AADSTS700016: Native authentication is only available to public clients.',
   };
 }
 
@@ -62,30 +84,32 @@ export function userNotFound(): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures
-export function invalidContinuation(): NativeErrorPreset {
+/**
+ * An unreadable, tampered or other-client continuation token. Entra answers `invalid_grant` at
+ * sign-in and `invalid_request` at sign-up `/continue` and every reset endpoint (R1).
+ */
+export function invalidContinuation(error: 'invalid_grant' | 'invalid_request'): NativeErrorPreset {
   return {
-    error: 'invalid_grant',
-    errorCodes: [50013],
-    description: 'AADSTS50013: The continuation token is invalid.',
+    error,
+    errorCodes: [55200],
+    description: 'AADSTS55200: The continuation_token is invalid.',
   };
 }
 
-// provisional: replace from golden fixtures
 export function expiredContinuation(): NativeErrorPreset {
   return {
     error: 'expired_token',
-    errorCodes: [70020],
-    description: 'AADSTS70020: The continuation token has expired.',
+    errorCodes: [552003],
+    description: 'AADSTS552003: The continuation_token is expired.',
   };
 }
 
-// provisional: replace from golden fixtures
+// provisional: replace from golden fixtures (error code and text)
 export function wrongStep(): NativeErrorPreset {
   return {
-    error: 'invalid_grant',
+    error: 'invalid_request',
     errorCodes: [90100],
-    description: 'AADSTS90100: The continuation token was not issued for this grant type.',
+    description: 'AADSTS90100: The continuation_token provided is not valid for this endpoint.',
   };
 }
 
@@ -164,7 +188,7 @@ export function credentialRequired(continuationToken: string): NativeErrorPreset
   return {
     error: 'credential_required',
     errorCodes: [55103],
-    description: 'AADSTS55103: Credential required. Send a request to the /challenge endpoint.',
+    description: 'AADSTS55103: Credential required.',
     extra: { continuation_token: continuationToken },
   };
 }
@@ -184,7 +208,7 @@ export function attributesRequired(
   return {
     error: 'attributes_required',
     errorCodes: [55106],
-    description: 'AADSTS55106: User attributes required.',
+    description: 'User attributes required',
     extra: { continuation_token: continuationToken, required_attributes: requiredAttributes },
   };
 }
@@ -215,20 +239,52 @@ export function malformedAttributes(): NativeErrorPreset {
   };
 }
 
-// provisional: replace from golden fixtures (placeholder error code and text)
-export function passwordTooShort(): NativeErrorPreset {
+const PASSWORD_ERRORS: Record<PasswordPolicyReason, { suberror: string; description: string }> = {
+  too_short: {
+    suberror: 'password_too_short',
+    description: 'AADSTS399246: The password is too short.',
+  },
+  too_long: {
+    suberror: 'password_too_long',
+    description: 'AADSTS399246: The password is too long.',
+  },
+  too_weak: {
+    suberror: 'password_too_weak',
+    description: 'AADSTS399246: The password does not meet the complexity requirements.',
+  },
+};
+
+// provisional: replace from golden fixtures (placeholder error code and texts)
+export function passwordPolicyError(reason: PasswordPolicyReason): NativeErrorPreset {
   return {
     error: 'invalid_grant',
     errorCodes: [399246],
-    suberror: 'password_too_short',
-    description: 'AADSTS399246: The password is too short.',
+    ...PASSWORD_ERRORS[reason],
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function userHasNoPassword(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [500222],
+    description: 'AADSTS500222: The user does not have a password.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function passwordResetDisabled(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'Self-service password reset is not enabled for this tenant.',
   };
 }
 
 // provisional: replace from golden fixtures (error code and text)
 export function unsupportedGrant(grantType: string): NativeErrorPreset {
   return {
-    error: 'unsupported_grant_type',
+    error: 'invalid_grant',
     errorCodes: [70003],
     description: `The grant_type '${grantType}' is not supported.`,
   };

@@ -21,13 +21,12 @@ It is **off by default**: with the flag off nothing changes for existing clients
 NATIVE_AUTH=true pnpm start
 ```
 
-Sign-up and password reset need their own settings as well (they only change what `start` answers; with
-the setting off the call answers `{ "challenge_type": "redirect" }`):
+Sign-up and password reset need their own settings as well:
 
-| Flow | Needs |
-|---|---|
-| Sign-up | `NATIVE_AUTH` and `SELF_SERVICE_SIGNUP` |
-| Password reset | `NATIVE_AUTH`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` |
+| Flow | Needs | With the setting off, `start` answers |
+|---|---|---|
+| Sign-up | `NATIVE_AUTH` and `SELF_SERVICE_SIGNUP` | `{ "challenge_type": "redirect" }` |
+| Password reset | `NATIVE_AUTH`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` | `invalid_request` (90100): reset is not enabled |
 
 With `REQUIRE_PASSWORD` on, sign-up also collects a password (`credential_required`); with it off the new
 account has no password unless one was given at `start`, and signs in with a code.
@@ -37,9 +36,13 @@ account has no password unless one was given at `start`, and signs in with a cod
 - **Authority:** `https://localhost:<port>/<tenantId>` (or `http://` with `TLS_ENABLED=false`). The
   endpoints are `POST <authority>/oauth2/v2.0/initiate`, `/challenge` and `/token`.
 - **Application:** any registered **public** client (a confidential client is refused). Give it the
-  scopes you request, for example `openid profile offline_access api://<api-app-id>/<scope>`.
-- **`challenge_type`:** the list you send to `initiate` and `challenge` must include `redirect`
-  (`password oob redirect` is the usual value), otherwise the call fails with `invalid_request`.
+  scopes you request, for example `openid profile offline_access api://<api-app-id>/<scope>`. The
+  `client_id` must be a GUID: an empty or malformed one is `invalid_request`, a well-formed unknown one is
+  `unauthorized_client`.
+- **`challenge_type`:** the list you send (whitespace separated) may hold only `password`, `oob` and
+  `redirect`, and must include `redirect` (`password oob redirect` is the usual value). An unsupported value
+  is reported first (`invalid_request`, 90100), then a missing `redirect` (901007). `initiate` and the
+  sign-up and reset endpoints require the list; sign-in `challenge` takes it as optional.
 - **Users:** a user with a password signs in with the password; a user without a password gets a code
   sent to their e-mail address (`mail`, else an e-mail identity, else a user principal name containing
   `@`). The user name can be the user principal name, a sign-in identity (see the
@@ -49,10 +52,15 @@ account has no password unless one was given at `start`, and signs in with a cod
 
 1. `initiate` with `client_id`, `username`, `challenge_type`. Answers `{ "continuation_token": "..." }`,
    or `{ "challenge_type": "redirect" }` when the account cannot use any method the client offered.
-2. `challenge` with `client_id`, `continuation_token`, `challenge_type`. For a password user it answers
+2. `challenge` with `client_id`, `continuation_token` and, optionally, `challenge_type` (without it the list
+   sent to `initiate` applies; it travels in the token). For a password user it answers
    `{ "challenge_type": "password", "continuation_token": "..." }`. For a code user it sends an 8-digit
    code and answers `{ "challenge_type": "oob", "continuation_token", "challenge_target_label",
-   "code_length", "interval", ... }`. Calling it again with the newest token sends a new code.
+   "code_length", "interval", ... }`. `challenge_target_label` masks the address: the local part keeps its
+   first and last character and the domain is masked, with the top-level domain kept (`alice@contoso.com`
+   becomes `a***e@co**o**.com`). Calling `challenge` again with the newest token sends a new code and
+   **invalidates the earlier one**: only the code of the newest `challenge` of that attempt is accepted, even
+   with an older token.
 3. `token` with `client_id`, `continuation_token`, `grant_type=password` and `password`, or
    `grant_type=oob` and `oob`, plus `scope`. Answers the same token response as the hosted flow;
    `refresh_token` is included only when the scope has `offline_access`. Redeem it with the normal
@@ -61,16 +69,21 @@ account has no password unless one was given at `start`, and signs in with a cod
 A continuation token stays valid for 15 minutes and can be reused, so a client may retry the same token
 after a wrong password or code. Tokens stop working when the emulator restarts.
 
+**Password policy.** Sign-up and reset (and the hosted pages and Graph user writes) share one rule: 8 to 256
+characters and at least 3 of the 4 classes lowercase, uppercase, digit and symbol. A script that creates users
+with weaker passwords through these paths now gets an error; passwords set through the admin API or the
+directory file are not checked.
+
 ## Sign-up
 
 Endpoints: `POST <authority>/signup/v1.0/start`, `/challenge` and `/continue`. All take `client_id`; the
-`challenge_type` list must include `redirect`.
+`challenge_type` list is required and must include `redirect`.
 
 1. `start` with `username` (the e-mail address) and `challenge_type`, optionally `password` and `attributes`.
    Answers `{ "continuation_token" }`. An address that is already a user or a sign-in identity is
    `user_already_exists`; the address must look like `name@domain.tld`.
 2. `challenge` with the token and `challenge_type`: sends an 8-digit code and answers the `oob` body (as for
-   sign-in). Calling it again sends a new code.
+   sign-in). Calling it again sends a new code and invalidates the earlier one.
 3. `continue` with `grant_type=oob` and `oob`. The answer is the next need, as an error that carries a fresh
    `continuation_token` to continue with:
    - `credential_required`: send `grant_type=password` and `password` to `continue` with that token (you may
@@ -83,9 +96,10 @@ Endpoints: `POST <authority>/signup/v1.0/start`, `/challenge` and `/continue`. A
 **Attributes.** They come from the [user flow](directory-file.md) of the calling app; an app in no flow
 collects `givenName` and `surname` (display name "given surname"). `attributes` is a JSON object in a string:
 built-in attributes by name, custom attributes by wire name `extension_<extensionAppId without
-dashes>_<Name>`. Values may be strings: booleans as `"true"` / `"false"`, int64 as `"42"`. An unknown or
-wrong-typed attribute is `attribute_validation_failed` with `invalid_attributes: [{ "name" }]`; retry with the
-token in the error (at `start` there is no token). A boolean that is not `true` counts as missing.
+dashes>_<Name>`. Values may be strings: booleans as `"true"` / `"false"`, int64 as `"42"`. A key the flow does
+not collect (unknown, unprefixed, foreign-prefixed, or a built-in the flow lacks) is **ignored**; a wrong-typed
+value of a collected attribute is `attribute_validation_failed` with `invalid_attributes: [{ "name" }]`; retry
+with the token in the error (at `start` there is no token). A boolean that is not `true` counts as missing.
 
 An early `password` or `attributes` at `start` is validated at once and kept, so the code can finish the
 sign-up. The password is never stored in the token, only its scrypt hash.
@@ -95,13 +109,16 @@ sign-up. The password is never stored in the token, only its scrypt hash.
 Endpoints: `POST <authority>/resetpassword/v1.0/start`, `/challenge`, `/continue`, `/submit` and
 `/poll_completion`.
 
-1. `start` with `username` (user principal name, sign-in identity or e-mail) and `challenge_type`. An unknown
-   or disabled account is `user_not_found`.
+1. `start` with `username` (user principal name, sign-in identity or e-mail) and `challenge_type`. With reset
+   switched off it answers `invalid_request` (90100). An unknown or disabled account is `user_not_found`; an
+   account without a password is `invalid_request` (500222); an account with nowhere to send a code, or a
+   client that does not offer `oob`, gets `{ "challenge_type": "redirect" }`.
 2. `challenge` with the token and `challenge_type`: sends the code and answers the `oob` body. Calling it again
-   sends a new code.
-3. `continue` with `grant_type=oob` and `oob` answers `{ "continuation_token" }`.
-4. `submit` with the token and `new_password` (at least 8 characters) answers `{ "continuation_token",
-   "poll_interval": 1 }`. The password is applied at once; an account without a password gets one.
+   sends a new code and invalidates the earlier one.
+3. `continue` with `grant_type=oob` and `oob` answers `{ "continuation_token", "expires_in": 600 }`; that
+   token lives 600 seconds, the others 15 minutes.
+4. `submit` with the token and `new_password` (see the password policy above) answers
+   `{ "continuation_token", "poll_interval": 2 }`. The password is applied at once.
 5. `poll_completion` with the token answers `{ "status": "succeeded", "continuation_token" }`.
 6. `token` with `grant_type=continuation_token` and that token signs the user in.
 
@@ -121,17 +138,27 @@ Codes sent by sign-up and reset appear in the log and the outbox with `requestTy
 
 Errors are HTTP 400 (an unknown tenant is the exception: its body has only `error` and
 `error_description`) with `error`, `error_description`, `error_codes`, `timestamp`, `trace_id`,
-`correlation_id` (the request's `client-request-id`) and, for a wrong code, `suberror`.
+`correlation_id` (the request's `client-request-id`) and, where listed, `suberror`.
+
+As in Entra, `error_description` ends with the lines `Trace ID: <trace_id>`, `Correlation ID:
+<correlation_id>` and `Timestamp: <timestamp>` (each after a CRLF), and `timestamp` reads
+`YYYY-MM-DD HH:MM:SSZ`. The same envelope is used by every `/token` grant and by device-code polling; the `/devicecode` endpoint's own errors carry the suffix too but no `x-ms-request-id` header (only the native routes and `/token` have that hook). The
+native routes and `/token` set the response header `x-ms-request-id` (equal to `trace_id`) and echo a
+`client-request-id` request header made of 1 to 256 printable characters without spaces. Authorize redirect
+errors, the unknown-tenant body and the hosted pages are unchanged.
 
 | Situation | `error` | `error_codes` | Notes |
 |---|---|---|---|
-| Missing parameter, or no `redirect` in `challenge_type` | `invalid_request` | 900144 | |
-| Unknown client | `invalid_client` | 700016 | |
-| Confidential client | `unauthorized_client` | 700016 | |
+| Missing parameter | `invalid_request` | 900144 | not `client_id` (below) |
+| Empty or malformed `client_id` | `invalid_request` | 90100 | |
+| Unknown client (a GUID) | `unauthorized_client` | 700016 | |
+| Confidential client | `invalid_client` | 700016 | `suberror: nativeauthapi_disabled` |
+| Unsupported `challenge_type` value | `invalid_request` | 90100 | reported before the missing `redirect` |
+| No `redirect` in `challenge_type` | `invalid_request` | 901007 | |
 | Unknown user | `user_not_found` | 50034 | no continuation token |
-| Bad, tampered or other-client token | `invalid_grant` | 50013 | |
-| Expired token | `expired_token` | 70020 | |
-| Token used at the wrong step | `invalid_grant` | 90100 | |
+| Bad, tampered or other-client token | `invalid_grant` | 55200 | at sign-in `/challenge` and `/token`, sign-up `/challenge`; `invalid_request` at sign-up `/continue` and every reset endpoint |
+| Expired token | `expired_token` | 552003 | |
+| Token used at the wrong endpoint or step | `invalid_request` | 90100 | |
 | Wrong password | `invalid_grant` | 50126 | the token can be retried |
 | Address already taken (sign-up) | `user_already_exists` | 1003037 | also for a replayed final step |
 | Invalid address (sign-up) | `invalid_request` | 90100 | |
@@ -139,26 +166,44 @@ Errors are HTTP 400 (an unknown tenant is the exception: its body has only `erro
 | Attributes required (sign-up) | `attributes_required` | 55106 | carries `continuation_token` and `required_attributes` |
 | Invalid attributes | `invalid_grant` | 55107 | `suberror: attribute_validation_failed`, `invalid_attributes`, `continuation_token` (none at `start`) |
 | `attributes` not a JSON object | `invalid_request` | 900144 | |
-| Password shorter than 8 characters | `invalid_grant` | 399246 | `suberror: password_too_short` |
-| Grant not supported by `continue` | `unsupported_grant_type` | 70003 | |
-| Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value` |
+| Password too short / too long / too weak | `invalid_grant` | 399246 | `suberror: password_too_short`, `password_too_long` or `password_too_weak` |
+| Grant not supported by `continue` | `invalid_grant` | 70003 | |
+| Account without a password (reset `start`) | `invalid_request` | 500222 | |
+| Reset not enabled (reset `start`) | `invalid_request` | 90100 | |
+| Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend |
 | Disabled account | `invalid_grant` | 50057 | checked after the credential |
 | Invalid scope | `invalid_scope` | 70011 | |
+| Code could not be sent | `server_error` | 90099 | the previous code stays valid |
 | Unknown tenant | `invalid_request` | none | body is only `error` and `error_description` |
 
-Some codes and texts are provisional guesses at Entra's behaviour; see the
-[spec](../specs/2026-12-05_36-native-auth.md).
+Some codes and texts are provisional guesses at Entra's behaviour (the password codes, the 90100 uses, the
+500222 text, the masking rule and `interval`); see the [spec](../specs/2026-12-05_36-native-auth.md).
+
+## Not emulated
+
+- `capabilities` on `initiate`, the `/introspect` endpoint, `mfa_oob` and `registration_required`.
+- `redirect_reason` on a `redirect` answer.
+- Password-reset-required at sign-in (50142).
+- Native Authentication API V2; only V1 is emulated.
+- The per-application "native authentication disabled" setting: with `NATIVE_AUTH=false` the routes do not
+  exist, with it on every public client may use them. Only a confidential client answers
+  `nativeauthapi_disabled`.
 
 ## Differences from Entra External ID
 
 - No rate limits or attempt caps on passwords or codes.
+- Password characters: any character that is not a letter or digit counts as a symbol, and Unicode is accepted
+  everywhere. External ID allows Unicode only for users created through Graph or self-service sign-up
+  ([password policy](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy)); whether password reset allows it is not settled there, and the emulator accepts
+  it too.
 - Continuation tokens are not single-use and do not survive a restart.
 - The account decides the method (a password user never falls back to a code); the client's list only
   limits what may be offered.
 - Sign-in ignores `REQUIRE_PASSWORD`: a password is checked whenever the account has one. Sign-up asks for
   a password only when it is on.
-- Only `password_too_short` is reported for a password (the one rule is "at least 8 characters"), never
-  `password_too_weak`.
+- A resend invalidates the earlier code through a small in-memory record per attempt (the newest code of up
+  to 10,000 attempts, each kept 15 minutes). It is lost on a restart, like the tokens, and fails open: an
+  attempt with no record (evicted or expired) accepts its code.
 - The final steps of sign-up and reset can be replayed until their token expires (a replayed sign-up is
   `user_already_exists`; a replayed `submit` applies the password again).
 - Hosted sign-up does not collect the user flow's attributes or create identities; native sign-up does.

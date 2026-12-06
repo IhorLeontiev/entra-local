@@ -5,22 +5,24 @@ import { field } from '../clientAuth.js';
 import { resolveResource, scopesAreValid, splitScopes } from '../scopes.js';
 import {
   bodyOf,
+  checkChallengeTypes,
+  codeIsCurrent,
   deliveryAddress,
   fail,
   findUserByName,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
   sendJson,
   sendOobCode,
   sendRedirect,
-  type ChallengeType,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
-  codeMatches,
   hashNativeCode,
   inSteps,
+  type ChallengeType,
   type ContinuationState,
   type SignInState,
   type SignInStep,
@@ -52,7 +54,7 @@ import {
 export function chooseSignInMethod(
   user: User,
   address: string | null,
-  offered: Set<string>,
+  offered: ReadonlySet<string>,
 ): ChallengeType {
   if (user.hasPassword) return offered.has('password') ? 'password' : 'redirect';
   return offered.has('oob') && address !== null ? 'oob' : 'redirect';
@@ -87,6 +89,8 @@ export async function handleInitiate(
       step: 'initiated',
       clientId: client.app.appId,
       userId: user.id,
+      challengeTypes: [...offered],
+      flowId: newFlowId(),
     }),
   });
 }
@@ -100,14 +104,19 @@ export async function handleChallenge(
   const client = resolveNativeClient(ctx.store, ctx.config, body);
   if ('failure' in client) return fail(request, reply, client.failure);
 
-  const offered = readOfferedChallengeTypes(request, reply, body);
-  if (!offered) return;
+  // `challenge_type` is optional here: a list that is sent must be valid (unsupported value first,
+  // then the missing `redirect`); without one the list from `/initiate` applies.
+  const sent = field(body, 'challenge_type');
+  const checked = sent ? checkChallengeTypes(sent) : undefined;
+  if (checked && 'failure' in checked) return fail(request, reply, checked.failure);
 
   // Any sign-in step is accepted, so calling `/challenge` again with the newest token is a resend.
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_grant');
   if (!state) return;
   if (state.flow !== 'signin') return fail(request, reply, wrongStep());
+  const offered = checked ? checked.offered : new Set(state.challengeTypes);
+  const challengeTypes = [...offered];
 
   const user = ctx.store.users.getById(state.userId);
   if (!user) return fail(request, reply, userGone());
@@ -123,6 +132,8 @@ export async function handleChallenge(
         step: 'password',
         clientId,
         userId: user.id,
+        challengeTypes,
+        flowId: state.flowId,
       }),
     });
   }
@@ -137,6 +148,8 @@ export async function handleChallenge(
   });
   if (code === undefined) return;
 
+  const codeHash = hashNativeCode(user.id, code);
+  ctx.latestCodes.remember(state.flowId, codeHash);
   sendJson(
     reply,
     oobChallengeBody(
@@ -145,7 +158,9 @@ export async function handleChallenge(
         step: 'oob',
         clientId,
         userId: user.id,
-        codeHash: hashNativeCode(user.id, code),
+        challengeTypes,
+        flowId: state.flowId,
+        codeHash,
       }),
       address,
     ),
@@ -175,7 +190,7 @@ function nativeGrant(
     if ('failure' in client) return fail(request, reply, client.failure);
     const app = client.app;
 
-    const state = openToken(ctx, request, reply, body, app.appId);
+    const state = openToken(ctx, request, reply, body, app.appId, 'invalid_grant');
     if (!state) return;
     const userId = accepts(state);
     if (userId === undefined) return fail(request, reply, wrongStep());
@@ -236,7 +251,7 @@ export function passwordGrant(ctx: NativeAuthContext): GrantHandler {
 export function oobGrant(ctx: NativeAuthContext): GrantHandler {
   return signInStepGrant(ctx, 'oob', {
     field: 'oob',
-    check: (_user, state, oob) => (codeMatches(state, oob) ? null : invalidOob()),
+    check: (_user, state, oob) => (codeIsCurrent(ctx, state, oob) ? null : invalidOob()),
   });
 }
 

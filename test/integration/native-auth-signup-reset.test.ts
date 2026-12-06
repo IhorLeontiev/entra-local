@@ -30,6 +30,7 @@ const RP = `/${T}/resetpassword/v1.0`;
 const SPA = 'cccccccc-1111-0000-0000-000000000002'; // in the sign-up flow
 const MOBILE = 'cccccccc-1111-0000-0000-000000000003'; // in no flow: the default flow applies
 const DAEMON = 'cccccccc-1111-0000-0000-000000000004'; // confidential
+const UNKNOWN_GUID = 'cccccccc-1111-0000-0000-00000000ffff'; // well-formed, not registered
 const DOMAIN = 'example.onmicrosoft.com';
 const EXT = 'extension_dddddddd111100000000000000000001_';
 const COMPANY = `${EXT}Company`;
@@ -45,6 +46,8 @@ const ADA_NAME = 'ada';
 const PASSWORD = SEED.userPassword;
 const NEW_PASSWORD = `${SEED.userPassword}-new`;
 const NEW_EMAIL = 'ann.lee@example.dev';
+const WEAK_PASSWORD = SEED.userPassword.toLowerCase().replace(/[^a-z0-9]/g, '');
+const LONG_PASSWORD = SEED.userPassword.padEnd(257, 'a');
 
 const FULL_ATTRIBUTES = {
   givenName: 'Ann',
@@ -219,6 +222,9 @@ const ERROR_KEYS = [
   'trace_id',
 ];
 
+const DESCRIPTION_SUFFIX =
+  /\r\nTrace ID: (\S+)\r\nCorrelation ID: (\S+)\r\nTimestamp: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z)$/;
+
 /** Assert the canonical native-auth error: 400 with the full field set (plus `extraKeys`). */
 function expectError(
   res: Res,
@@ -239,10 +245,16 @@ function expectError(
   expect(typeof body.trace_id).toBe('string');
   expect(typeof body.correlation_id).toBe('string');
   if (extra.suberror) expect(body.suberror).toBe(extra.suberror);
-  if (typeof extra.description === 'string') expect(body.error_description).toBe(extra.description);
-  if (extra.description instanceof RegExp) {
-    expect(body.error_description).toMatch(extra.description);
-  }
+  const text = body.error_description as string;
+  const suffix = DESCRIPTION_SUFFIX.exec(text);
+  expect(suffix).not.toBeNull();
+  expect(suffix![1]).toBe(body.trace_id);
+  expect(suffix![2]).toBe(body.correlation_id);
+  expect(suffix![3]).toBe(body.timestamp);
+  expect(res.headers['x-ms-request-id']).toBe(body.trace_id);
+  const description = text.slice(0, suffix!.index);
+  if (typeof extra.description === 'string') expect(description).toBe(extra.description);
+  if (extra.description instanceof RegExp) expect(description).toMatch(extra.description);
   return body;
 }
 
@@ -334,7 +346,7 @@ describe('sign-up: SU-A happy path (the order a native web client follows)', () 
     expect(oobBody).toMatchObject({
       challenge_type: 'oob',
       binding_method: 'prompt',
-      challenge_target_label: 'a***e@example.dev',
+      challenge_target_label: 'a***e@ex**p**.dev',
       challenge_channel: 'email',
       code_length: 8,
       interval: 300,
@@ -475,6 +487,10 @@ describe('sign-up: resend, retries and the other step order', () => {
     expectError(await suOob(tokenOf(second), firstCode), 'invalid_grant', [50181], {
       suberror: 'invalid_oob_value',
     });
+    // The first token with the first code is refused too: the resend invalidated that code.
+    expectError(await suOob(tokenOf(first), firstCode), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
     expectError(await suOob(tokenOf(second), secondCode), 'credential_required', [55103], {
       extraKeys: NEXT_TOKEN,
     });
@@ -548,19 +564,45 @@ describe('sign-up: data given at start', () => {
     expectError(await suStart(NEW_EMAIL, { attributes: 'nope' }), 'invalid_request', [900144], {
       description: /JSON object/,
     });
+    // An unknown key is ignored; only the wrong-typed collected attribute is reported.
     const unknown = expectError(
       await suStart(NEW_EMAIL, { attributes: attrs({ foo: 'x', [POINTS]: 'abc' }) }),
       'invalid_grant',
       [55107],
       { suberror: 'attribute_validation_failed', extraKeys: ['invalid_attributes'] },
     );
-    expect(unknown.invalid_attributes).toEqual([{ name: 'foo' }, { name: POINTS }]);
+    expect(unknown.invalid_attributes).toEqual([{ name: POINTS }]);
   });
 
   it('validates the password at start', async () => {
     await startApp();
     expectError(await suStart(NEW_EMAIL, { password: 'short' }), 'invalid_grant', [399246], {
       suberror: 'password_too_short',
+    });
+  });
+
+  it('reports a too-long and a too-weak password at start and at the password grant', async () => {
+    await startApp();
+    expectError(await suStart(NEW_EMAIL, { password: LONG_PASSWORD }), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await suStart(NEW_EMAIL, { password: WEAK_PASSWORD }), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    const { token, code } = await startToOob(NEW_EMAIL);
+    const needPassword = expectError(await suOob(token, code), 'credential_required', [55103], {
+      extraKeys: NEXT_TOKEN,
+    });
+    const pwToken = needPassword.continuation_token as string;
+    expectError(await suPassword(pwToken, LONG_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await suPassword(pwToken, WEAK_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    // The same token still works with a compliant password.
+    expectError(await suPassword(pwToken, PASSWORD), 'attributes_required', [55106], {
+      extraKeys: NEXT_TOKEN_AND_ATTRIBUTES,
     });
   });
 
@@ -737,14 +779,11 @@ describe('sign-up: flows and password mode', () => {
     });
   });
 
-  it('refuses a custom attribute the default flow does not collect', async () => {
+  it('ignores a custom attribute the default flow does not collect', async () => {
     await startApp();
-    expectError(
-      await suStart(NEW_EMAIL, { attributes: attrs({ [COMPANY]: 'Acme' }) }, MOBILE),
-      'invalid_grant',
-      [55107],
-      { suberror: 'attribute_validation_failed', extraKeys: ['invalid_attributes'] },
-    );
+    const started = await suStart(NEW_EMAIL, { attributes: attrs({ [COMPANY]: 'Acme' }) }, MOBILE);
+    expect(started.statusCode).toBe(200);
+    expect(Object.keys(jsonOf(started))).toEqual(['continuation_token']);
   });
 
   it('without REQUIRE_PASSWORD there is no credential_required and the account has no password', async () => {
@@ -818,13 +857,19 @@ describe('sign-up: gating', () => {
       [900144],
       { description: /challenge_type/ },
     );
-    expectError(await suStart(NEW_EMAIL, {}, SPA, 'password oob'), 'invalid_request', [900144], {
+    expectError(await suStart(NEW_EMAIL, {}, SPA, 'password oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
     const started = await suStart(NEW_EMAIL);
-    expectError(await suChallenge(tokenOf(started), SPA, 'oob'), 'invalid_request', [900144], {
+    expectError(await suChallenge(tokenOf(started), SPA, 'oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
+    expectError(
+      await suChallenge(tokenOf(started), SPA, 'password magic redirect'),
+      'invalid_request',
+      [90100],
+      { description: /unsupported challenge type/ },
+    );
   });
 });
 
@@ -832,31 +877,31 @@ describe('sign-up: wrong steps, flows, clients and tokens', () => {
   it('refuses a step the token is not at (90100)', async () => {
     await startApp();
     const startedToken = tokenOf(await suStart(NEW_EMAIL));
-    expectError(await suOob(startedToken, '12345678'), 'invalid_grant', [90100]);
-    expectError(await suPassword(startedToken, PASSWORD), 'invalid_grant', [90100]);
-    expectError(await suAttributes(startedToken, FULL_ATTRIBUTES), 'invalid_grant', [90100]);
+    expectError(await suOob(startedToken, '12345678'), 'invalid_request', [90100]);
+    expectError(await suPassword(startedToken, PASSWORD), 'invalid_request', [90100]);
+    expectError(await suAttributes(startedToken, FULL_ATTRIBUTES), 'invalid_request', [90100]);
 
     const { token, code } = await startToOob(NEW_EMAIL);
-    expectError(await suPassword(token, PASSWORD), 'invalid_grant', [90100]);
-    expectError(await suAttributes(token, FULL_ATTRIBUTES), 'invalid_grant', [90100]);
+    expectError(await suPassword(token, PASSWORD), 'invalid_request', [90100]);
+    expectError(await suAttributes(token, FULL_ATTRIBUTES), 'invalid_request', [90100]);
     const needPassword = expectError(await suOob(token, code), 'credential_required', [55103], {
       extraKeys: NEXT_TOKEN,
     });
     const pwToken = needPassword.continuation_token as string;
-    expectError(await suOob(pwToken, code), 'invalid_grant', [90100]);
-    expectError(await suAttributes(pwToken, FULL_ATTRIBUTES), 'invalid_grant', [90100]);
+    expectError(await suOob(pwToken, code), 'invalid_request', [90100]);
+    expectError(await suAttributes(pwToken, FULL_ATTRIBUTES), 'invalid_request', [90100]);
 
     // A completed sign-up is not a step of /challenge or /continue.
     const completed = await signUp('other.person@example.dev');
-    expectError(await suChallenge(completed), 'invalid_grant', [90100]);
-    expectError(await suOob(completed, '12345678'), 'invalid_grant', [90100]);
+    expectError(await suChallenge(completed), 'invalid_request', [90100]);
+    expectError(await suOob(completed, '12345678'), 'invalid_request', [90100]);
   });
 
   it('keeps the flows apart (90100)', async () => {
     await startApp();
     const signIn = tokenOf(await initiate(ADA));
-    expectError(await suChallenge(signIn), 'invalid_grant', [90100]);
-    expectError(await suOob(signIn, '12345678'), 'invalid_grant', [90100]);
+    expectError(await suChallenge(signIn), 'invalid_request', [90100]);
+    expectError(await suOob(signIn, '12345678'), 'invalid_request', [90100]);
 
     // A sign-up token is not a sign-in token.
     const started = tokenOf(await suStart(NEW_EMAIL));
@@ -866,16 +911,16 @@ describe('sign-up: wrong steps, flows, clients and tokens', () => {
         continuation_token: started,
         challenge_type: ALL_TYPES,
       }),
-      'invalid_grant',
+      'invalid_request',
       [90100],
     );
-    expectError(await tokenPassword(started, PASSWORD), 'invalid_grant', [90100]);
+    expectError(await tokenPassword(started, PASSWORD), 'invalid_request', [90100]);
   });
 
-  it('answers unsupported_grant_type, and missing parameters with 900144', async () => {
+  it('answers invalid_grant for an unsupported grant, and missing parameters with 900144', async () => {
     await startApp();
     const { token, code } = await startToOob(NEW_EMAIL);
-    expectError(await suContinue(token, { grant_type: 'foo' }), 'unsupported_grant_type', [70003]);
+    expectError(await suContinue(token, { grant_type: 'foo' }), 'invalid_grant', [70003]);
     expectError(await suContinue(token, {}), 'invalid_request', [900144], {
       description: /grant_type/,
     });
@@ -933,18 +978,23 @@ describe('sign-up: wrong steps, flows, clients and tokens', () => {
     expectError(
       await post(`${SU}/start`, { username: NEW_EMAIL, challenge_type: ALL_TYPES }),
       'invalid_request',
-      [900144],
+      [90100],
+      { description: /client_id parameter/ },
     );
-    expectError(await suStart(NEW_EMAIL, {}, 'unknown-client'), 'invalid_client', [700016]);
-    expectError(await suStart(NEW_EMAIL, {}, DAEMON), 'unauthorized_client', [700016]);
-    expectError(await suChallenge('garbage'), 'invalid_grant', [50013]);
-    expectError(await suOob('garbage', '1'), 'invalid_grant', [50013]);
+    // A malformed client_id is invalid; a well-formed unknown one is unauthorized.
+    expectError(await suStart(NEW_EMAIL, {}, 'unknown-client'), 'invalid_request', [90100]);
+    expectError(await suStart(NEW_EMAIL, {}, UNKNOWN_GUID), 'unauthorized_client', [700016]);
+    expectError(await suStart(NEW_EMAIL, {}, DAEMON), 'invalid_client', [700016], {
+      suberror: 'nativeauthapi_disabled',
+    });
+    expectError(await suChallenge('garbage'), 'invalid_grant', [55200]);
+    expectError(await suOob('garbage', '1'), 'invalid_request', [55200]);
     // A token is bound to its client.
-    expectError(await suChallenge(started, MOBILE), 'invalid_grant', [50013]);
+    expectError(await suChallenge(started, MOBILE), 'invalid_grant', [55200]);
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    expectError(await suChallenge(started), 'expired_token', [70020]);
+    expectError(await suChallenge(started), 'expired_token', [552003]);
   });
 });
 
@@ -1039,7 +1089,7 @@ describe('password reset: RP-A happy path (the order a native web client follows
     expect(oobBody).toMatchObject({
       challenge_type: 'oob',
       binding_method: 'prompt',
-      challenge_target_label: 'a***a@example.dev',
+      challenge_target_label: 'a***a@ex**p**.dev',
       challenge_channel: 'email',
       code_length: 8,
       interval: 300,
@@ -1057,12 +1107,13 @@ describe('password reset: RP-A happy path (the order a native web client follows
 
     const verified = await rpOob(oobBody.continuation_token as string, sent[0]!.code);
     expect(verified.statusCode).toBe(200);
-    expect(Object.keys(jsonOf(verified))).toEqual(['continuation_token']);
+    expect(Object.keys(jsonOf(verified)).sort()).toEqual(['continuation_token', 'expires_in']);
+    expect(jsonOf(verified).expires_in).toBe(600);
 
     const submitted = await rpSubmit(tokenOf(verified), NEW_PASSWORD);
     expect(submitted.statusCode).toBe(200);
     expect(Object.keys(jsonOf(submitted)).sort()).toEqual(['continuation_token', 'poll_interval']);
-    expect(jsonOf(submitted).poll_interval).toBe(1);
+    expect(jsonOf(submitted).poll_interval).toBe(2);
 
     const polled = await rpPoll(tokenOf(submitted));
     expect(polled.statusCode).toBe(200);
@@ -1093,7 +1144,7 @@ describe('password reset: RP-A happy path (the order a native web client follows
     expect(jsonOf(started)).toHaveProperty('continuation_token');
   });
 
-  it('gives a password-less account a password', async () => {
+  it('refuses a password-less account at start (user_has_no_password, 500222)', async () => {
     await startApp();
     const email = 'nopw@example.dev';
     const user = ctx.app.store.users.create({
@@ -1103,10 +1154,25 @@ describe('password reset: RP-A happy path (the order a native web client follows
       displayName: 'No Password',
     });
     expect(user.hasPassword).toBe(false);
-    const verified = await resetToVerified(email, email);
-    expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
-    expect(ctx.app.store.users.verifyPassword(user.id, NEW_PASSWORD)).toBe(true);
-    expect(await canSignInWith(email, NEW_PASSWORD)).toBe(true);
+    expectError(await rpStart(email), 'invalid_request', [500222], {
+      description: /does not have a password/,
+    });
+    expect(await outbox(email)).toEqual([]);
+  });
+
+  it('gives the code-verified token a 600 s lifetime; a started token keeps 15 minutes', async () => {
+    await startApp();
+    const startedToken = tokenOf(await rpStart(ADA));
+    const { token, code } = await resetToOob(ADA, ADA);
+    const verified = tokenOf(await rpOob(token, code));
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const issued = Date.now();
+    vi.setSystemTime(issued + 590_000);
+    expect((await rpSubmit(verified, SEED.userPassword)).statusCode).toBe(200);
+    vi.setSystemTime(issued + 601_000);
+    expectError(await rpSubmit(verified, SEED.userPassword), 'expired_token', [552003]);
+    expect((await rpChallenge(startedToken)).statusCode).toBe(200);
   });
 });
 
@@ -1122,6 +1188,10 @@ describe('password reset: resend and retries', () => {
     expect(secondCode).not.toBe(firstCode);
 
     expectError(await rpOob(tokenOf(second), firstCode), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+    // The first token with the first code is refused too: the resend invalidated that code.
+    expectError(await rpOob(tokenOf(first), firstCode), 'invalid_grant', [50181], {
       suberror: 'invalid_oob_value',
     });
     // A wrong code does not spend the token.
@@ -1140,6 +1210,18 @@ describe('password reset: resend and retries', () => {
     expect(await canSignInWith(ADA, PASSWORD)).toBe(true);
     expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
     expect(await canSignInWith(ADA, NEW_PASSWORD)).toBe(true);
+  });
+
+  it('reports a too-long and a too-weak new password; the same token then works', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    expectError(await rpSubmit(verified, LONG_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await rpSubmit(verified, WEAK_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    expect((await rpSubmit(verified, PASSWORD)).statusCode).toBe(200);
   });
 
   it('applies a replayed submit again, and keeps poll and the grant reusable', async () => {
@@ -1182,13 +1264,13 @@ describe('password reset: start, gating and errors', () => {
     );
   });
 
-  it('answers redirect when reset is off, password mode is off, or oob is not offered', async () => {
+  it('refuses reset when it is off or password mode is off, and redirects when oob is not offered', async () => {
     await startApp({ passwordReset: false });
-    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    expectError(await rpStart(ADA), 'invalid_request', [90100], { description: /not enabled/ });
     await ctx.close();
 
     await startApp({ requirePassword: false });
-    expect(jsonOf(await rpStart(ADA))).toEqual({ challenge_type: 'redirect' });
+    expectError(await rpStart(ADA), 'invalid_request', [90100], { description: /not enabled/ });
     await ctx.close();
 
     await startApp();
@@ -1204,7 +1286,12 @@ describe('password reset: start, gating and errors', () => {
 
   it('answers redirect for an account with nowhere to send a code', async () => {
     await startApp();
-    ctx.app.store.users.create({ tenantId: T, userPrincipalName: 'noaddress', displayName: 'N' });
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: 'noaddress',
+      displayName: 'N',
+      password: SEED.userPassword,
+    });
     expect(jsonOf(await rpStart('noaddress'))).toEqual({ challenge_type: 'redirect' });
   });
 
@@ -1216,14 +1303,14 @@ describe('password reset: start, gating and errors', () => {
       [900144],
       { description: /challenge_type/ },
     );
-    expectError(await rpStart(ADA, {}, SPA, 'oob'), 'invalid_request', [900144], {
+    expectError(await rpStart(ADA, {}, SPA, 'oob'), 'invalid_request', [901007], {
       description: /redirect/,
     });
     const started = await rpStart(ADA);
     expectError(
       await rpChallenge(tokenOf(started), SPA, 'password oob'),
       'invalid_request',
-      [900144],
+      [901007],
       {
         description: /redirect/,
       },
@@ -1236,15 +1323,19 @@ describe('password reset: start, gating and errors', () => {
     expectError(
       await post(`${RP}/start`, { username: ADA, challenge_type: ALL_TYPES }),
       'invalid_request',
-      [900144],
+      [90100],
+      { description: /client_id parameter/ },
     );
-    expectError(await rpStart(ADA, {}, 'unknown-client'), 'invalid_client', [700016]);
-    expectError(await rpStart(ADA, {}, DAEMON), 'unauthorized_client', [700016]);
-    expectError(await rpChallenge('garbage'), 'invalid_grant', [50013]);
-    expectError(await rpOob('garbage', '1'), 'invalid_grant', [50013]);
-    expectError(await rpSubmit('garbage', NEW_PASSWORD), 'invalid_grant', [50013]);
-    expectError(await rpPoll('garbage'), 'invalid_grant', [50013]);
-    expectError(await rpChallenge(started, MOBILE), 'invalid_grant', [50013]);
+    expectError(await rpStart(ADA, {}, 'unknown-client'), 'invalid_request', [90100]);
+    expectError(await rpStart(ADA, {}, UNKNOWN_GUID), 'unauthorized_client', [700016]);
+    expectError(await rpStart(ADA, {}, DAEMON), 'invalid_client', [700016], {
+      suberror: 'nativeauthapi_disabled',
+    });
+    expectError(await rpChallenge('garbage'), 'invalid_request', [55200]);
+    expectError(await rpOob('garbage', '1'), 'invalid_request', [55200]);
+    expectError(await rpSubmit('garbage', NEW_PASSWORD), 'invalid_request', [55200]);
+    expectError(await rpPoll('garbage'), 'invalid_request', [55200]);
+    expectError(await rpChallenge(started, MOBILE), 'invalid_request', [55200]);
     for (const path of ['challenge', 'continue', 'submit', 'poll_completion']) {
       expectError(
         await post(`${RP}/${path}`, { client_id: SPA, challenge_type: ALL_TYPES }),
@@ -1256,7 +1347,7 @@ describe('password reset: start, gating and errors', () => {
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    expectError(await rpChallenge(started), 'expired_token', [70020]);
+    expectError(await rpChallenge(started), 'expired_token', [552003]);
   });
 
   it('answers server_error when the code is not delivered', async () => {
@@ -1296,69 +1387,65 @@ describe('password reset: wrong steps, flows and parameters', () => {
   it('refuses a step the token is not at (90100)', async () => {
     await startApp();
     const startedToken = tokenOf(await rpStart(ADA));
-    expectError(await rpOob(startedToken, '12345678'), 'invalid_grant', [90100]);
-    expectError(await rpSubmit(startedToken, NEW_PASSWORD), 'invalid_grant', [90100]);
-    expectError(await rpPoll(startedToken), 'invalid_grant', [90100]);
-    expectError(await tokenContinuation(startedToken), 'invalid_grant', [90100]);
+    expectError(await rpOob(startedToken, '12345678'), 'invalid_request', [90100]);
+    expectError(await rpSubmit(startedToken, NEW_PASSWORD), 'invalid_request', [90100]);
+    expectError(await rpPoll(startedToken), 'invalid_request', [90100]);
+    expectError(await tokenContinuation(startedToken), 'invalid_request', [90100]);
 
     const { token, code } = await resetToOob(ADA, ADA);
-    expectError(await rpSubmit(token, NEW_PASSWORD), 'invalid_grant', [90100]);
-    expectError(await rpPoll(token), 'invalid_grant', [90100]);
+    expectError(await rpSubmit(token, NEW_PASSWORD), 'invalid_request', [90100]);
+    expectError(await rpPoll(token), 'invalid_request', [90100]);
     const verified = tokenOf(await rpOob(token, code));
-    expectError(await rpOob(verified, code), 'invalid_grant', [90100]);
-    expectError(await rpChallenge(verified), 'invalid_grant', [90100]);
-    expectError(await rpPoll(verified), 'invalid_grant', [90100]);
-    expectError(await tokenContinuation(verified), 'invalid_grant', [90100]);
+    expectError(await rpOob(verified, code), 'invalid_request', [90100]);
+    expectError(await rpChallenge(verified), 'invalid_request', [90100]);
+    expectError(await rpPoll(verified), 'invalid_request', [90100]);
+    expectError(await tokenContinuation(verified), 'invalid_request', [90100]);
 
     const submitted = tokenOf(await rpSubmit(verified, NEW_PASSWORD));
-    expectError(await rpSubmit(submitted, NEW_PASSWORD), 'invalid_grant', [90100]);
-    expectError(await rpOob(submitted, code), 'invalid_grant', [90100]);
-    expectError(await tokenContinuation(submitted), 'invalid_grant', [90100]);
+    expectError(await rpSubmit(submitted, NEW_PASSWORD), 'invalid_request', [90100]);
+    expectError(await rpOob(submitted, code), 'invalid_request', [90100]);
+    expectError(await tokenContinuation(submitted), 'invalid_request', [90100]);
 
     const completed = tokenOf(await rpPoll(submitted));
-    expectError(await rpPoll(completed), 'invalid_grant', [90100]);
-    expectError(await rpChallenge(completed), 'invalid_grant', [90100]);
+    expectError(await rpPoll(completed), 'invalid_request', [90100]);
+    expectError(await rpChallenge(completed), 'invalid_request', [90100]);
   });
 
   it('keeps the flows apart (90100)', async () => {
     await startApp();
     const reset = tokenOf(await rpStart(ADA));
-    expectError(await suChallenge(reset), 'invalid_grant', [90100]);
-    expectError(await suOob(reset, '12345678'), 'invalid_grant', [90100]);
+    expectError(await suChallenge(reset), 'invalid_request', [90100]);
+    expectError(await suOob(reset, '12345678'), 'invalid_request', [90100]);
     expectError(
       await post(CHALLENGE_PATH, {
         client_id: SPA,
         continuation_token: reset,
         challenge_type: ALL_TYPES,
       }),
-      'invalid_grant',
+      'invalid_request',
       [90100],
     );
-    expectError(await tokenPassword(reset, PASSWORD), 'invalid_grant', [90100]);
+    expectError(await tokenPassword(reset, PASSWORD), 'invalid_request', [90100]);
 
     const signIn = tokenOf(await initiate(ADA));
-    expectError(await rpChallenge(signIn), 'invalid_grant', [90100]);
-    expectError(await rpOob(signIn, '12345678'), 'invalid_grant', [90100]);
-    expectError(await rpSubmit(signIn, NEW_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await rpChallenge(signIn), 'invalid_request', [90100]);
+    expectError(await rpOob(signIn, '12345678'), 'invalid_request', [90100]);
+    expectError(await rpSubmit(signIn, NEW_PASSWORD), 'invalid_request', [90100]);
 
     const signUpStarted = tokenOf(await suStart(NEW_EMAIL));
-    expectError(await rpChallenge(signUpStarted), 'invalid_grant', [90100]);
+    expectError(await rpChallenge(signUpStarted), 'invalid_request', [90100]);
     const signUpCompleted = await signUp(NEW_EMAIL);
-    expectError(await rpPoll(signUpCompleted), 'invalid_grant', [90100]);
-    expectError(await rpSubmit(signUpCompleted, NEW_PASSWORD), 'invalid_grant', [90100]);
+    expectError(await rpPoll(signUpCompleted), 'invalid_request', [90100]);
+    expectError(await rpSubmit(signUpCompleted, NEW_PASSWORD), 'invalid_request', [90100]);
   });
 
-  it('answers unsupported_grant_type, and missing parameters with 900144', async () => {
+  it('answers invalid_grant for an unsupported grant, and missing parameters with 900144', async () => {
     await startApp();
     const { token, code } = await resetToOob(ADA, ADA);
     expectError(await rpContinue(token, {}), 'invalid_request', [900144], {
       description: /grant_type/,
     });
-    expectError(
-      await rpContinue(token, { grant_type: 'password' }),
-      'unsupported_grant_type',
-      [70003],
-    );
+    expectError(await rpContinue(token, { grant_type: 'password' }), 'invalid_grant', [70003]);
     expectError(await rpContinue(token, { grant_type: 'oob' }), 'invalid_request', [900144], {
       description: /'oob'/,
     });
@@ -1383,7 +1470,7 @@ describe('password reset: wrong steps, flows and parameters', () => {
     ctx.app.store.users.delete(ada.id);
     expectError(await rpSubmit(verified, NEW_PASSWORD), 'invalid_grant', [50034]);
     expectError(await rpPoll(submitted), 'invalid_grant', [50034]);
-    expectError(await rpChallenge(verified), 'invalid_grant', [90100]);
+    expectError(await rpChallenge(verified), 'invalid_request', [90100]);
   });
 
   it('answers 50057 at the grant for an account disabled after the reset, and 50034 for a deleted one', async () => {
@@ -1432,19 +1519,19 @@ describe('continuation_token grant', () => {
   it('refuses a token that is not completed, another client, and a bad scope', async () => {
     await startApp();
     const started = tokenOf(await suStart(NEW_EMAIL));
-    expectError(await tokenContinuation(started), 'invalid_grant', [90100]);
+    expectError(await tokenContinuation(started), 'invalid_request', [90100]);
     const { token } = await startToOob('c@example.dev');
-    expectError(await tokenContinuation(token), 'invalid_grant', [90100]);
+    expectError(await tokenContinuation(token), 'invalid_request', [90100]);
 
     const completed = await signUp(NEW_EMAIL);
-    expectError(await tokenContinuation(completed, {}, MOBILE), 'invalid_grant', [50013]);
+    expectError(await tokenContinuation(completed, {}, MOBILE), 'invalid_grant', [55200]);
     expectError(await tokenContinuation(completed, {}, SPA, ''), 'invalid_scope', [70011]);
     expectError(
       await tokenContinuation(completed, {}, SPA, 'api://nope/x'),
       'invalid_scope',
       [70011],
     );
-    expectError(await tokenContinuation('garbage'), 'invalid_grant', [50013]);
+    expectError(await tokenContinuation('garbage'), 'invalid_grant', [55200]);
     expectError(
       await post(TOKEN_PATH, { client_id: SPA, grant_type: 'continuation_token', scope: SCOPE }),
       'invalid_request',
@@ -1458,13 +1545,14 @@ describe('continuation_token grant', () => {
         grant_type: 'continuation_token',
         scope: SCOPE,
       }),
-      'unauthorized_client',
+      'invalid_client',
       [700016],
+      { suberror: 'nativeauthapi_disabled' },
     );
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 16 * 60_000);
-    expectError(await tokenContinuation(completed), 'expired_token', [70020]);
+    expectError(await tokenContinuation(completed), 'expired_token', [552003]);
   });
 
   it('answers 50057 for a disabled account and 50034 for a deleted one', async () => {
