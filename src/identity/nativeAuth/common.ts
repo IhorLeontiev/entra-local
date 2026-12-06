@@ -68,6 +68,11 @@ export function sendJson(reply: FastifyReply, body: unknown): void {
     .send(body);
 }
 
+/** The answer that sends the client to the browser-based flow. */
+export function sendRedirect(reply: FastifyReply): void {
+  sendJson(reply, { challenge_type: 'redirect' });
+}
+
 export function bodyOf(request: FastifyRequest): Body {
   return (request.body ?? {}) as Body;
 }

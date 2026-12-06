@@ -13,6 +13,7 @@ import {
   readOfferedChallengeTypes,
   sendJson,
   sendOobCode,
+  sendRedirect,
   type ChallengeType,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
@@ -78,7 +79,7 @@ export async function handleInitiate(
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (chooseSignInMethod(user, address, offered) === 'redirect') {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
   sendJson(reply, {
     continuation_token: ctx.tokens.issue({
@@ -126,7 +127,7 @@ export async function handleChallenge(
     });
   }
   if (method === 'redirect' || address === null) {
-    return sendJson(reply, { challenge_type: 'redirect' });
+    return sendRedirect(reply);
   }
 
   const code = await sendOobCode(ctx, request, reply, {

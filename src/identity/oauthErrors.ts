@@ -114,7 +114,7 @@ export function buildOAuthError(options: OAuthErrorOptions): OAuthErrorResponse 
     timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
     trace_id: randomUUID(),
     correlation_id: options.correlationId ?? randomUUID(),
-    ...(options.extra !== undefined ? options.extra : {}),
+    ...options.extra,
   };
 }
 
