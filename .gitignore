@@ -46,3 +46,7 @@ integrations/**/obj/
 integrations/**/TestResults/
 integrations/**/*.nupkg
 integrations/**/artifacts/
+
+# Microsoft Graph .NET SDK smoke-test build artifacts
+test/compat/dotnet-graph/bin/
+test/compat/dotnet-graph/obj/
