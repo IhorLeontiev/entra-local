@@ -278,7 +278,7 @@ A .NET Aspire AppHost can run the emulator container, serve it with the ASP.NET 
 certificate, and pass the authority, tenant id and client id to your projects. The integration lives in
 [`integrations/aspire`](integrations/aspire/README.md) (NuGet package
 `Dvigunity.EntraLocal.Aspire.Hosting`, prerelease) with its own .NET toolchain; it is not part of the
-root build.
+root build. For an External ID stand-in see the [External ID recipe](docs/external-id-recipe.md).
 
 ```csharp
 var entra = builder.AddEntraLocal("entra").WithDataVolume();

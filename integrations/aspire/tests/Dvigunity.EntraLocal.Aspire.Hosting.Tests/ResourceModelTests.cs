@@ -42,7 +42,7 @@ public class ResourceModelTests : IDisposable
         Assert.Equal("ihorleontiev/entra-local", image.Image);
         Assert.Equal(EntraLocalContainerImageTags.Tag, image.Tag);
         Assert.NotEqual("latest", image.Tag);
-        Assert.Equal("0.1.2-dvigunity.1", image.Tag);
+        Assert.Equal("0.1.3-dvigunity.1", image.Tag);
     }
 
     [Fact]
@@ -245,6 +245,230 @@ public class ResourceModelTests : IDisposable
     }
 
     [Fact]
+    public async Task Native_auth_sets_the_four_flags()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth().Resource);
+
+        Assert.Equal("true", env["NATIVE_AUTH"]);
+        Assert.Equal("true", env["SELF_SERVICE_SIGNUP"]);
+        Assert.Equal("true", env["PASSWORD_RESET"]);
+        Assert.Equal("true", env["REQUIRE_PASSWORD"]);
+    }
+
+    [Fact]
+    public async Task Native_auth_disabled_sets_only_its_own_flag()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth(false).Resource);
+
+        Assert.Equal("false", env["NATIVE_AUTH"]);
+        Assert.DoesNotContain("SELF_SERVICE_SIGNUP", env.Keys);
+        Assert.DoesNotContain("PASSWORD_RESET", env.Keys);
+        Assert.DoesNotContain("REQUIRE_PASSWORD", env.Keys);
+    }
+
+    [Fact]
+    public async Task A_later_flag_helper_wins_over_native_auth()
+    {
+        var env = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithNativeAuth().WithPasswordReset(false).Resource);
+
+        Assert.Equal("true", env["NATIVE_AUTH"]);
+        Assert.Equal("false", env["PASSWORD_RESET"]);
+        Assert.Equal("true", env["SELF_SERVICE_SIGNUP"]);
+    }
+
+    [Fact]
+    public async Task Graph_writes_and_logout_redirect_set_their_variables()
+    {
+        var on = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithGraphWrites().WithLogoutRedirect().Resource);
+        Assert.Equal("true", on["GRAPH_WRITES"]);
+        Assert.Equal("true", on["LOGOUT_REDIRECT"]);
+
+        var off = await EnvAsync(NewBuilder().AddEntraLocal("entra").WithGraphWrites(false).WithLogoutRedirect(false).Resource);
+        Assert.Equal("false", off["GRAPH_WRITES"]);
+        Assert.Equal("false", off["LOGOUT_REDIRECT"]);
+    }
+
+    [Fact]
+    public async Task Ciam_issuer_sets_ISSUER_and_the_Issuer_property()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443);
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0", entra.Resource.Issuer);
+
+        entra.WithCiamIssuer();
+        var expected = $"https://{DefaultTenant}.ciamlogin.com/{DefaultTenant}/v2.0";
+        Assert.Equal(expected, entra.Resource.Issuer);
+        Assert.Equal(expected, (await EnvAsync(entra.Resource))["ISSUER"]);
+    }
+
+    [Fact]
+    public async Task Ciam_issuer_follows_a_seed_file_tenant_added_afterwards()
+    {
+        var seed = WriteFile("directory.json", $"{{ \"tenant\": {{ \"id\": \"{FileTenant}\" }} }}");
+        var entra = NewBuilder().AddEntraLocal("entra").WithCiamIssuer();
+        entra.WithSeedFile(seed);
+
+        var expected = $"https://{FileTenant}.ciamlogin.com/{FileTenant}/v2.0";
+        Assert.Equal(expected, entra.Resource.Issuer);
+        Assert.Equal(expected, (await EnvAsync(entra.Resource))["ISSUER"]);
+    }
+
+    [Fact]
+    public void Discovery_endpoint_is_derived_from_the_authority()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443).WithCiamIssuer();
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0/.well-known/openid-configuration", entra.Resource.DiscoveryEndpoint);
+    }
+
+    [Fact]
+    public async Task Environment_helper_passes_issuer_discovery_and_graph_urls_lazily()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra", 9443);
+        var web = builder.AddContainer("web", "img").WithEntraLocalEnvironment(
+            entra, issuerVar: "ISS", discoveryEndpointVar: "DISC", graphBaseUrlVar: "GRAPH");
+        entra.WithCiamIssuer().WithGraphWrites(); // after the consumer: values are read lazily
+        var env = await EnvAsync(web.Resource);
+
+        Assert.Equal($"https://{DefaultTenant}.ciamlogin.com/{DefaultTenant}/v2.0", env["ISS"]);
+        Assert.Equal($"https://localhost:9443/{DefaultTenant}/v2.0/.well-known/openid-configuration", env["DISC"]);
+        Assert.Equal("https://localhost:9443/v1.0", env["GRAPH"]);
+    }
+
+    [Fact]
+    public async Task Otp_callout_with_a_url_sets_the_four_variables()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra")
+            .WithOtpSendCallout("http://host.docker.internal:5000/cb?x=1", "api://otp-receiver", 500, 0);
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("http://host.docker.internal:5000/cb?x=1", env["OTP_SEND_CALLOUT_URL"]);
+        Assert.Equal("api://otp-receiver", env["OTP_SEND_CALLOUT_RESOURCE"]);
+        Assert.Equal("500", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("0", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Fact]
+    public async Task Otp_callout_defaults_are_the_emulator_maximums()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra").WithOtpSendCallout("https://receiver.test/cb", "res");
+        var env = await EnvAsync(entra.Resource);
+
+        Assert.Equal("2000", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("1", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("not a url")]
+    [InlineData("/relative")]
+    [InlineData("ftp://receiver.test/cb")]
+    public void Otp_callout_with_a_url_rejects_an_invalid_url(string url)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(url, "res"));
+        Assert.Equal("url", e.ParamName);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Otp_callout_with_a_url_rejects_a_blank_resource(string resource)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout("http://receiver.test/cb", resource));
+        Assert.Equal("resource", e.ParamName);
+    }
+
+    [Theory]
+    [InlineData(199, 1, "timeoutMs")]
+    [InlineData(2001, 1, "timeoutMs")]
+    [InlineData(2000, -1, "maxRetries")]
+    [InlineData(2000, 2, "maxRetries")]
+    public void Otp_callout_with_a_url_rejects_out_of_range_limits(int timeoutMs, int maxRetries, string parameter)
+    {
+        var entra = NewBuilder().AddEntraLocal("entra");
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            entra.WithOtpSendCallout("http://receiver.test/cb", "res", timeoutMs, maxRetries));
+        Assert.Equal(parameter, e.ParamName);
+    }
+
+    [Theory]
+    [InlineData("", "pathAndQuery")]
+    [InlineData("cb", "pathAndQuery")]
+    public void Otp_callout_with_an_endpoint_rejects_a_bad_path(string path, string parameter)
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(api.GetEndpoint("http"), path, "res"));
+        Assert.Equal(parameter, e.ParamName);
+    }
+
+    [Fact]
+    public void Otp_callout_with_an_endpoint_rejects_a_blank_resource()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        var e = Assert.Throws<ArgumentException>(() => entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb", ""));
+        Assert.Equal("resource", e.ParamName);
+    }
+
+    [Theory]
+    [InlineData(199, 1, "timeoutMs")]
+    [InlineData(2001, 1, "timeoutMs")]
+    [InlineData(2000, -1, "maxRetries")]
+    [InlineData(2000, 2, "maxRetries")]
+    public void Otp_callout_with_an_endpoint_rejects_out_of_range_limits(int timeoutMs, int maxRetries, string parameter)
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        var e = Assert.Throws<ArgumentOutOfRangeException>(() =>
+            entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb", "res", timeoutMs, maxRetries));
+        Assert.Equal(parameter, e.ParamName);
+    }
+
+    [Fact]
+    public async Task Otp_callout_with_an_endpoint_defers_the_url_to_aspire()
+    {
+        var builder = NewBuilder();
+        var entra = builder.AddEntraLocal("entra");
+        var api = builder.AddContainer("api", "img").WithHttpEndpoint(targetPort: 8080, name: "http");
+        entra.WithOtpSendCallout(api.GetEndpoint("http"), "/cb?x=1", "api://otp-receiver");
+
+        // Run the environment callbacks without resolving: the URL stays a ReferenceExpression.
+        var env = new Dictionary<string, object>();
+        var context = new EnvironmentCallbackContext(
+            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), environmentVariables: env);
+        foreach (var annotation in entra.Resource.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            await annotation.Callback(context);
+
+        var url = Assert.IsType<ReferenceExpression>(env["OTP_SEND_CALLOUT_URL"]);
+        Assert.Equal("{0}/cb?x=1", url.Format);
+        var provider = Assert.IsType<EndpointReferenceExpression>(Assert.Single(url.ValueProviders));
+        Assert.Equal(EndpointProperty.Url, provider.Property);
+        Assert.Equal("http", provider.Endpoint.EndpointName);
+        Assert.Same(api.Resource, provider.Endpoint.Resource);
+        Assert.Equal("api://otp-receiver", env["OTP_SEND_CALLOUT_RESOURCE"]);
+        Assert.Equal("2000", env["OTP_SEND_CALLOUT_TIMEOUT_MS"]);
+        Assert.Equal("1", env["OTP_SEND_CALLOUT_MAX_RETRIES"]);
+    }
+
+    [Fact]
+    public void Graph_base_url_follows_graph_writes()
+    {
+        var entra = NewBuilder().AddEntraLocal("entra", 9443);
+        Assert.Equal("https://localhost:9443/graph/v1.0", entra.Resource.GraphBaseUrl);
+
+        entra.WithGraphWrites();
+        Assert.Equal("https://localhost:9443/v1.0", entra.Resource.GraphBaseUrl);
+
+        entra.WithGraphWrites(false);
+        Assert.Equal("https://localhost:9443/graph/v1.0", entra.Resource.GraphBaseUrl);
+    }
+
+    [Fact]
     public async Task Identity_web_helper_uses_the_default_section()
     {
         var builder = NewBuilder();
@@ -376,12 +600,14 @@ public class ResourceModelTests : IDisposable
         var entra = builder.AddEntraLocal("entra");
         var api = builder.AddContainer("api", "img")
             .WithEntraLocalIdentityWeb(entra, "client-1")
-            .WithEntraLocalEnvironment(entra, "A", "B", "C", "D");
+            .WithEntraLocalEnvironment(entra, "A", "B", "C", "D", "E", "F", "G");
         var env = await EnvAsync(api.Resource);
 
         Assert.DoesNotContain(env.Values, v => v.Contains("localhost"));
         Assert.DoesNotContain("AzureAd__Instance", env.Keys);
         Assert.DoesNotContain("A", env.Keys);
+        Assert.DoesNotContain("E", env.Keys);
+        Assert.DoesNotContain("G", env.Keys);
     }
 
     [Fact]
