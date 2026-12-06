@@ -52,6 +52,8 @@ export interface NewUser {
   mail?: string | null;
   /** Plaintext password; hashed before storage. */
   password?: string | null;
+  /** Pre-computed `hashPassword` output, stored as is; wins over `password`. */
+  passwordHash?: string | null;
   accountEnabled?: boolean;
   customAttributes?: Record<string, CustomAttributeValue>;
 }

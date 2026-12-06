@@ -15,7 +15,12 @@ import {
 import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
-import { runSelfServiceStep, type SelfServiceBase, type SelfServiceState } from './selfService.js';
+import {
+  isPasswordResetEnabled,
+  runSelfServiceStep,
+  type SelfServiceBase,
+  type SelfServiceState,
+} from './selfService.js';
 import {
   renderAccountPicker,
   renderErrorPage,
@@ -422,7 +427,7 @@ function renderSignIn(
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
     selfServiceSignUp: ctx.config.selfServiceSignUp,
-    passwordReset: ctx.config.requirePassword && ctx.config.passwordReset,
+    passwordReset: isPasswordResetEnabled(ctx.config),
   };
   if (ctx.config.requirePassword) {
     sendHtml(
@@ -657,7 +662,7 @@ async function handleSelfService(
   const flow = getParam(body, SS_FIELDS.flow);
   const enabled =
     (flow === 'signup' && ctx.config.selfServiceSignUp) ||
-    (flow === 'reset' && ctx.config.requirePassword && ctx.config.passwordReset);
+    (flow === 'reset' && isPasswordResetEnabled(ctx.config));
   if (!enabled) {
     renderSignIn(request, reply, ctx, tenant, v);
     return;
