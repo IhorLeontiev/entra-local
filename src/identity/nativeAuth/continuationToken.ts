@@ -82,7 +82,8 @@ export type OpenResult =
   | { ok: false; reason: 'invalid' | 'expired' };
 
 export interface ContinuationTokens {
-  issue(p: NewContinuationState): string;
+  /** Seal `p` into a token valid for `ttlMs` (default {@link CONTINUATION_TTL_MS}). */
+  issue(p: NewContinuationState, ttlMs?: number): string;
   /** Unseal `token` and check it was issued to `clientId` and is unexpired. */
   open(token: string, clientId: string): OpenResult;
 }
@@ -140,8 +141,8 @@ export function createContinuationTokens(
     'entra-local/native-auth/continuation/v1',
   );
   return {
-    issue(p) {
-      return codec.seal({ v: 1, ...p, exp: now() + CONTINUATION_TTL_MS } as ContinuationState);
+    issue(p, ttlMs = CONTINUATION_TTL_MS) {
+      return codec.seal({ v: 1, ...p, exp: now() + ttlMs } as ContinuationState);
     },
     open(token, clientId) {
       const state = codec.open(token);

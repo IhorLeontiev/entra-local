@@ -24,11 +24,13 @@ import {
 } from './continuationToken.js';
 import {
   invalidOob,
+  passwordResetDisabled,
   missingParam,
   passwordPolicyError,
   unsupportedGrant,
   userDisabled,
   userGone,
+  userHasNoPassword,
   userNotFound,
   wrongStep,
 } from './errors.js';
@@ -41,23 +43,33 @@ import {
  * with a `completed` token for the `continuation_token` grant.
  */
 
-// provisional: replace from golden fixtures
-export const POLL_INTERVAL_SECONDS = 1;
+/** Seconds the client waits between `/poll_completion` calls (the R1 example value). */
+export const POLL_INTERVAL_SECONDS = 2;
 
-/** A token for the reset of `userId` at `step` (no code hash: only the `oob` token carries one). */
+/** Lifetime in seconds of the token `/continue` answers with (R1: the code-verified token lives 10 minutes). */
+export const RESET_CONTINUE_EXPIRES_IN_SECONDS = 600;
+
+/**
+ * A token for the reset of `userId` at `step` (no code hash: only the `oob` token carries one),
+ * valid for `ttlMs` (default: the standard continuation lifetime).
+ */
 function resetToken(
   ctx: NativeAuthContext,
   state: Pick<ResetState, 'clientId' | 'userId'>,
   step: ResetStep,
   codeHash?: string,
+  ttlMs?: number,
 ): string {
-  return ctx.tokens.issue({
-    flow: 'reset',
-    step,
-    clientId: state.clientId,
-    userId: state.userId,
-    ...(codeHash !== undefined ? { codeHash } : {}),
-  });
+  return ctx.tokens.issue(
+    {
+      flow: 'reset',
+      step,
+      clientId: state.clientId,
+      userId: state.userId,
+      ...(codeHash !== undefined ? { codeHash } : {}),
+    },
+    ttlMs,
+  );
 }
 
 export async function handleResetStart(
@@ -75,11 +87,13 @@ export async function handleResetStart(
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
 
-  if (!isPasswordResetEnabled(ctx.config)) return sendRedirect(reply);
+  if (!isPasswordResetEnabled(ctx.config)) return fail(request, reply, passwordResetDisabled());
 
   // A disabled account is indistinguishable from an unknown one.
   const user = findUserByName(ctx, username.trim());
   if (!user || !user.accountEnabled) return fail(request, reply, userNotFound());
+  // An account without a password has nothing to reset (before the redirect checks).
+  if (!user.hasPassword) return fail(request, reply, userHasNoPassword());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (address === null || !offered.has('oob')) {
@@ -157,7 +171,11 @@ export async function handleResetContinue(
   if (!oob) return fail(request, reply, missingParam('oob'));
   if (!codeMatches(state, oob)) return fail(request, reply, invalidOob());
 
-  sendJson(reply, { continuation_token: resetToken(ctx, state, 'verified') });
+  const expiresInMs = RESET_CONTINUE_EXPIRES_IN_SECONDS * 1000;
+  sendJson(reply, {
+    continuation_token: resetToken(ctx, state, 'verified', undefined, expiresInMs),
+    expires_in: RESET_CONTINUE_EXPIRES_IN_SECONDS,
+  });
 }
 
 export async function handleResetSubmit(
