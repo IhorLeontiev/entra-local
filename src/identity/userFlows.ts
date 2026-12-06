@@ -166,7 +166,8 @@ export function emailTaken(store: Store, email: string): boolean {
 /** SQLITE_CONSTRAINT_UNIQUE */
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
-function isUniqueViolation(err: unknown): boolean {
+/** Whether `err` is a SQLite UNIQUE constraint violation. */
+export function isUniqueViolation(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   return (
     (err as { errcode?: unknown }).errcode === SQLITE_CONSTRAINT_UNIQUE ||
