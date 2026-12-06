@@ -162,10 +162,7 @@ public static class EntraLocalBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.WithEnvironment("NATIVE_AUTH", Flag(enabled));
         if (!enabled) return builder;
-        return builder
-            .WithEnvironment("SELF_SERVICE_SIGNUP", Flag(true))
-            .WithEnvironment("PASSWORD_RESET", Flag(true))
-            .WithEnvironment("REQUIRE_PASSWORD", Flag(true));
+        return builder.WithSelfServiceSignUp().WithPasswordReset().WithPasswordSignIn();
     }
 
     /// <summary>

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -42,11 +40,7 @@ internal sealed class OtpReceiver : IAsyncDisposable
 
     public static async Task<OtpReceiver> StartAsync()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-
+        var port = EmulatorHost.FreePort();
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
         var app = builder.Build();
@@ -90,7 +84,7 @@ public sealed class CiamFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        if (!DockerEnvironment.Available || Environment.GetEnvironmentVariable("ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM") != "1") return;
+        if (!DockerEnvironment.Available || !DockerEnvironment.ImageHasCiam) return;
 
         Receiver = await OtpReceiver.StartAsync();
         var seed = $$"""
@@ -141,38 +135,30 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
     public async Task Native_sign_up_sends_the_code_to_the_receiver_with_a_verifiable_token()
     {
         using var http = new HttpClient { BaseAddress = new Uri(Host.Origin) };
-        var authority = $"/{CiamFixture.TenantId}";
-        var form = new Dictionary<string, string>
+
+        var (startBody, startText) = await PostSignUpAsync(http, "start", new()
         {
             ["client_id"] = CiamFixture.ClientAppId,
             ["username"] = UserName,
             ["challenge_type"] = "oob password redirect",
-        };
-
-        var start = await http.PostAsync($"{authority}/signup/v1.0/start", new FormUrlEncodedContent(form));
-        var startText = await start.Content.ReadAsStringAsync();
-        Assert.True(start.IsSuccessStatusCode, $"start: {(int)start.StatusCode} {startText}");
-        var startBody = JsonDocument.Parse(startText).RootElement;
+        });
         // A redirect answer ({"challenge_type":"redirect"}) has no token: fail with the body instead of a KeyNotFound.
         Assert.True(startBody.TryGetProperty("continuation_token", out var startToken), $"start returned no continuation_token: {startText}");
 
-        var challenge = await http.PostAsync($"{authority}/signup/v1.0/challenge", new FormUrlEncodedContent(new Dictionary<string, string>
+        var (challengeBody, challengeText) = await PostSignUpAsync(http, "challenge", new()
         {
             ["client_id"] = CiamFixture.ClientAppId,
             ["continuation_token"] = startToken.GetString()!,
             ["challenge_type"] = "oob password redirect",
-        }));
-        var challengeText = await challenge.Content.ReadAsStringAsync();
-        Assert.True(challenge.IsSuccessStatusCode, $"challenge: {(int)challenge.StatusCode} {challengeText}");
-        var challengeBody = JsonDocument.Parse(challengeText).RootElement;
+        });
         Assert.True(challengeBody.TryGetProperty("challenge_type", out var challengeType), $"challenge has no challenge_type: {challengeText}");
         Assert.True(challengeType.GetString() == "oob", $"challenge answered: {challengeText}");
 
         // Only this test's request: other tests or retries may also have reached the shared receiver.
         var (authorization, body) = Assert.Single(await WaitForRequestsAsync(UserName));
-        var payload = JsonDocument.Parse(body).RootElement;
-        Assert.Equal("signUp", payload.GetProperty("data").GetProperty("authenticationContext").GetProperty("requestType").GetString());
-        var otp = payload.GetProperty("data").GetProperty("otpContext");
+        var data = JsonDocument.Parse(body).RootElement.GetProperty("data");
+        Assert.Equal("signUp", data.GetProperty("authenticationContext").GetProperty("requestType").GetString());
+        var otp = data.GetProperty("otpContext");
         Assert.Equal(UserName, otp.GetProperty("identifier").GetString());
         Assert.Matches(new Regex("^[0-9]{8}$"), otp.GetProperty("oneTimeCode").GetString()!);
 
@@ -190,6 +176,16 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
         });
         Assert.True(result.IsValid, result.Exception?.ToString());
         Assert.Equal("99045fe1-7639-4a75-9d4a-577b6ca3810f", EmulatorClient.Claims(jwt).GetProperty("azp").GetString());
+    }
+
+    /// <summary>Posts a form to a native sign-up step, asserts success and returns the JSON body and its text.</summary>
+    private static async Task<(JsonElement Body, string Text)> PostSignUpAsync(
+        HttpClient http, string step, Dictionary<string, string> form)
+    {
+        using var response = await http.PostAsync($"/{CiamFixture.TenantId}/signup/v1.0/{step}", new FormUrlEncodedContent(form));
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, $"{step}: {(int)response.StatusCode} {text}");
+        return (JsonDocument.Parse(text).RootElement, text);
     }
 
     /// <summary>The receiver's requests whose body mentions the e-mail address, waiting up to 5 seconds for the first.</summary>
