@@ -24,11 +24,11 @@ export interface WriteFailure {
 
 export type WriteResult<T> = { ok: true; value: T } | { ok: false; failure: WriteFailure };
 
-function ok<T>(value: T): WriteResult<T> {
+export function ok<T>(value: T): WriteResult<T> {
   return { ok: true, value };
 }
 
-function fail<T = never>(status: number, code: string, message: string): WriteResult<T> {
+export function fail<T = never>(status: number, code: string, message: string): WriteResult<T> {
   return { ok: false, failure: { status, code, message } };
 }
 
@@ -41,7 +41,7 @@ type DirectoryConfig = Pick<Config, 'tenantId' | 'directory'>;
 
 type JsonObject = Record<string, unknown>;
 
-function isObject(value: unknown): value is JsonObject {
+export function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -83,15 +83,11 @@ function declaredType(config: Pick<Config, 'directory'>, name: string) {
 }
 
 /** `@odata.type`, when present, must name the user type (`#` optional, any case). */
-function checkOdataType(body: JsonObject): WriteFailure | undefined {
+function checkOdataType(body: JsonObject): WriteResult<undefined> {
   const type = body['@odata.type'];
-  if (type === undefined) return undefined;
-  if (typeof type === 'string' && /^#?microsoft\.graph\.user$/i.test(type)) return undefined;
-  return {
-    status: 400,
-    code: 'Request_BadRequest',
-    message: GraphMessages.invalidValue('@odata.type'),
-  };
+  if (type === undefined) return ok(undefined);
+  if (typeof type === 'string' && /^#?microsoft\.graph\.user$/i.test(type)) return ok(undefined);
+  return badRequest(GraphMessages.invalidValue('@odata.type'));
 }
 
 /** Read an optional `string | null` property: `undefined` when absent, a failure for other types. */
@@ -141,14 +137,10 @@ export function passwordMeetsPolicy(password: string): boolean {
 }
 
 /** `passwordPolicies` is a string that is accepted and ignored. */
-function checkPasswordPolicies(body: JsonObject): WriteFailure | undefined {
+function checkPasswordPolicies(body: JsonObject): WriteResult<undefined> {
   const v = body['passwordPolicies'];
-  if (v === undefined || v === null || typeof v === 'string') return undefined;
-  return {
-    status: 400,
-    code: 'Request_BadRequest',
-    message: GraphMessages.invalidValue('passwordPolicies'),
-  };
+  if (v === undefined || v === null || typeof v === 'string') return ok(undefined);
+  return badRequest(GraphMessages.invalidValue('passwordPolicies'));
 }
 
 const SIGN_IN_TYPES: readonly SignInType[] = ['emailAddress', 'userName'];
@@ -213,8 +205,8 @@ export function parseUserCreate(
   body: unknown,
 ): WriteResult<UserCreateInput> {
   if (!isObject(body)) return badRequest(GraphMessages.emptyPayload);
-  const typeFailure = checkOdataType(body);
-  if (typeFailure) return { ok: false, failure: typeFailure };
+  const odataType = checkOdataType(body);
+  if (!odataType.ok) return odataType;
 
   const displayName = body['displayName'];
   if (displayName === undefined || displayName === null || displayName === '') {
@@ -247,7 +239,7 @@ export function parseUserCreate(
   }
 
   const policies = checkPasswordPolicies(body);
-  if (policies) return { ok: false, failure: policies };
+  if (!policies.ok) return policies;
   const password = parsePasswordProfile(body, { passwordRequired: true });
   if (!password.ok) return password;
 
@@ -289,8 +281,8 @@ export function parseUserPatch(
   body: unknown,
 ): WriteResult<UserPatchInput> {
   if (!isObject(body)) return badRequest(GraphMessages.emptyPayload);
-  const typeFailure = checkOdataType(body);
-  if (typeFailure) return { ok: false, failure: typeFailure };
+  const odataType = checkOdataType(body);
+  if (!odataType.ok) return odataType;
 
   const patch: UserPatchInput = { extensions: {} };
 
@@ -318,7 +310,7 @@ export function parseUserPatch(
   }
 
   const policies = checkPasswordPolicies(body);
-  if (policies) return { ok: false, failure: policies };
+  if (!policies.ok) return policies;
   const password = parsePasswordProfile(body, { passwordRequired: false });
   if (!password.ok) return password;
   if (password.value !== undefined) patch.password = password.value;

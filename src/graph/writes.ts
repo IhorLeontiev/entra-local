@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import { graphMetadataContextUrl } from '../http/pathmap.js';
+import type { User } from '../store/types.js';
 import { createBatchHandler } from './batch.js';
 import { authenticateGraph, canWriteUsers } from './auth.js';
 import { GraphMessages, graphErrorHandler, sendGraphError } from './errors.js';
@@ -78,6 +79,18 @@ export function createGraphWritesPlugin(root: FastifyInstance): FastifyPluginCal
     const notFound = (request: FastifyRequest, reply: FastifyReply, id: string): void =>
       sendGraphError(request, reply, 404, 'Request_ResourceNotFound', GraphMessages.notFound(id));
 
+    /** Authorize a write on the `:id` user and resolve it; `undefined` when a response was sent. */
+    async function authorizeUser(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<User | undefined> {
+      if (!(await authorize(request, reply))) return undefined;
+      const id = (request.params as { id: string }).id;
+      const user = findGraphUser(store, id);
+      if (!user) notFound(request, reply, id);
+      return user;
+    }
+
     graph.post('/v1.0/users', async (request, reply) => {
       if (!(await authorize(request, reply))) return;
       const parsed = parseUserCreate(config, request.body);
@@ -91,10 +104,8 @@ export function createGraphWritesPlugin(root: FastifyInstance): FastifyPluginCal
     });
 
     graph.patch('/v1.0/users/:id', async (request, reply) => {
-      if (!(await authorize(request, reply))) return;
-      const id = (request.params as { id: string }).id;
-      const user = findGraphUser(store, id);
-      if (!user) return notFound(request, reply, id);
+      const user = await authorizeUser(request, reply);
+      if (!user) return;
       const parsed = parseUserPatch(config, request.body);
       if (!parsed.ok) return sendFailure(request, reply, parsed.failure);
       const updated = updateGraphUser(store, user, parsed.value);
@@ -103,10 +114,8 @@ export function createGraphWritesPlugin(root: FastifyInstance): FastifyPluginCal
     });
 
     graph.delete('/v1.0/users/:id', async (request, reply) => {
-      if (!(await authorize(request, reply))) return;
-      const id = (request.params as { id: string }).id;
-      const user = findGraphUser(store, id);
-      if (!user) return notFound(request, reply, id);
+      const user = await authorizeUser(request, reply);
+      if (!user) return;
       deleteGraphUser(store, user);
       void reply.code(204).send();
     });
@@ -119,10 +128,8 @@ export function createGraphWritesPlugin(root: FastifyInstance): FastifyPluginCal
     });
 
     graph.post('/v1.0/users/:id/revokeSignInSessions', async (request, reply) => {
-      if (!(await authorize(request, reply))) return;
-      const id = (request.params as { id: string }).id;
-      const user = findGraphUser(store, id);
-      if (!user) return notFound(request, reply, id);
+      const user = await authorizeUser(request, reply);
+      if (!user) return;
       revokeUserSessions(store, user.id);
       void reply
         .code(200)
