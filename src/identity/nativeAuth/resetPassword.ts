@@ -110,6 +110,8 @@ export async function handleResetChallenge(
 
   const user = ctx.store.users.getById(state.userId);
   if (!user) return fail(request, reply, userGone());
+  // Disabled since `start`: the same answer as `start`, and no code is sent.
+  if (!user.accountEnabled) return fail(request, reply, userNotFound());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
   if (address === null || !offered.has('oob')) {

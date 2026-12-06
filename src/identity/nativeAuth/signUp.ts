@@ -1,5 +1,9 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { isValueOfType, type CustomAttributeDataType } from '../../config/customAttributes.js';
+import {
+  BUILT_IN_ATTRIBUTES,
+  isValueOfType,
+  type CustomAttributeDataType,
+} from '../../config/customAttributes.js';
 import type { ResolvedUserFlow } from '../../config/directoryFile.js';
 import type { Config } from '../../config/schema.js';
 import { hashPassword } from '../../store/hashing.js';
@@ -87,8 +91,6 @@ export type ParsedAttributes =
   | { ok: false; reason: 'malformed' }
   | { ok: false; reason: 'invalid'; invalid: string[] };
 
-const BUILT_IN_ATTRIBUTES = ['givenName', 'surname', 'displayName'] as const;
-
 /** Coerce a wire value to the declared type; `undefined` when it does not fit. */
 function coerce(
   dataType: CustomAttributeDataType,
@@ -103,13 +105,17 @@ function coerce(
       return text === 'true' ? true : text === 'false' ? false : undefined;
     }
     case 'int64': {
-      const n =
-        typeof value === 'number'
-          ? value
-          : typeof value === 'string' && /^-?\d+$/.test(value)
-            ? Number(value)
-            : undefined;
-      return n !== undefined && isValueOfType('int64', n) ? n : undefined;
+      // Only safe integers, so a stored value is exactly what was sent (no silent rounding). A
+      // string must be canonical: no `+`, no leading zeros, no `-0`.
+      let n: number | undefined;
+      if (typeof value === 'number') n = value;
+      else if (typeof value === 'string' && /^-?\d+$/.test(value)) {
+        const parsed = Number(value);
+        n = String(parsed) === value ? parsed : undefined;
+      }
+      return n !== undefined && Number.isSafeInteger(n) && isValueOfType('int64', n)
+        ? n
+        : undefined;
     }
   }
 }
@@ -119,7 +125,7 @@ function coerce(
  * attribute wire names (`extension_<appId>_<Name>`) and whose values are strings (or JSON
  * booleans / integers). Values are coerced to the declared type (a boolean may be `"true"`, an
  * int64 `"42"`). A key that is unknown or that the flow does not collect, or a value of the wrong
- * type, is `invalid` (reported by wire name). An empty string is kept: it counts as missing.
+ * type, is `invalid` (reported by wire name). An empty string is kept for every type: it counts as missing.
  */
 export function parseAttributesField(
   config: Pick<Config, 'directory'>,
@@ -144,6 +150,10 @@ export function parseAttributesField(
     const attr = name === undefined ? undefined : flow.attributes.find((a) => a.name === name);
     if (!attr) {
       invalid.push(builtIn ?? key);
+      continue;
+    }
+    if (value === '') {
+      values[attr.name] = '';
       continue;
     }
     const coerced = coerce(attr.dataType, value);
