@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import { request as httpsRequest } from 'node:https';
 import { createServer as createNetServer } from 'node:net';
@@ -19,6 +20,9 @@ import { launchBrowserContext } from '../helpers/msalDrivers.js';
  * emulator's sign-up (e-mail → simulated code → profile + password) and MSAL receives
  * JWKS-verifiable ID + access tokens for the newly created account. Password mode
  * (`REQUIRE_PASSWORD=true`) so every sign-up step is exercised.
+ *
+ * The OnOtpSend callout is on: a stub receiver in this process answers the documented response and
+ * captures the payload, and the code is typed from that payload (not from the page or the outbox).
  */
 
 const TMP_DIR = fileURLToPath(new URL('../../data/.tmp/', import.meta.url));
@@ -30,6 +34,17 @@ let spaOrigin: string;
 let browser: Browser;
 let context: BrowserContext;
 let ca: string;
+let receiver: HttpServer;
+/** The `Authorization` header and parsed body of each callout the stub receiver got. */
+const callouts: {
+  authorization: string;
+  body: {
+    data: {
+      otpContext: { oneTimeCode: string; identifier: string };
+      authenticationContext: { requestType: string };
+    };
+  };
+}[] = [];
 const certDir = join(TMP_DIR, `e2e-signup-${randomUUID()}`);
 
 /** Reserve a free TCP port (probe → close → reuse). */
@@ -121,6 +136,29 @@ const scopes = ${JSON.stringify(scopes)};
 }
 
 beforeAll(async () => {
+  // 0) The stub OnOtpSend receiver.
+  receiver = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      callouts.push({
+        authorization: req.headers.authorization ?? '',
+        body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          data: {
+            '@odata.type': 'microsoft.graph.OnOtpSendResponseData',
+            actions: [{ '@odata.type': 'microsoft.graph.OtpSend.continueWithDefaultBehavior' }],
+          },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+  const receiverPort = (receiver.address() as { port: number }).port;
+
   // 1) Boot the emulator on a fixed free port so its issuer/origin match the bound port (MSAL
   //    authority validation compares the discovery issuer host:port against the authority).
   const emulatorPort = await getFreePort();
@@ -139,6 +177,8 @@ beforeAll(async () => {
     DB_PATH: join(TMP_DIR, `e2e-signup-${randomUUID()}.db`),
     REQUIRE_PASSWORD: 'true',
     SELF_SERVICE_SIGNUP: 'true',
+    OTP_SEND_CALLOUT_URL: `http://127.0.0.1:${receiverPort}/email/otp/callback`,
+    OTP_SEND_CALLOUT_RESOURCE: `api://${SEED.appDaemonId}`,
   });
   server = await createServer(config);
   ca = readFileSync(join(certDir, 'cert.pem'), 'utf8');
@@ -180,6 +220,7 @@ afterAll(async () => {
   await context?.close();
   await browser?.close();
   await new Promise<void>((resolve) => (spa ? spa.close(() => resolve()) : resolve()));
+  await new Promise<void>((resolve) => (receiver ? receiver.close(() => resolve()) : resolve()));
   await server?.close();
   rmSync(certDir, { recursive: true, force: true });
 });
@@ -197,9 +238,16 @@ describe('real-MSAL self-service sign-up e2e (prompt=create)', () => {
     await page.fill('input[name="__el_ss_email"]', EMAIL);
     await page.click('button[type="submit"]:has-text("Next")');
 
-    // The simulated e-mail panel shows the code; enter it.
-    const code = (await page.textContent('[data-testid="el-simulated-code"]'))?.trim() ?? '';
+    // The callout carried the code; type it from the receiver's captured payload.
+    await page.waitForSelector('input[name="__el_code"]', { timeout: 15_000 });
+    expect(callouts).toHaveLength(1);
+    const callout = callouts[0]!;
+    expect(callout.body.data.authenticationContext.requestType).toBe('signUp');
+    expect(callout.body.data.otpContext.identifier).toBe(EMAIL.toLowerCase());
+    const code = callout.body.data.otpContext.oneTimeCode;
     expect(code).toMatch(/^[0-9]{6}$/);
+    // The simulated panel still shows the same code.
+    expect((await page.textContent('[data-testid="el-simulated-code"]'))?.trim()).toBe(code);
     await page.fill('input[name="__el_code"]', code);
     await page.click('button[value="code"]');
 
@@ -243,6 +291,12 @@ describe('real-MSAL self-service sign-up e2e (prompt=create)', () => {
     const jwksPath = new URL(discovery.jwks_uri).pathname;
     const { body: jwksDoc } = await httpsGetJson<JSONWebKeySet>(`${server.origin}${jwksPath}`);
     const jwks = createLocalJWKSet(jwksDoc);
+
+    // The callout token is the authentication-events service's app-only token for the receiver.
+    const callToken = await jwtVerify(callouts[0]!.authorization.replace(/^Bearer /, ''), jwks);
+    expect(callToken.payload.iss).toBe(discovery.issuer);
+    expect(callToken.payload.aud).toBe(SEED.appDaemonId);
+    expect(callToken.payload.azp).toBe('99045fe1-7639-4a75-9d4a-577b6ca3810f');
 
     const id = await jwtVerify(result.idToken as string, jwks);
     expect(id.payload.iss).toBe(discovery.issuer);
