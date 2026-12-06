@@ -303,6 +303,11 @@ describe('loadConfig — OTP send callout', () => {
     expect(keysOf(baseEnv({ OTP_SEND_CALLOUT_URL: URL_ }))).toContain('OTP_SEND_CALLOUT_RESOURCE');
   });
 
+  it('treats an empty resource as unset: fine without a URL, required with one', () => {
+    expect(loadConfig(baseEnv({ OTP_SEND_CALLOUT_RESOURCE: '' })).otpSendCallout).toBeUndefined();
+    expect(keysOf(on({ OTP_SEND_CALLOUT_RESOURCE: '' }))).toContain('OTP_SEND_CALLOUT_RESOURCE');
+  });
+
   it('ignores the resource without the URL', () => {
     const config = loadConfig(baseEnv({ OTP_SEND_CALLOUT_RESOURCE: 'api://x' }));
     expect(config.otpSendCallout).toBeUndefined();

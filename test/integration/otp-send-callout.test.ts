@@ -133,8 +133,8 @@ afterEach(async () => {
   await receiver.stop();
 });
 
-function callout(resource: string): Partial<Config> {
-  return { otpSendCallout: { url: receiver.url, resource, timeoutMs: 200, maxRetries: 1 } };
+function callout(resource: string, timeoutMs = 2000): Partial<Config> {
+  return { otpSendCallout: { url: receiver.url, resource, timeoutMs, maxRetries: 1 } };
 }
 
 // ---- helpers -----------------------------------------------------------------------------------
@@ -446,7 +446,7 @@ describe('hosted flows post the payload', () => {
 
 describe('retries and failures', () => {
   it('retries once after a slow first answer and then succeeds', async () => {
-    await startNative();
+    await startNative(callout(NATIVE_DAEMON, 200));
     receiver.script = [{ delayMs: 600 }, {}];
     const started = await suStart(NEW_EMAIL);
     const res = await suChallenge(tokenOf(started));
