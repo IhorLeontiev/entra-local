@@ -5,6 +5,12 @@ import type { User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
 import type { CodeDelivery } from './codeDelivery.js';
 import {
+  checkPasswordPolicy,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  type PasswordPolicyReason,
+} from './passwordPolicy.js';
+import {
   renderErrorPage,
   renderNewPassword,
   renderSelfServiceEmail,
@@ -35,8 +41,6 @@ import {
 export const CODE_TTL_MS = 10 * 60 * 1000;
 /** Lifetime of the whole `__el_ss` state (one sign-up attempt). */
 export const STATE_TTL_MS = 15 * 60 * 1000;
-/** Minimum password length for sign-up (password mode). */
-export const MIN_PASSWORD_LENGTH = 8;
 
 /** Error shown for a missing, tampered, wrong-flow or wrong-step `__el_ss`. */
 const UNVERIFIED = 'The request could not be verified. Please restart sign-in.';
@@ -87,14 +91,6 @@ export function checkCode(
   return hashCode(state.flow, state.email, submitted.trim()) === state.codeHash ? 'ok' : 'wrong';
 }
 
-/** A password-policy violation; the only rule is the minimum length. */
-export type PasswordProblem = 'password_too_short';
-
-/** The rule `password` breaks, or `null` when it satisfies the policy (shared by hosted and native). */
-export function passwordPolicyProblem(password: string): PasswordProblem | null {
-  return password.length < MIN_PASSWORD_LENGTH ? 'password_too_short' : null;
-}
-
 /** Whether password reset is offered: it needs password mode (`REQUIRE_PASSWORD`) and `PASSWORD_RESET`. */
 export function isPasswordResetEnabled(
   config: Pick<Config, 'requirePassword' | 'passwordReset'>,
@@ -102,11 +98,17 @@ export function isPasswordResetEnabled(
   return config.requirePassword && config.passwordReset;
 }
 
+const PASSWORD_MESSAGES: Record<PasswordPolicyReason, string> = {
+  too_short: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`,
+  too_long: `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`,
+  too_weak:
+    'Password must contain 3 of the following: a lowercase letter, an uppercase letter, a number, a symbol.',
+};
+
 /** Password policy for the password-mode sign-up. Returns an error message, or `null` when valid. */
 export function validatePassword(password: string, confirm: string): string | null {
-  if (passwordPolicyProblem(password) !== null) {
-    return `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
-  }
+  const problem = checkPasswordPolicy(password);
+  if (problem !== null) return PASSWORD_MESSAGES[problem];
   if (password !== confirm) return 'The passwords do not match.';
   return null;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Config } from '../../src/config/schema.js';
+import { SEED } from '../../src/store/seed.js';
 import { canWriteUsers, DELEGATED_WRITE_SCOPES } from '../../src/graph/auth.js';
 import { GraphMessages } from '../../src/graph/errors.js';
 import {
@@ -168,6 +169,22 @@ describe('parseUserCreate', () => {
     expect(parseUserCreate(config, { ...base, passwordProfile: {} }).ok).toBe(false);
   });
 
+  it('G4: a too-weak or too-long password gets the complexity message; 256 characters pass', () => {
+    const weak = parseUserCreate(config, {
+      ...base,
+      passwordProfile: { password: 'a'.repeat(8) },
+    });
+    expect(failureOf(weak)).toBe(GraphMessages.passwordComplexity);
+    const long = parseUserCreate(config, {
+      ...base,
+      passwordProfile: { password: SEED.userPassword.padEnd(257, 'a') },
+    });
+    expect(failureOf(long)).toBe(GraphMessages.passwordComplexity);
+    const max = SEED.userPassword.padEnd(256, 'a');
+    const ok = parseUserCreate(config, { ...base, passwordProfile: { password: max } });
+    expect(ok.ok && ok.value.password).toBe(max);
+  });
+
   it('rejects non-objects and a wrong @odata.type, accepts the type in any case', () => {
     for (const body of [null, 'x', 5, []]) {
       expect(failureOf(parseUserCreate(config, body))).toBe(GraphMessages.emptyPayload);
@@ -230,5 +247,22 @@ describe('parseUserPatch', () => {
     expect(failureOf(parseUserPatch(config, { passwordProfile: { password: 'x' } }))).toBe(
       GraphMessages.passwordComplexity,
     );
+  });
+
+  it('G4: a too-weak or too-long password gets the complexity message', () => {
+    expect(
+      failureOf(parseUserPatch(config, { passwordProfile: { password: 'a'.repeat(8) } })),
+    ).toBe(GraphMessages.passwordComplexity);
+    expect(
+      failureOf(
+        parseUserPatch(config, {
+          passwordProfile: { password: SEED.userPassword.padEnd(257, 'a') },
+        }),
+      ),
+    ).toBe(GraphMessages.passwordComplexity);
+    expect(
+      parseUserPatch(config, { passwordProfile: { password: SEED.userPassword.padEnd(256, 'a') } })
+        .ok,
+    ).toBe(true);
   });
 });

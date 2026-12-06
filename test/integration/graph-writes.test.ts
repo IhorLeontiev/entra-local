@@ -421,6 +421,17 @@ describe('POST /users', () => {
     expect(ctx.app.store.users.findBySignInName('short@example.dev')).toBeUndefined();
   });
 
+  it('G4: rejects a long-enough but too-weak password with the complexity message', async () => {
+    const res = await call(
+      'POST',
+      USERS,
+      userBody('weak', { passwordProfile: { password: 'a'.repeat(8) } }),
+    );
+    expect(res.statusCode).toBe(400);
+    expect((res.json() as GraphError).error.message).toBe(GraphMessages.passwordComplexity);
+    expect(ctx.app.store.users.findBySignInName('weak@example.dev')).toBeUndefined();
+  });
+
   it('validates extension properties strictly', async () => {
     const unknown = await call('POST', USERS, userBody('e1', { [`${EXT_LOGIN}Nope`]: 'x' }));
     expect(unknown.statusCode).toBe(400);

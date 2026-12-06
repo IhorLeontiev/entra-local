@@ -8,7 +8,8 @@ import type { Config } from '../../config/schema.js';
 import { hashPassword } from '../../store/hashing.js';
 import type { CustomAttributeValue } from '../../store/types.js';
 import { field } from '../clientAuth.js';
-import { normalizeEmail, passwordPolicyProblem } from '../selfService.js';
+import { checkPasswordPolicy } from '../passwordPolicy.js';
+import { normalizeEmail } from '../selfService.js';
 import {
   UserAlreadyExistsError,
   UserFlowAttributesError,
@@ -47,7 +48,7 @@ import {
   invalidUsername,
   malformedAttributes,
   missingParam,
-  passwordTooShort,
+  passwordPolicyError,
   unsupportedGrant,
   userAlreadyExists,
   wrongStep,
@@ -220,7 +221,8 @@ export async function handleSignUpStart(
   let passwordHash: string | undefined;
   const password = field(body, 'password');
   if (password) {
-    if (passwordPolicyProblem(password) !== null) return fail(request, reply, passwordTooShort());
+    const problem = checkPasswordPolicy(password);
+    if (problem) return fail(request, reply, passwordPolicyError(problem));
     passwordHash = hashPassword(password);
   }
 
@@ -310,7 +312,8 @@ export async function handleSignUpContinue(
       if (state.step !== 'password_required') return fail(request, reply, wrongStep());
       const password = field(body, 'password');
       if (!password) return fail(request, reply, missingParam('password'));
-      if (passwordPolicyProblem(password) !== null) return fail(request, reply, passwordTooShort());
+      const problem = checkPasswordPolicy(password);
+      if (problem) return fail(request, reply, passwordPolicyError(problem));
       return advance(ctx, request, reply, flow, { ...state, passwordHash: hashPassword(password) });
     }
     case 'attributes': {

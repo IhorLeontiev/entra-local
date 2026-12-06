@@ -1,6 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { field } from '../clientAuth.js';
-import { isPasswordResetEnabled, passwordPolicyProblem } from '../selfService.js';
+import { checkPasswordPolicy } from '../passwordPolicy.js';
+import { isPasswordResetEnabled } from '../selfService.js';
 import {
   bodyOf,
   deliveryAddress,
@@ -24,7 +25,7 @@ import {
 import {
   invalidOob,
   missingParam,
-  passwordTooShort,
+  passwordPolicyError,
   unsupportedGrant,
   userDisabled,
   userGone,
@@ -176,7 +177,8 @@ export async function handleResetSubmit(
 
   const newPassword = field(body, 'new_password');
   if (!newPassword) return fail(request, reply, missingParam('new_password'));
-  if (passwordPolicyProblem(newPassword) !== null) return fail(request, reply, passwordTooShort());
+  const problem = checkPasswordPolicy(newPassword);
+  if (problem) return fail(request, reply, passwordPolicyError(problem));
 
   const user = ctx.store.users.getById(state.userId);
   if (!user) return fail(request, reply, userGone());

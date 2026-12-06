@@ -416,6 +416,10 @@ describe('happy path — password mode', () => {
     expect(short.statusCode).toBe(200);
     expect(short.body).toContain(SHORT_PASSWORD_ERROR);
     expect(short.headers.location).toBeUndefined();
+    const weakPw = SEED.userPassword.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const weak = await submitProfile(flow, { __el_newpassword: weakPw, __el_confirm: weakPw });
+    expect(weak.statusCode).toBe(200);
+    expect(weak.body).toContain('Password must contain 3 of the following');
     const mismatch = await submitProfile(flow, {
       __el_newpassword: 'LongEnough1',
       __el_confirm: 'LongEnough2',

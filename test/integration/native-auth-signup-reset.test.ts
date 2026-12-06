@@ -45,6 +45,8 @@ const ADA_NAME = 'ada';
 const PASSWORD = SEED.userPassword;
 const NEW_PASSWORD = `${SEED.userPassword}-new`;
 const NEW_EMAIL = 'ann.lee@example.dev';
+const WEAK_PASSWORD = SEED.userPassword.toLowerCase().replace(/[^a-z0-9]/g, '');
+const LONG_PASSWORD = SEED.userPassword.padEnd(257, 'a');
 
 const FULL_ATTRIBUTES = {
   givenName: 'Ann',
@@ -561,6 +563,31 @@ describe('sign-up: data given at start', () => {
     await startApp();
     expectError(await suStart(NEW_EMAIL, { password: 'short' }), 'invalid_grant', [399246], {
       suberror: 'password_too_short',
+    });
+  });
+
+  it('reports a too-long and a too-weak password at start and at the password grant', async () => {
+    await startApp();
+    expectError(await suStart(NEW_EMAIL, { password: LONG_PASSWORD }), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await suStart(NEW_EMAIL, { password: WEAK_PASSWORD }), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    const { token, code } = await startToOob(NEW_EMAIL);
+    const needPassword = expectError(await suOob(token, code), 'credential_required', [55103], {
+      extraKeys: NEXT_TOKEN,
+    });
+    const pwToken = needPassword.continuation_token as string;
+    expectError(await suPassword(pwToken, LONG_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await suPassword(pwToken, WEAK_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    // The same token still works with a compliant password.
+    expectError(await suPassword(pwToken, PASSWORD), 'attributes_required', [55106], {
+      extraKeys: NEXT_TOKEN_AND_ATTRIBUTES,
     });
   });
 
@@ -1140,6 +1167,18 @@ describe('password reset: resend and retries', () => {
     expect(await canSignInWith(ADA, PASSWORD)).toBe(true);
     expect((await rpSubmit(verified, NEW_PASSWORD)).statusCode).toBe(200);
     expect(await canSignInWith(ADA, NEW_PASSWORD)).toBe(true);
+  });
+
+  it('reports a too-long and a too-weak new password; the same token then works', async () => {
+    await startApp();
+    const verified = await resetToVerified(ADA, ADA);
+    expectError(await rpSubmit(verified, LONG_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_long',
+    });
+    expectError(await rpSubmit(verified, WEAK_PASSWORD), 'invalid_grant', [399246], {
+      suberror: 'password_too_weak',
+    });
+    expect((await rpSubmit(verified, PASSWORD)).statusCode).toBe(200);
   });
 
   it('applies a replayed submit again, and keeps poll and the grant reusable', async () => {

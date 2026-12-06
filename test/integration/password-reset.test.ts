@@ -301,6 +301,10 @@ describe('code and password steps', () => {
     const short = await submitPassword(f, 'short');
     expect(short.statusCode).toBe(200);
     expect(short.body).toContain('at least 8 characters');
+    const weakPw = SEED.userPassword.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const weak = await submitPassword(f, weakPw);
+    expect(weak.statusCode).toBe(200);
+    expect(weak.body).toContain('Password must contain 3 of the following');
     const mismatch = await submitPassword(f, NEW_PASSWORD, 'Different-Pw1');
     expect(mismatch.body).toContain('do not match');
     expect(passwordWorks(SEED.userPassword)).toBe(true);
