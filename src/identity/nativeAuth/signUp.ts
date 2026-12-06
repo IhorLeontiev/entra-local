@@ -8,7 +8,8 @@ import type { Config } from '../../config/schema.js';
 import { hashPassword } from '../../store/hashing.js';
 import type { CustomAttributeValue } from '../../store/types.js';
 import { field } from '../clientAuth.js';
-import { normalizeEmail, passwordPolicyProblem } from '../selfService.js';
+import { checkPasswordPolicy } from '../passwordPolicy.js';
+import { normalizeEmail } from '../selfService.js';
 import {
   UserAlreadyExistsError,
   UserFlowAttributesError,
@@ -23,7 +24,9 @@ import {
 } from '../userFlows.js';
 import {
   bodyOf,
+  codeIsCurrent,
   fail,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
@@ -32,13 +35,7 @@ import {
   sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
-import {
-  codeMatches,
-  hashNativeCode,
-  inSteps,
-  type SignUpState,
-  type SignUpStep,
-} from './continuationToken.js';
+import { hashNativeCode, inSteps, type SignUpState, type SignUpStep } from './continuationToken.js';
 import {
   attributeValidationFailed,
   attributesRequired,
@@ -47,7 +44,7 @@ import {
   invalidUsername,
   malformedAttributes,
   missingParam,
-  passwordTooShort,
+  passwordPolicyError,
   unsupportedGrant,
   userAlreadyExists,
   wrongStep,
@@ -121,8 +118,9 @@ function coerce(
  * Parse the `attributes` request field: a JSON object whose keys are built-in names or custom
  * attribute wire names (`extension_<appId>_<Name>`) and whose values are strings (or JSON
  * booleans / integers). Values are coerced to the declared type (a boolean may be `"true"`, an
- * int64 `"42"`). A key that is unknown or that the flow does not collect, or a value of the wrong
- * type, is `invalid` (reported by wire name). An empty string is kept for every type: it counts as missing.
+ * int64 `"42"`). A key that is unknown or that the flow does not collect is ignored (as Entra
+ * does); a value of the wrong type for a collected attribute is `invalid` (reported by wire name).
+ * An empty string is kept for every type: it counts as missing.
  */
 export function parseAttributesField(
   config: Pick<Config, 'directory'>,
@@ -145,10 +143,7 @@ export function parseAttributesField(
     const builtIn = BUILT_IN_ATTRIBUTES.find((b) => b.toLowerCase() === key.toLowerCase());
     const name = builtIn ?? parseExtensionName(config, key);
     const attr = name === undefined ? undefined : flow.attributes.find((a) => a.name === name);
-    if (!attr) {
-      invalid.push(builtIn ?? key);
-      continue;
-    }
+    if (!attr) continue;
     if (value === '') {
       values[attr.name] = '';
       continue;
@@ -220,7 +215,8 @@ export async function handleSignUpStart(
   let passwordHash: string | undefined;
   const password = field(body, 'password');
   if (password) {
-    if (passwordPolicyProblem(password) !== null) return fail(request, reply, passwordTooShort());
+    const problem = checkPasswordPolicy(password);
+    if (problem) return fail(request, reply, passwordPolicyError(problem));
     passwordHash = hashPassword(password);
   }
 
@@ -229,6 +225,7 @@ export async function handleSignUpStart(
       flow: 'signup',
       step: 'started',
       clientId,
+      flowId: newFlowId(),
       email,
       ...(passwordHash !== undefined ? { passwordHash } : {}),
       ...(attributes !== undefined ? { attributes } : {}),
@@ -249,7 +246,7 @@ export async function handleSignUpChallenge(
   if (!offered) return;
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_grant');
   if (!state) return;
   if (!inSteps<SignUpState>(state, 'signup', ['started', 'oob', 'password_required'])) {
     return fail(request, reply, wrongStep());
@@ -268,16 +265,9 @@ export async function handleSignUpChallenge(
     clientId,
   });
   if (code === undefined) return;
-  sendJson(
-    reply,
-    oobChallengeBody(
-      reissue(ctx, state, {
-        step: 'oob',
-        codeHash: hashNativeCode(state.email, code, 'signup'),
-      }),
-      state.email,
-    ),
-  );
+  const codeHash = hashNativeCode(state.email, code, 'signup');
+  ctx.latestCodes.remember(state.flowId, codeHash);
+  sendJson(reply, oobChallengeBody(reissue(ctx, state, { step: 'oob', codeHash }), state.email));
 }
 
 export async function handleSignUpContinue(
@@ -290,7 +280,7 @@ export async function handleSignUpContinue(
   if ('failure' in client) return fail(request, reply, client.failure);
 
   const clientId = client.app.appId;
-  const state = openToken(ctx, request, reply, body, clientId);
+  const state = openToken(ctx, request, reply, body, clientId, 'invalid_request');
   if (!state) return;
   if (state.flow !== 'signup') return fail(request, reply, wrongStep());
 
@@ -303,14 +293,15 @@ export async function handleSignUpContinue(
       if (state.step !== 'oob') return fail(request, reply, wrongStep());
       const oob = field(body, 'oob');
       if (!oob) return fail(request, reply, missingParam('oob'));
-      if (!codeMatches(state, oob)) return fail(request, reply, invalidOob());
+      if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
       return advance(ctx, request, reply, flow, state);
     }
     case 'password': {
       if (state.step !== 'password_required') return fail(request, reply, wrongStep());
       const password = field(body, 'password');
       if (!password) return fail(request, reply, missingParam('password'));
-      if (passwordPolicyProblem(password) !== null) return fail(request, reply, passwordTooShort());
+      const problem = checkPasswordPolicy(password);
+      if (problem) return fail(request, reply, passwordPolicyError(problem));
       return advance(ctx, request, reply, flow, { ...state, passwordHash: hashPassword(password) });
     }
     case 'attributes': {
@@ -386,6 +377,7 @@ function advance(
         flow: 'signup',
         step: 'completed',
         clientId: state.clientId,
+        flowId: state.flowId,
         email: state.email,
         userId: user.id,
       }),

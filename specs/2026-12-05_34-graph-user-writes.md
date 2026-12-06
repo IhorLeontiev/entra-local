@@ -69,7 +69,7 @@ A valid Graph-audience token is required (`401 InvalidAuthenticationToken`, as f
   the UPN or `mail` of another user → `proxyAddresses`. The conflict message is
   `Another object with the same value for property <property> already exists.` (prefix exact, `400
   Request_BadRequest`).
-- **Password:** `passwordProfile.password` must satisfy the password policy (today: at least 8 characters),
+- **Password:** `passwordProfile.password` must satisfy the password policy (the shared policy: 8-256 characters, at least 3 of 4 character classes),
   else `The specified password does not comply with password complexity requirements. Please provide a
   different password.` (exact). `forceChangePasswordNextSignIn(WithMfa)` and `passwordPolicies` are
   type-checked and ignored. No `passwordProfile` creates a user without a password. On PATCH a profile
@@ -127,7 +127,7 @@ media type) with code `BadRequest` (**P**) and the Fastify message; others are `
 
 - Delete is hard: the identities and UPN are free again at once (Entra soft-deletes for 30 days); there is
   no restore and no `GET /directory/deletedItems`. Seed users return on restart.
-- Password rule is length only (until the shared password policy lands).
+- The password rule is the shared policy (`passwordPolicy.ts`), the same as native and hosted; every reason maps to the one complexity message.
 - Batches run sequentially; the 424 body and several messages are **P**.
 - Access tokens survive `revokeSignInSessions`, and so do stateless native-auth continuation tokens;
   refresh tokens, SSO sessions and outstanding authorization and device codes are removed.

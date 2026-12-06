@@ -9,15 +9,18 @@ import {
 } from '../../src/identity/codeDelivery.js';
 import {
   deliveryAddress,
+  checkChallengeTypes,
   maskEmailLabel,
-  parseChallengeTypes,
 } from '../../src/identity/nativeAuth/common.js';
+import { missingRedirect, unsupportedChallengeType } from '../../src/identity/nativeAuth/errors.js';
+import { createLatestCodes } from '../../src/identity/nativeAuth/latestCode.js';
 import {
   CONTINUATION_TTL_MS,
   codeMatches,
   createContinuationTokens,
   hashNativeCode,
   inSteps,
+  type ChallengeType,
   type ContinuationState,
   type ResetState,
   type SignInState,
@@ -196,7 +199,9 @@ describe('createContinuationTokens', () => {
     flow: 'signin' as const,
     step: 'initiated' as const,
     clientId: 'c1',
+    flowId: 'f1',
     userId: 'u1',
+    challengeTypes: ['password', 'redirect'] as ChallengeType[],
   };
 
   it('opens a token for the client it was issued to', () => {
@@ -230,6 +235,80 @@ describe('createContinuationTokens', () => {
   });
 });
 
+describe('createLatestCodes', () => {
+  it('a later code replaces the earlier one of the same flow', () => {
+    const codes = createLatestCodes();
+    codes.remember('f1', 'h1');
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+    codes.remember('f1', 'h2');
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+    expect(codes.isLatest('f1', 'h2')).toBe(true);
+    expect(codes.size).toBe(1);
+  });
+
+  it('keeps flows apart and accepts a flow with no record (fail-open)', () => {
+    const codes = createLatestCodes();
+    codes.remember('f1', 'h1');
+    expect(codes.isLatest('f2', 'anything')).toBe(true);
+    codes.remember('f2', 'h9');
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+  });
+
+  it('forgets a record after the ttl', () => {
+    let now = 1_000;
+    const codes = createLatestCodes({ now: () => now, ttlMs: 500 });
+    codes.remember('f1', 'h1');
+    codes.remember('f1', 'h2');
+    now += 500;
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+    now += 1;
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+  });
+
+  it('evicts the oldest flow past maxFlows and prunes expired records on write', () => {
+    let now = 0;
+    const codes = createLatestCodes({ now: () => now, ttlMs: 100, maxFlows: 2 });
+    codes.remember('f1', 'a');
+    codes.remember('f2', 'b');
+    codes.remember('f3', 'c');
+    expect(codes.size).toBe(2);
+    // f1 was evicted: its old code is accepted again (fail-open); f2 and f3 are still enforced.
+    expect(codes.isLatest('f1', 'zzz')).toBe(true);
+    expect(codes.isLatest('f2', 'zzz')).toBe(false);
+    expect(codes.isLatest('f3', 'zzz')).toBe(false);
+    // A rewrite moves a flow to the newest position.
+    codes.remember('f2', 'b2');
+    codes.remember('f4', 'd');
+    expect(codes.isLatest('f3', 'zzz')).toBe(true);
+    expect(codes.isLatest('f2', 'zzz')).toBe(false);
+    // Expired records go on the next write.
+    now += 101;
+    codes.remember('f5', 'e');
+    expect(codes.size).toBe(1);
+  });
+});
+
+describe('createContinuationTokens: ttl override', () => {
+  it('issues a token with its own lifetime', () => {
+    let now = 1_000_000;
+    const tokens = createContinuationTokens({ now: () => now });
+    const state = {
+      flow: 'reset' as const,
+      step: 'verified' as const,
+      clientId: 'c1',
+      flowId: 'f1',
+      userId: 'u1',
+    };
+    const short = tokens.issue(state, 600_000);
+    const normal = tokens.issue(state);
+    now += 600_000;
+    expect(tokens.open(short, 'c1').ok).toBe(true);
+    now += 1;
+    expect(tokens.open(short, 'c1')).toEqual({ ok: false, reason: 'expired' });
+    expect(tokens.open(normal, 'c1').ok).toBe(true);
+  });
+});
+
 describe('createContinuationTokens: sign-up and reset states', () => {
   const key = randomBytes(32);
   const tokens = createContinuationTokens({ key });
@@ -237,13 +316,14 @@ describe('createContinuationTokens: sign-up and reset states', () => {
     createSealedStateCodec<Record<string, unknown>>(
       key,
       'entra-local/native-auth/continuation/v1',
-    ).seal({ v: 1, clientId: 'c1', exp: Date.now() + 60_000, ...state });
+    ).seal({ v: 1, clientId: 'c1', flowId: 'f1', exp: Date.now() + 60_000, ...state });
 
   it('round-trips a sign-up state with a password hash and attributes', () => {
     const issued = {
       flow: 'signup' as const,
       step: 'attributes_required' as const,
       clientId: 'c1',
+      flowId: 'f1',
       email: 'ann@example.dev',
       passwordHash: 'scrypt$x',
       attributes: { givenName: 'Ann', Terms: true, Points: 3 },
@@ -259,6 +339,7 @@ describe('createContinuationTokens: sign-up and reset states', () => {
         flow: 'signup',
         step: 'completed',
         clientId: 'c1',
+        flowId: 'f1',
         email: 'ann@example.dev',
         userId: 'u1',
       }),
@@ -266,7 +347,7 @@ describe('createContinuationTokens: sign-up and reset states', () => {
     );
     expect(done.ok && done.state.flow === 'signup' && done.state.userId).toBe('u1');
     const reset = tokens.open(
-      tokens.issue({ flow: 'reset', step: 'verified', clientId: 'c1', userId: 'u1' }),
+      tokens.issue({ flow: 'reset', step: 'verified', clientId: 'c1', flowId: 'f1', userId: 'u1' }),
       'c1',
     );
     expect(reset.ok && reset.state.flow).toBe('reset');
@@ -282,11 +363,20 @@ describe('createContinuationTokens: sign-up and reset states', () => {
       { flow: 'signup', step: 'started', email: 'a@b.dev', codeHash: 7 },
       { flow: 'reset', step: 'started' }, // no userId
       { flow: 'reset', step: 'password', userId: 'u1' }, // sign-in step
-      { flow: 'signin', step: 'started', userId: 'u1' }, // sign-up step
-      { flow: 'signin', step: 'oob' }, // no userId
+      { flow: 'signin', step: 'started', userId: 'u1', challengeTypes: [] }, // sign-up step
+      { flow: 'signin', step: 'oob', challengeTypes: [] }, // no userId
+      { flow: 'signin', step: 'oob', userId: 'u1' }, // no challengeTypes
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: 'oob' }, // not a list
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: ['magic'] }, // unknown type
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [7] },
       { flow: 'other', step: 'started', userId: 'u1' },
-      { flow: 'signin', step: 'oob', userId: 'u1', v: 2 },
-      { flow: 'signin', step: 'oob', userId: 'u1', exp: 'soon' },
+      // No or a non-string flowId, whatever the flow.
+      { flow: 'reset', step: 'started', userId: 'u1', flowId: undefined },
+      { flow: 'reset', step: 'started', userId: 'u1', flowId: 7 },
+      { flow: 'signup', step: 'started', email: 'a@b.dev', flowId: undefined },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], flowId: undefined },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], v: 2 },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], exp: 'soon' },
     ];
     for (const state of bad) {
       expect(tokens.open(forge(state), 'c1')).toEqual({ ok: false, reason: 'invalid' });
@@ -315,7 +405,9 @@ describe('hashNativeCode / codeMatches', () => {
     flow: 'signin' as const,
     step: 'oob' as const,
     clientId: 'c1',
+    flowId: 'f1',
     userId: 'u1',
+    challengeTypes: ['oob', 'redirect'] as ChallengeType[],
     codeHash: hashNativeCode('u1', '12345678'),
     exp: 0,
   };
@@ -339,6 +431,7 @@ describe('hashNativeCode / codeMatches', () => {
       flow: 'signup',
       step: 'oob',
       clientId: 'c1',
+      flowId: 'f1',
       email: 'ann@example.dev',
       codeHash: hashNativeCode('ann@example.dev', '12345678', 'signup'),
       exp: 0,
@@ -350,6 +443,7 @@ describe('hashNativeCode / codeMatches', () => {
       flow: 'reset',
       step: 'oob',
       clientId: 'c1',
+      flowId: 'f1',
       userId: 'u1',
       codeHash: hashNativeCode('u1', '12345678', 'reset'),
       exp: 0,
@@ -373,22 +467,45 @@ describe('hashNativeCode / codeMatches', () => {
 });
 
 describe('maskEmailLabel', () => {
-  it('masks the middle of the local part and keeps the domain', () => {
-    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@contoso.com');
-    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@contoso.com');
-    expect(maskEmailLabel('a@contoso.com')).toBe('a***@contoso.com');
+  it('masks the middle of the local part and the domain, keeping the TLD', () => {
+    expect(maskEmailLabel('alice@contoso.com')).toBe('a***e@co**o**.com');
+    expect(maskEmailLabel('ab@contoso.com')).toBe('a***@co**o**.com');
+    expect(maskEmailLabel('a@contoso.com')).toBe('a***@co**o**.com');
+    expect(maskEmailLabel('otp.user@example.dev')).toBe('o***r@ex**p**.dev');
+  });
+
+  it('counts domain positions over non-dot characters and keeps the dots', () => {
+    // ab.cdefgh -> a b . c d e f g h: keep a b, mask c d, keep e, mask f g, keep h.
+    expect(maskEmailLabel('x@ab.cdefgh.org')).toBe('x***@ab.**e**h.org');
+    expect(maskEmailLabel('x@a.b')).toBe('x***@a.b');
+    expect(maskEmailLabel('x@localhost')).toBe('x***@lo**l**s*');
   });
 });
 
-describe('parseChallengeTypes', () => {
-  it('splits on whitespace and ignores unknown types', () => {
-    expect([...parseChallengeTypes('password  oob\tredirect')].sort()).toEqual([
+describe('checkChallengeTypes', () => {
+  it('splits on whitespace and returns the offered set', () => {
+    const checked = checkChallengeTypes('password  oob\tredirect');
+    expect('offered' in checked && [...checked.offered].sort()).toEqual([
       'oob',
       'password',
       'redirect',
     ]);
-    expect([...parseChallengeTypes('password magic')]).toEqual(['password']);
-    expect(parseChallengeTypes('').size).toBe(0);
+    const lone = checkChallengeTypes('  redirect ');
+    expect('offered' in lone && [...lone.offered]).toEqual(['redirect']);
+  });
+
+  it('refuses an unknown type, checked before the missing redirect', () => {
+    expect(checkChallengeTypes('password magic redirect')).toEqual({
+      failure: unsupportedChallengeType(),
+    });
+    expect(checkChallengeTypes('password magic')).toEqual({
+      failure: unsupportedChallengeType(),
+    });
+  });
+
+  it('refuses a list without redirect', () => {
+    expect(checkChallengeTypes('password oob')).toEqual({ failure: missingRedirect() });
+    expect(checkChallengeTypes('')).toEqual({ failure: missingRedirect() });
   });
 });
 

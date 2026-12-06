@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { User, UserIdentity } from '../../store/types.js';
 import { field, type Body } from '../clientAuth.js';
@@ -5,7 +6,12 @@ import { primaryLanguageTag, type OtpRequestType } from '../codeDelivery.js';
 import { generateCode } from '../selfService.js';
 import { correlationId } from '../token.js';
 import type { NativeAuthContext } from './context.js';
-import type { ContinuationState } from './continuationToken.js';
+import {
+  codeMatches,
+  isChallengeType,
+  type ChallengeType,
+  type ContinuationState,
+} from './continuationToken.js';
 import {
   codeSendFailed,
   expiredContinuation,
@@ -13,6 +19,7 @@ import {
   missingParam,
   missingRedirect,
   sendNativeError,
+  unsupportedChallengeType,
   type NativeErrorPreset,
 } from './errors.js';
 
@@ -23,13 +30,39 @@ export const NATIVE_CODE_LENGTH = 8;
 // provisional: replace from golden fixtures
 export const RESEND_INTERVAL_SECONDS = 300;
 
-export type ChallengeType = 'password' | 'oob' | 'redirect';
+/**
+ * The challenge types a client offers (whitespace separated). An unknown value is an error (checked
+ * first), and so is a list without `redirect`.
+ */
+export function checkChallengeTypes(
+  raw: string,
+): { offered: Set<ChallengeType> } | { failure: NativeErrorPreset } {
+  const offered = new Set<ChallengeType>();
+  for (const type of raw.split(/\s+/).filter((t) => t !== '')) {
+    if (!isChallengeType(type)) return { failure: unsupportedChallengeType() };
+    offered.add(type);
+  }
+  if (!offered.has('redirect')) return { failure: missingRedirect() };
+  return { offered };
+}
 
-const KNOWN_CHALLENGE_TYPES: readonly string[] = ['password', 'oob', 'redirect'];
+/** A fresh id for a new sign-in, sign-up or reset attempt (`flowId` of its tokens). */
+export function newFlowId(): string {
+  return randomUUID();
+}
 
-/** The challenge types a client offers (whitespace separated); unknown values are ignored. */
-export function parseChallengeTypes(raw: string): Set<string> {
-  return new Set(raw.split(/\s+/).filter((t) => KNOWN_CHALLENGE_TYPES.includes(t)));
+/**
+ * Whether `submitted` is the code recorded in `state` and the newest one of its flow (a resend
+ * invalidated the earlier ones).
+ */
+export function codeIsCurrent(
+  ctx: NativeAuthContext,
+  state: ContinuationState,
+  submitted: string,
+): boolean {
+  return (
+    codeMatches(state, submitted) && ctx.latestCodes.isLatest(state.flowId, state.codeHash ?? '')
+  );
 }
 
 /** Where a one-time code is sent: `mail`, else an e-mail sign-in identity, else a UPN with `@`. */
@@ -40,12 +73,37 @@ export function deliveryAddress(user: User, identities: UserIdentity[]): string 
   return user.userPrincipalName.includes('@') ? user.userPrincipalName : null;
 }
 
-/** `alice@contoso.com` → `a***e@contoso.com`; a local part of up to 2 characters → `a***@…`. */
-// provisional: replace from golden fixtures (the domain is kept)
+/**
+ * Mask the domain: the TLD (after the last dot) is kept; in the part before it, counting only
+ * non-dot characters (dots stay), the first two are kept and then the pattern mask, mask, keep
+ * repeats. `contoso.com` → `co**o**.com`; a domain without a dot is masked as a whole.
+ */
+function maskDomain(domain: string): string {
+  const dot = domain.lastIndexOf('.');
+  const head = dot === -1 ? domain : domain.slice(0, dot);
+  const tld = dot === -1 ? '' : domain.slice(dot);
+  let position = 0;
+  let masked = '';
+  for (const ch of head) {
+    if (ch === '.') {
+      masked += ch;
+      continue;
+    }
+    masked += position < 2 || (position - 2) % 3 === 2 ? ch : '*';
+    position += 1;
+  }
+  return `${masked}${tld}`;
+}
+
+/**
+ * `alice@contoso.com` → `a***e@co**o**.com`; a local part of up to 2 characters → `a***@…`.
+ * The local part keeps its first and last character; the domain is masked by {@link maskDomain}.
+ */
+// provisional: replace from golden fixtures (the masking rule is a guess)
 export function maskEmailLabel(email: string): string {
   const at = email.lastIndexOf('@');
   const local = at === -1 ? email : email.slice(0, at);
-  const domain = at === -1 ? '' : email.slice(at);
+  const domain = at === -1 ? '' : `@${maskDomain(email.slice(at + 1))}`;
   const masked =
     local.length <= 2 ? `${local.slice(0, 1)}***` : `${local[0]}***${local[local.length - 1]}`;
   return `${masked}${domain}`;
@@ -78,34 +136,38 @@ export function bodyOf(request: FastifyRequest): Body {
 }
 
 /**
- * The request's `challenge_type` list, or send the matching error: the list is required and must
- * include `redirect`.
+ * The request's `challenge_type` list, or send the matching error: the list is required, may hold
+ * only known types and must include `redirect`.
  */
 export function readOfferedChallengeTypes(
   request: FastifyRequest,
   reply: FastifyReply,
   body: Body,
-): Set<string> | undefined {
+): Set<ChallengeType> | undefined {
   const challengeTypes = field(body, 'challenge_type');
   if (!challengeTypes) {
     fail(request, reply, missingParam('challenge_type'));
     return undefined;
   }
-  const offered = parseChallengeTypes(challengeTypes);
-  if (!offered.has('redirect')) {
-    fail(request, reply, missingRedirect());
+  const checked = checkChallengeTypes(challengeTypes);
+  if ('failure' in checked) {
+    fail(request, reply, checked.failure);
     return undefined;
   }
-  return offered;
+  return checked.offered;
 }
 
-/** Open the request's continuation token for `clientId`, or send the matching error. */
+/**
+ * Open the request's continuation token for `clientId`, or send the matching error;
+ * `invalidError` is the OAuth error an unreadable token gets on this endpoint.
+ */
 export function openToken(
   ctx: NativeAuthContext,
   request: FastifyRequest,
   reply: FastifyReply,
   body: Body,
   clientId: string,
+  invalidError: 'invalid_grant' | 'invalid_request',
 ): ContinuationState | undefined {
   const token = field(body, 'continuation_token');
   if (!token) {
@@ -117,7 +179,7 @@ export function openToken(
     fail(
       request,
       reply,
-      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(),
+      opened.reason === 'expired' ? expiredContinuation() : invalidContinuation(invalidError),
     );
     return undefined;
   }

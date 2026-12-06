@@ -103,7 +103,7 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 
 `id` random (UUID `oid`), `userPrincipalName` = `mail` = lower-cased e-mail, `displayName` = entered or
 `"<given> <surname>"`, `givenName`, `surname`, `accountEnabled=true`, password only in password mode
-(≥ 8 characters, must match its confirmation). Sign-in then completes through the shared
+(shared password policy: 8-256 characters, at least 3 of 4 character classes; must match its confirmation). Sign-in then completes through the shared
 `completeSignIn` (SSO session cookie, recent-account cookie, code to the validated `redirect_uri`
 with `state`).
 

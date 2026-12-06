@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { SEED } from '../../src/store/seed.js';
 import {
   CODE_TTL_MS,
   checkCode,
@@ -8,7 +9,6 @@ import {
   isPasswordResetEnabled,
   isPlausibleEmail,
   normalizeEmail,
-  passwordPolicyProblem,
   validatePassword,
   type SelfServiceState,
 } from '../../src/identity/selfService.js';
@@ -85,15 +85,19 @@ describe('code generation, hash and expiry', () => {
 describe('password policy', () => {
   it('requires at least 8 characters', () => {
     expect(validatePassword('1234567', '1234567')).toMatch(/at least 8/);
-    expect(validatePassword('12345678', '12345678')).toBeNull();
+    expect(validatePassword(SEED.userPassword, SEED.userPassword)).toBeNull();
+  });
+  it('requires at most 256 characters', () => {
+    const long = SEED.userPassword.padEnd(257, 'a');
+    expect(validatePassword(long, long)).toBe('Password must be at most 256 characters.');
+  });
+  it('requires 3 of the 4 character classes', () => {
+    expect(validatePassword('12345678', '12345678')).toBe(
+      'Password must contain 3 of the following: a lowercase letter, an uppercase letter, a number, a symbol.',
+    );
   });
   it('requires the confirmation to match', () => {
-    expect(validatePassword('12345678', '12345679')).toMatch(/do not match/);
-  });
-  it('passwordPolicyProblem reports only password_too_short', () => {
-    expect(passwordPolicyProblem('')).toBe('password_too_short');
-    expect(passwordPolicyProblem('1234567')).toBe('password_too_short');
-    expect(passwordPolicyProblem('12345678')).toBeNull();
+    expect(validatePassword(SEED.userPassword, `${SEED.userPassword}x`)).toMatch(/do not match/);
   });
 });
 

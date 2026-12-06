@@ -3,7 +3,7 @@ import { isValueOfType } from '../config/customAttributes.js';
 import { resolveTenantDomain } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import { isUniqueViolation, isValidEmail, parseExtensionName } from '../identity/userFlows.js';
-import { passwordPolicyProblem } from '../identity/selfService.js';
+import { checkPasswordPolicy } from '../identity/passwordPolicy.js';
 import { transaction } from '../store/db.js';
 import { deleteGrants } from '../store/userDeletion.js';
 import type { Store } from '../store/store.js';
@@ -129,11 +129,11 @@ function parsePasswordProfile(
 }
 
 /**
- * The one place that decides whether a password is acceptable (swap it for the shared password
- * policy module without touching the parsers).
+ * The one place that decides whether a password is acceptable: the shared password policy, the same
+ * rule as native and hosted. Every reason maps to the one complexity message.
  */
 export function passwordMeetsPolicy(password: string): boolean {
-  return passwordPolicyProblem(password) === null;
+  return checkPasswordPolicy(password) === null;
 }
 
 /** `passwordPolicies` is a string that is accepted and ignored. */

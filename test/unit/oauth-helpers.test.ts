@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildOAuthError, type OAuthErrorCode } from '../../src/identity/oauthErrors.js';
+import {
+  buildOAuthError,
+  entraTimestamp,
+  type OAuthErrorCode,
+} from '../../src/identity/oauthErrors.js';
 import { createAuthStateSigner, type AuthorizeState } from '../../src/identity/authState.js';
 
 /**
@@ -11,10 +15,10 @@ describe('buildOAuthError (canonical AADSTS-style shape)', () => {
   it('emits error/error_description/error_codes/timestamp/trace_id/correlation_id', () => {
     const body = buildOAuthError({ error: 'invalid_grant', description: 'Code expired.' });
     expect(body.error).toBe('invalid_grant');
-    expect(body.error_description).toBe('Code expired.');
+    expect(body.error_description.startsWith('Code expired.\r\nTrace ID: ')).toBe(true);
     expect(Array.isArray(body.error_codes)).toBe(true);
     expect(body.error_codes.length).toBeGreaterThan(0);
-    expect(body.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(body.timestamp).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z$/);
     expect(body.trace_id).toMatch(/[0-9a-f-]{36}/);
     expect(body.correlation_id).toMatch(/[0-9a-f-]{36}/);
   });
@@ -43,6 +47,34 @@ describe('buildOAuthError (canonical AADSTS-style shape)', () => {
     });
     expect(body.correlation_id).toBe('corr-123');
     expect(body.error_codes).toEqual([7000215, 7000222]);
+  });
+});
+
+describe('buildOAuthError trace suffix', () => {
+  it('appends the Trace ID / Correlation ID / Timestamp lines, equal to the body fields', () => {
+    const body = buildOAuthError({ error: 'invalid_grant', description: 'Code expired.' });
+    expect(body.error_description).toBe(
+      `Code expired.\r\nTrace ID: ${body.trace_id}\r\nCorrelation ID: ${body.correlation_id}\r\nTimestamp: ${body.timestamp}`,
+    );
+  });
+
+  it('honours a passed traceId and correlationId', () => {
+    const body = buildOAuthError({
+      error: 'invalid_grant',
+      description: 'x',
+      traceId: 'trace-1',
+      correlationId: 'corr-1',
+    });
+    expect(body.trace_id).toBe('trace-1');
+    expect(body.correlation_id).toBe('corr-1');
+    expect(body.error_description).toBe(
+      `x\r\nTrace ID: trace-1\r\nCorrelation ID: corr-1\r\nTimestamp: ${body.timestamp}`,
+    );
+  });
+
+  it('entraTimestamp is YYYY-MM-DD HH:MM:SSZ without a fraction', () => {
+    expect(entraTimestamp(new Date('2026-12-06T09:08:07.654Z'))).toBe('2026-12-06 09:08:07Z');
+    expect(entraTimestamp()).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z$/);
   });
 });
 
