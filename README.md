@@ -48,6 +48,9 @@ the same protocols, so your MSAL-based app works against it with only configurat
   sign-in (`initiate` / `challenge`, `password` / `oob` grants), sign-up and password reset (with
   `SELF_SERVICE_SIGNUP` / `PASSWORD_RESET`) and the `continuation_token` grant; codes appear in the log and
   at `/admin/api/outbox`; see [docs/native-auth.md](docs/native-auth.md).
+- ✏️ **Graph user writes (opt-in, dev only)** — `GRAPH_WRITES=true` adds `POST`/`PATCH`/`DELETE` on users,
+  `revokeSignInSessions`, permanent delete from the deleted items and JSON batching (`$batch`), so a service
+  that provisions External ID users with the Graph SDK runs locally; see [docs/graph.md](docs/graph.md).
 - 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
   can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
   password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
@@ -80,7 +83,7 @@ surface MSAL needs for the most common developer scenarios. Treat anything not l
   `issuer` matching discovery and token `iss`, including tenant aliases and explicit `ISSUER` overrides.
 - `authorize`, `token`, `devicecode`, `userinfo`, and front-channel `logout`.
 - Real RS256-signed ID and access tokens, verifiable against the JWKS endpoint.
-- Minimal Microsoft Graph: read-only `/me`, `/users`, `/groups`.
+- Minimal Microsoft Graph: `/me`, `/users`, `/groups` reads; opt-in user writes and `$batch` (`GRAPH_WRITES`).
 - Admin REST API + web portal to manage users, groups, and app registrations.
 
 ### ❌ Not emulated
@@ -90,7 +93,7 @@ surface MSAL needs for the most common developer scenarios. Treat anything not l
 - On-Behalf-Of (OBO), SAML 2.0, and WS-Federation.
 - MFA, Conditional Access, Identity Protection, and consent prompts (apps are **auto-consented**).
 - Certificate / `private_key_jwt` client authentication (client **secrets** only).
-- Full Microsoft Graph (writes and most resources) and advanced claims/token policies.
+- Full Microsoft Graph (most writes and resources) and advanced claims/token policies.
 
 See the [roadmap](specs/roadmap.md) for what may land in later iterations.
 
@@ -443,6 +446,7 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | Env var | Config file key | Default | Description |
 |---|---|---|---|
 | `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs — or any app's, when no client is identified — http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
+| `GRAPH_WRITES` | `graphWrites` | `false` | **Dev only.** When `true`, serves Graph user writes (`POST`/`PATCH`/`DELETE` users, `revokeSignInSessions`, `DELETE /directory/deletedItems/{id}`) and `POST /v1.0/$batch`, and the compat host answers `/v1.0/*` as Graph (not the portal SPA). Needs an app-only token, or a delegated one with `User.ReadWrite.All`. See [Microsoft Graph](docs/graph.md). |
 | `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication API: sign-in (`/initiate`, `/challenge`), sign-up and password reset (under `/signup/v1.0` and `/resetpassword/v1.0`; they also need `SELF_SERVICE_SIGNUP`, and `PASSWORD_RESET` with `REQUIRE_PASSWORD`), and the `password`, `oob` and `continuation_token` grants on `/token`; codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),
