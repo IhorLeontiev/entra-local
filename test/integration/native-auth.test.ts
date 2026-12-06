@@ -416,6 +416,10 @@ describe('sequence B: oob sign-in', () => {
       expectError(await tokenOob(second, firstCode), 'invalid_grant', [50181], {
         suberror: 'invalid_oob_value',
       });
+      // The resend invalidated the first code, even with the first token it was sent with.
+      expectError(await tokenOob(first, firstCode), 'invalid_grant', [50181], {
+        suberror: 'invalid_oob_value',
+      });
     }
     await expectTokens(await tokenOob(second, secondCode), OTP_USER);
   });

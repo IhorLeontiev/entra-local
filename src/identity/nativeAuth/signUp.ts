@@ -24,22 +24,19 @@ import {
 } from '../userFlows.js';
 import {
   bodyOf,
+  codeIsCurrent,
   fail,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
+  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
-import {
-  codeMatches,
-  hashNativeCode,
-  inSteps,
-  type SignUpState,
-  type SignUpStep,
-} from './continuationToken.js';
+import { hashNativeCode, inSteps, type SignUpState, type SignUpStep } from './continuationToken.js';
 import {
   attributeValidationFailed,
   attributesRequired,
@@ -229,6 +226,7 @@ export async function handleSignUpStart(
       flow: 'signup',
       step: 'started',
       clientId,
+      flowId: newFlowId(),
       email,
       ...(passwordHash !== undefined ? { passwordHash } : {}),
       ...(attributes !== undefined ? { attributes } : {}),
@@ -268,16 +266,9 @@ export async function handleSignUpChallenge(
     clientId,
   });
   if (code === undefined) return;
-  sendJson(
-    reply,
-    oobChallengeBody(
-      reissue(ctx, state, {
-        step: 'oob',
-        codeHash: hashNativeCode(state.email, code, 'signup'),
-      }),
-      state.email,
-    ),
-  );
+  const codeHash = hashNativeCode(state.email, code, 'signup');
+  rememberCode(ctx, state.flowId, codeHash);
+  sendJson(reply, oobChallengeBody(reissue(ctx, state, { step: 'oob', codeHash }), state.email));
 }
 
 export async function handleSignUpContinue(
@@ -303,7 +294,7 @@ export async function handleSignUpContinue(
       if (state.step !== 'oob') return fail(request, reply, wrongStep());
       const oob = field(body, 'oob');
       if (!oob) return fail(request, reply, missingParam('oob'));
-      if (!codeMatches(state, oob)) return fail(request, reply, invalidOob());
+      if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
       return advance(ctx, request, reply, flow, state);
     }
     case 'password': {
@@ -387,6 +378,7 @@ function advance(
         flow: 'signup',
         step: 'completed',
         clientId: state.clientId,
+        flowId: state.flowId,
         email: state.email,
         userId: user.id,
       }),

@@ -5,6 +5,7 @@ import { entraTraceHeaders } from '../requestTrace.js';
 import type { GrantHandler } from '../token.js';
 import type { NativeAuthContext } from './context.js';
 import { createContinuationTokens } from './continuationToken.js';
+import { createLatestCodes } from './latestCode.js';
 import {
   continuationTokenGrant,
   handleChallenge,
@@ -48,13 +49,15 @@ const ROUTES: readonly (readonly [path: string, handler: NativeHandler])[] = [
  * `continuation_token`) for `registerTokenRoute`. Only called with `NATIVE_AUTH=true`.
  */
 export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHandler> {
+  const now = (): number => Date.now();
   const ctx: NativeAuthContext = {
     store: app.store,
     config: app.config,
     tokenService: app.tokenService,
     codeDelivery: app.codeDelivery,
-    tokens: createContinuationTokens(),
-    now: () => Date.now(),
+    tokens: createContinuationTokens({ now }),
+    latestCodes: createLatestCodes({ now }),
+    now,
   };
   const guard = { preHandler: tenantGuard('oauth'), onSend: entraTraceHeaders };
 

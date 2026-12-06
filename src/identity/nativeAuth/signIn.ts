@@ -6,12 +6,15 @@ import { resolveResource, scopesAreValid, splitScopes } from '../scopes.js';
 import {
   bodyOf,
   checkChallengeTypes,
+  codeIsCurrent,
   deliveryAddress,
   fail,
   findUserByName,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
+  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
@@ -19,7 +22,6 @@ import {
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
-  codeMatches,
   hashNativeCode,
   inSteps,
   type ContinuationState,
@@ -89,6 +91,7 @@ export async function handleInitiate(
       clientId: client.app.appId,
       userId: user.id,
       challengeTypes: [...offered],
+      flowId: newFlowId(),
     }),
   });
 }
@@ -131,6 +134,7 @@ export async function handleChallenge(
         clientId,
         userId: user.id,
         challengeTypes,
+        flowId: state.flowId,
       }),
     });
   }
@@ -145,6 +149,8 @@ export async function handleChallenge(
   });
   if (code === undefined) return;
 
+  const codeHash = hashNativeCode(user.id, code);
+  rememberCode(ctx, state.flowId, codeHash);
   sendJson(
     reply,
     oobChallengeBody(
@@ -154,7 +160,8 @@ export async function handleChallenge(
         clientId,
         userId: user.id,
         challengeTypes,
-        codeHash: hashNativeCode(user.id, code),
+        flowId: state.flowId,
+        codeHash,
       }),
       address,
     ),
@@ -245,7 +252,7 @@ export function passwordGrant(ctx: NativeAuthContext): GrantHandler {
 export function oobGrant(ctx: NativeAuthContext): GrantHandler {
   return signInStepGrant(ctx, 'oob', {
     field: 'oob',
-    check: (_user, state, oob) => (codeMatches(state, oob) ? null : invalidOob()),
+    check: (_user, state, oob) => (codeIsCurrent(ctx, state, oob) ? null : invalidOob()),
   });
 }
 

@@ -4,24 +4,21 @@ import { checkPasswordPolicy } from '../passwordPolicy.js';
 import { isPasswordResetEnabled } from '../selfService.js';
 import {
   bodyOf,
+  codeIsCurrent,
   deliveryAddress,
   fail,
   findUserByName,
+  newFlowId,
   oobChallengeBody,
   openToken,
   readOfferedChallengeTypes,
+  rememberCode,
   sendJson,
   sendOobCode,
   sendRedirect,
 } from './common.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
-import {
-  codeMatches,
-  hashNativeCode,
-  inSteps,
-  type ResetState,
-  type ResetStep,
-} from './continuationToken.js';
+import { hashNativeCode, inSteps, type ResetState, type ResetStep } from './continuationToken.js';
 import {
   invalidOob,
   passwordResetDisabled,
@@ -55,7 +52,7 @@ export const RESET_CONTINUE_EXPIRES_IN_SECONDS = 600;
  */
 function resetToken(
   ctx: NativeAuthContext,
-  state: Pick<ResetState, 'clientId' | 'userId'>,
+  state: Pick<ResetState, 'clientId' | 'userId' | 'flowId'>,
   step: ResetStep,
   codeHash?: string,
   ttlMs?: number,
@@ -65,6 +62,7 @@ function resetToken(
       flow: 'reset',
       step,
       clientId: state.clientId,
+      flowId: state.flowId,
       userId: state.userId,
       ...(codeHash !== undefined ? { codeHash } : {}),
     },
@@ -101,7 +99,11 @@ export async function handleResetStart(
   }
 
   sendJson(reply, {
-    continuation_token: resetToken(ctx, { clientId: client.app.appId, userId: user.id }, 'started'),
+    continuation_token: resetToken(
+      ctx,
+      { clientId: client.app.appId, flowId: newFlowId(), userId: user.id },
+      'started',
+    ),
   });
 }
 
@@ -141,13 +143,9 @@ export async function handleResetChallenge(
   });
   if (code === undefined) return;
 
-  sendJson(
-    reply,
-    oobChallengeBody(
-      resetToken(ctx, state, 'oob', hashNativeCode(user.id, code, 'reset')),
-      address,
-    ),
-  );
+  const codeHash = hashNativeCode(user.id, code, 'reset');
+  rememberCode(ctx, state.flowId, codeHash);
+  sendJson(reply, oobChallengeBody(resetToken(ctx, state, 'oob', codeHash), address));
 }
 
 export async function handleResetContinue(
@@ -169,7 +167,7 @@ export async function handleResetContinue(
 
   const oob = field(body, 'oob');
   if (!oob) return fail(request, reply, missingParam('oob'));
-  if (!codeMatches(state, oob)) return fail(request, reply, invalidOob());
+  if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
 
   const expiresInMs = RESET_CONTINUE_EXPIRES_IN_SECONDS * 1000;
   sendJson(reply, {

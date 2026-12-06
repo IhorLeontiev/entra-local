@@ -13,6 +13,7 @@ import {
   maskEmailLabel,
 } from '../../src/identity/nativeAuth/common.js';
 import { missingRedirect, unsupportedChallengeType } from '../../src/identity/nativeAuth/errors.js';
+import { createLatestCodes } from '../../src/identity/nativeAuth/latestCode.js';
 import {
   CONTINUATION_TTL_MS,
   codeMatches,
@@ -198,6 +199,7 @@ describe('createContinuationTokens', () => {
     flow: 'signin' as const,
     step: 'initiated' as const,
     clientId: 'c1',
+    flowId: 'f1',
     userId: 'u1',
     challengeTypes: ['password', 'redirect'] as ChallengeType[],
   };
@@ -233,6 +235,59 @@ describe('createContinuationTokens', () => {
   });
 });
 
+describe('createLatestCodes', () => {
+  it('a later code replaces the earlier one of the same flow', () => {
+    const codes = createLatestCodes();
+    codes.remember('f1', 'h1');
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+    codes.remember('f1', 'h2');
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+    expect(codes.isLatest('f1', 'h2')).toBe(true);
+    expect(codes.size).toBe(1);
+  });
+
+  it('keeps flows apart and accepts a flow with no record (fail-open)', () => {
+    const codes = createLatestCodes();
+    codes.remember('f1', 'h1');
+    expect(codes.isLatest('f2', 'anything')).toBe(true);
+    codes.remember('f2', 'h9');
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+  });
+
+  it('forgets a record after the ttl', () => {
+    let now = 1_000;
+    const codes = createLatestCodes({ now: () => now, ttlMs: 500 });
+    codes.remember('f1', 'h1');
+    codes.remember('f1', 'h2');
+    now += 500;
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+    now += 1;
+    expect(codes.isLatest('f1', 'h1')).toBe(true);
+  });
+
+  it('evicts the oldest flow past maxFlows and prunes expired records on write', () => {
+    let now = 0;
+    const codes = createLatestCodes({ now: () => now, ttlMs: 100, maxFlows: 2 });
+    codes.remember('f1', 'a');
+    codes.remember('f2', 'b');
+    codes.remember('f3', 'c');
+    expect(codes.size).toBe(2);
+    // f1 was evicted: its old code is accepted again (fail-open); f2 and f3 are still enforced.
+    expect(codes.isLatest('f1', 'zzz')).toBe(true);
+    expect(codes.isLatest('f2', 'zzz')).toBe(false);
+    expect(codes.isLatest('f3', 'zzz')).toBe(false);
+    // A rewrite moves a flow to the newest position.
+    codes.remember('f2', 'b2');
+    codes.remember('f4', 'd');
+    expect(codes.isLatest('f3', 'zzz')).toBe(true);
+    expect(codes.isLatest('f2', 'zzz')).toBe(false);
+    // Expired records go on the next write.
+    now += 101;
+    codes.remember('f5', 'e');
+    expect(codes.size).toBe(1);
+  });
+});
+
 describe('createContinuationTokens: ttl override', () => {
   it('issues a token with its own lifetime', () => {
     let now = 1_000_000;
@@ -241,6 +296,7 @@ describe('createContinuationTokens: ttl override', () => {
       flow: 'reset' as const,
       step: 'verified' as const,
       clientId: 'c1',
+      flowId: 'f1',
       userId: 'u1',
     };
     const short = tokens.issue(state, 600_000);
@@ -260,13 +316,14 @@ describe('createContinuationTokens: sign-up and reset states', () => {
     createSealedStateCodec<Record<string, unknown>>(
       key,
       'entra-local/native-auth/continuation/v1',
-    ).seal({ v: 1, clientId: 'c1', exp: Date.now() + 60_000, ...state });
+    ).seal({ v: 1, clientId: 'c1', flowId: 'f1', exp: Date.now() + 60_000, ...state });
 
   it('round-trips a sign-up state with a password hash and attributes', () => {
     const issued = {
       flow: 'signup' as const,
       step: 'attributes_required' as const,
       clientId: 'c1',
+      flowId: 'f1',
       email: 'ann@example.dev',
       passwordHash: 'scrypt$x',
       attributes: { givenName: 'Ann', Terms: true, Points: 3 },
@@ -282,6 +339,7 @@ describe('createContinuationTokens: sign-up and reset states', () => {
         flow: 'signup',
         step: 'completed',
         clientId: 'c1',
+        flowId: 'f1',
         email: 'ann@example.dev',
         userId: 'u1',
       }),
@@ -289,7 +347,7 @@ describe('createContinuationTokens: sign-up and reset states', () => {
     );
     expect(done.ok && done.state.flow === 'signup' && done.state.userId).toBe('u1');
     const reset = tokens.open(
-      tokens.issue({ flow: 'reset', step: 'verified', clientId: 'c1', userId: 'u1' }),
+      tokens.issue({ flow: 'reset', step: 'verified', clientId: 'c1', flowId: 'f1', userId: 'u1' }),
       'c1',
     );
     expect(reset.ok && reset.state.flow).toBe('reset');
@@ -312,6 +370,11 @@ describe('createContinuationTokens: sign-up and reset states', () => {
       { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: ['magic'] }, // unknown type
       { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [7] },
       { flow: 'other', step: 'started', userId: 'u1' },
+      // No or a non-string flowId, whatever the flow.
+      { flow: 'reset', step: 'started', userId: 'u1', flowId: undefined },
+      { flow: 'reset', step: 'started', userId: 'u1', flowId: 7 },
+      { flow: 'signup', step: 'started', email: 'a@b.dev', flowId: undefined },
+      { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], flowId: undefined },
       { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], v: 2 },
       { flow: 'signin', step: 'oob', userId: 'u1', challengeTypes: [], exp: 'soon' },
     ];
@@ -342,6 +405,7 @@ describe('hashNativeCode / codeMatches', () => {
     flow: 'signin' as const,
     step: 'oob' as const,
     clientId: 'c1',
+    flowId: 'f1',
     userId: 'u1',
     challengeTypes: ['oob', 'redirect'] as ChallengeType[],
     codeHash: hashNativeCode('u1', '12345678'),
@@ -367,6 +431,7 @@ describe('hashNativeCode / codeMatches', () => {
       flow: 'signup',
       step: 'oob',
       clientId: 'c1',
+      flowId: 'f1',
       email: 'ann@example.dev',
       codeHash: hashNativeCode('ann@example.dev', '12345678', 'signup'),
       exp: 0,
@@ -378,6 +443,7 @@ describe('hashNativeCode / codeMatches', () => {
       flow: 'reset',
       step: 'oob',
       clientId: 'c1',
+      flowId: 'f1',
       userId: 'u1',
       codeHash: hashNativeCode('u1', '12345678', 'reset'),
       exp: 0,

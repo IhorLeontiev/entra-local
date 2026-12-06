@@ -8,7 +8,8 @@ import { createSealedStateCodec } from '../authState.js';
  * server-side, so a token stays valid (and replayable) until it expires, which is what lets a
  * client retry the same token after a wrong password or code. A token is bound to the client it was
  * issued to, and every issued token gets a fresh lifetime. Tokens do not survive an emulator restart
- * (per-process key). A sign-up token never carries a plaintext password: only its scrypt hash.
+ * (per-process key). The one thing kept server-side is the newest code of each flow (`flowId`,
+ * `latestCode.ts`), so that a resend invalidates the earlier code. A sign-up token never carries a plaintext password: only its scrypt hash.
  */
 
 /** Lifetime of every issued continuation token. */
@@ -37,6 +38,12 @@ export type ResetStep = (typeof RESET_STEPS)[number];
 interface StateBase {
   v: 1;
   clientId: string;
+  /**
+   * Random id of the whole sign-in, sign-up or reset attempt, minted at its first step and carried by
+   * every token of it. It keys the server-side record of the newest one-time code (`latestCode.ts`),
+   * which is how a resend invalidates the code sent before it.
+   */
+  flowId: string;
   /** `step: 'oob'` only: {@link hashNativeCode} of the code that was sent. */
   codeHash?: string;
   /** Epoch ms after which the token is rejected. */
@@ -102,6 +109,7 @@ const isString = (v: unknown): v is string => typeof v === 'string';
 /** Shape check of an unsealed snapshot: a state forged with our key is still refused when malformed. */
 function isValidState(state: ContinuationState): boolean {
   if (state.v !== 1 || !isString(state.clientId) || typeof state.exp !== 'number') return false;
+  if (!isString(state.flowId)) return false;
   if (state.codeHash !== undefined && !isString(state.codeHash)) return false;
   switch (state.flow) {
     case 'signin':
