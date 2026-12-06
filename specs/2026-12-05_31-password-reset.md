@@ -26,7 +26,7 @@ flag off nothing changes.
 - "Forgot password?" on the password form, **only** when `REQUIRE_PASSWORD` and `PASSWORD_RESET` are on.
 - Steps (POST `/authorize`, `__el_flow=reset`): e-mail (prefilled with the typed username) → account
   lookup → simulated code (same component as sign-up) → new password + confirmation (same policy as
-  sign-up: ≥ 8 characters, must match) → update password → complete sign-in.
+  sign-up: the shared password policy, must match) → update password → complete sign-in.
 - Unit, integration and real-`msal-browser` e2e tests; documentation in `docs/self-service.md`.
 
 ### Out of scope

@@ -92,7 +92,7 @@ deleted". The batch endpoint rejects a step URL that contains `/v1.0/` with a `4
     { "signInType": "userName", "issuer": "contoso.example", "issuerAssignedId": "sam" }
   ],
   "mail": "sam@example.dev",
-  "passwordProfile": { "forceChangePasswordNextSignIn": false, "password": "<at least 8 characters>" },
+  "passwordProfile": { "forceChangePasswordNextSignIn": false, "password": "<8-256 characters, 3 of: lower, upper, digit, symbol>" },
   "passwordPolicies": "DisablePasswordExpiration",
   "extension_<extensionAppId>_Login": "sam"
 }
@@ -141,7 +141,7 @@ echoes the request header of the same name. Read errors carry `innerError` too.
 
 - Delete is a **hard delete**: the user's sign-in names are free at once; there is no restore and no
   `GET /directory/deletedItems`. Seed (directory file) users come back on restart.
-- The password rule is length only (at least 8 characters).
+- The password rule is the shared policy (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol); every reason answers the one complexity message.
 - Access tokens already issued stay valid after `revokeSignInSessions` until they expire, and stateless
   native-auth continuation tokens are not revoked (refresh tokens, SSO sessions and outstanding
   authorization and device codes are).

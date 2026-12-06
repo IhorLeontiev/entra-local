@@ -2,7 +2,7 @@
  * The password policy shared by native authentication, the hosted self-service pages and the Graph
  * user writes: 8 to 256 characters, and at least 3 of the 4 character classes (lowercase,
  * uppercase, digit, symbol). Source: Microsoft Entra password policy,
- * https://learn.microsoft.com/en-us/entra/identity/authentication/concept-sspr-policy
+ * https://learn.microsoft.com/en-us/entra/identity/authentication/concept-password-ban-bad-combined-policy
  */
 
 export const PASSWORD_MIN_LENGTH = 8;
