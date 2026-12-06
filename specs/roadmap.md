@@ -130,6 +130,7 @@ Feature numbers in this iteration are placeholders until upstream issues exist.
 | 30 | Self-service sign-up | `SELF_SERVICE_SIGNUP`: "No account? Create one" + `prompt=create`; e-mail → simulated 6-digit code → profile (+ password) → signed in; default off | ✓ | 6, 16 | ✅ |
 | 31 | Password reset | `PASSWORD_RESET` (with `REQUIRE_PASSWORD`): "Forgot password?" → e-mail → simulated code → new password → signed in; default off; dev-only account-takeover warning | ✓ | 16, 30 | ✅ |
 | 33 | CIAM directory model | Directory file fields for `tenant.domain`, custom (extension) attributes, user flows and user identities; migration 004 (`custom_attributes`, `user_identities`, `deleted_items`); sign-in by identity; Graph `$select` of `identities` / `extension_*`; shared create-user-from-flow helper. Foundation for native auth. Spec number is a placeholder. | – | 29, 30 | ✅ |
+| 34 | Graph user writes | `GRAPH_WRITES`: `POST`/`PATCH`/`DELETE /users`, `DELETE /directory/deletedItems/{id}`, `revokeSignInSessions` and `POST /$batch` (the .NET Graph SDK works, `/v1.0` base URL alias on the compat host); app-only or scoped delegated tokens; Entra-style identity, UPN and password rules; hard delete. Spec number is a placeholder. | – | 10, 33 | ✅ |
 | 36 | Native authentication | `NATIVE_AUTH`: Entra External ID native auth API: `initiate` / `challenge`, sign-up (`/signup/v1.0`) and password reset (`/resetpassword/v1.0`), and the `password` / `oob` / `continuation_token` grants on `/token`; method decided by the account; stateless continuation tokens; async code-delivery seam with an in-memory outbox (`GET /admin/api/outbox`). Spec number is a placeholder. | – | 7, 30, 33 | ✅ |
 
 ## Deferred
@@ -137,7 +138,7 @@ Feature numbers in this iteration are placeholders until upstream issues exist.
 |---------|-----------|
 | Multi-tenant directories | Single tenant covers MVP value; multi-tenant is a large surface-area increase (`tid` routing, isolation) |
 | On-Behalf-Of (OBO) flow | Niche multi-tier API scenario; not needed to prove core value |
-| Broader Graph (writes, app roles, directory objects) | Read surface (`/me`, `/users`, `/groups`) covers the common post-sign-in case |
+| Broader Graph (group writes, app roles, directory objects; user writes are #34) | Read surface (`/me`, `/users`, `/groups`) covers the common post-sign-in case |
 | Certificate-based client auth (`private_key_jwt`) | Client-secret auth is sufficient for MVP |
 | Signing-key rotation UI | Keys are persisted/stable; manual rotation is a polish feature |
 | Consent screen / scope-consent modeling | Local dev tool auto-consents; consent UX adds friction without MVP value |
