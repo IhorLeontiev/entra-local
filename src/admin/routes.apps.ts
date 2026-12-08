@@ -125,7 +125,7 @@ export function registerAppRoutes(app: FastifyInstance): void {
   app.delete(
     '/api/apps/:id',
     (request: FastifyRequest<{ Params: IdParams }>, reply: FastifyReply) => {
-      const removed = store.apps.delete(request.params.id);
+      const removed = store.deleteAppCascade(request.params.id);
       if (!removed) throw notFound(`No app with id '${request.params.id}'.`);
       void reply.code(204);
       return null;

@@ -4,7 +4,7 @@ import { transaction } from './db.js';
 import { applyDirectory, assertTenantMatches, type DirectoryApplyResult } from './directory.js';
 import type { Repositories } from './repositories/index.js';
 import { createRepositories } from './repositories/index.js';
-import { deleteUserCascade } from './userDeletion.js';
+import { deleteAppCascade, deleteUserCascade } from './userDeletion.js';
 import { reset, type ResetOptions } from './reset.js';
 import { seed, type SeedResult } from './seed.js';
 import type { Clock } from './util.js';
@@ -34,6 +34,8 @@ export interface Store extends Repositories {
    * cascade. Returns whether the user existed. Records nothing in `deletedItems`.
    */
   deleteUserCascade(id: string): boolean;
+  /** Delete an app together with its codes, refresh tokens and device codes. Returns whether the app existed. */
+  deleteAppCascade(id: string): boolean;
   /** Close the underlying connection. */
   close(): void;
 }
@@ -92,6 +94,7 @@ export function createStore(db: Database, options: CreateStoreOptions): Store {
     },
     assertDirectoryTenant,
     deleteUserCascade: (id) => deleteUserCascade(db, repositories, id),
+    deleteAppCascade: (id) => deleteAppCascade(db, repositories, id),
     reset: (opts) => {
       if (!directory) {
         reset(db, clock, { ...opts, ...seedOptions });

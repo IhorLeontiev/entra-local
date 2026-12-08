@@ -3,7 +3,7 @@ import type { CustomAttributeValue, UserIdentity } from './types.js';
 import type { Database } from './db.js';
 import { transaction } from './db.js';
 import { verifySecret } from './hashing.js';
-import { deleteGrants, deleteUserCascade } from './userDeletion.js';
+import { deleteAppCascade, deleteUserCascade } from './userDeletion.js';
 import type { Repositories } from './repositories/index.js';
 import type { Clock, Row } from './util.js';
 import { optStr, reqStr } from './util.js';
@@ -177,10 +177,7 @@ function run(
   // authorization_codes / refresh_tokens / device_codes reference users and apps without
   // ON DELETE CASCADE; sessions, memberships and app children cascade.
   const deleteUserRow = (id: string): boolean => deleteUserCascade(db, repos, id);
-  const deleteAppRow = (id: string): boolean => {
-    deleteGrants(db, 'app_id', id);
-    return repos.apps.delete(id);
-  };
+  const deleteAppRow = (id: string): boolean => deleteAppCascade(db, repos, id);
 
   const declaredGroups = new Set(directory.groups.map((g) => g.id));
   for (const id of trackedGroups) {

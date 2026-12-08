@@ -101,7 +101,7 @@ An unauthenticated, JSON, zod-validated CRUD API under `/admin/api` over the [#2
 | POST | `/admin/api/apps` | AppCreate | `201` App |
 | GET | `/admin/api/apps/{id}` | – | `200` App (with sub-collections) |
 | PATCH | `/admin/api/apps/{id}` | AppPatch | `200` App |
-| DELETE | `/admin/api/apps/{id}` | – | `204` (cascades sub-resources) |
+| DELETE | `/admin/api/apps/{id}` | – | `204` (cascades sub-resources; also removes the app's authorization codes, refresh tokens and device codes) |
 
 **App** (response):
 ```jsonc

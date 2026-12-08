@@ -22,3 +22,11 @@ export function deleteUserCascade(db: Database, repos: Repositories, id: string)
     return repos.users.delete(id);
   });
 }
+
+/** Delete an app and the grants issued to it in one transaction. Returns whether the app existed. */
+export function deleteAppCascade(db: Database, repos: Repositories, id: string): boolean {
+  return transaction(db, () => {
+    deleteGrants(db, 'app_id', id);
+    return repos.apps.delete(id);
+  });
+}
