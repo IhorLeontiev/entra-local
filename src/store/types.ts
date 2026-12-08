@@ -371,12 +371,15 @@ export interface Session {
   userId: string;
   createdAt: number;
   expiresAt: number;
+  /** `amr` values of the sign-in that established the session; empty when unknown or none. */
+  amr: string[];
 }
 
 export interface NewSession {
   id?: string;
   userId: string;
   expiresAt: number;
+  amr?: readonly string[];
 }
 
 /** Device-code lifecycle status (`device_codes.status`). */

@@ -49,12 +49,13 @@ describe('migration runner: names and ranges', () => {
       [1004, 'federated-idp'],
       [1005, 'auth-code-amr'],
       [1006, 'auth-code-auth-time'],
+      [1007, 'session-amr'],
     ]);
   });
 
   it('a fresh database records every version with its name', () => {
     const db = newDb();
-    expect(runMigrations(db, () => 1)).toEqual([1, 2, 1001, 1002, 1003, 1004, 1005, 1006]);
+    expect(runMigrations(db, () => 1)).toEqual([1, 2, 1001, 1002, 1003, 1004, 1005, 1006, 1007]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
     expect(runMigrations(db, () => 2)).toEqual([]);
   });
@@ -64,18 +65,18 @@ describe('migration runner: names and ranges', () => {
       { sql: sqlOf(1), as: 1 },
       { sql: sqlOf(2), as: 2 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1001, 1002, 1003, 1004, 1005, 1006]);
+    expect(runMigrations(db, () => 2)).toEqual([1001, 1002, 1003, 1004, 1005, 1006, 1007]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
   });
 
-  it('an old fork database (versions 3 and 4, no names) is renumbered to 1001 and 1002 (then 1003, 1004, 1005 and 1006 apply)', () => {
+  it('an old fork database (versions 3 and 4, no names) is renumbered to 1001 and 1002 (then 1003, 1004, 1005, 1006 and 1007 apply)', () => {
     const db = legacyDb([
       { sql: sqlOf(1), as: 1 },
       { sql: sqlOf(2), as: 2 },
       { sql: sqlOf(1001), as: 3 },
       { sql: sqlOf(1002).replace(/ CHECK \([^)]*\)\)?/, ','), as: 4 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1003, 1004, 1005, 1006]);
+    expect(runMigrations(db, () => 2)).toEqual([1003, 1004, 1005, 1006, 1007]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
   });
 
@@ -85,8 +86,32 @@ describe('migration runner: names and ranges', () => {
       { sql: sqlOf(2), as: 2 },
       { sql: sqlOf(1001), as: 3 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1002, 1003, 1004, 1005, 1006]);
-    expect(recorded(db).map((r) => r.version)).toEqual([1, 2, 1001, 1002, 1003, 1004, 1005, 1006]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003, 1004, 1005, 1006, 1007]);
+    expect(recorded(db).map((r) => r.version)).toEqual([
+      1, 2, 1001, 1002, 1003, 1004, 1005, 1006, 1007,
+    ]);
+  });
+
+  it('a database at 1006 without 1005 gets 1005 (and 1007) applied', () => {
+    const db = newDb();
+    db.exec(
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, name TEXT);',
+    );
+    for (const m of MIGRATIONS.filter((x) =>
+      [1, 2, 1001, 1002, 1003, 1004, 1006].includes(x.version),
+    )) {
+      db.exec(m.sql);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at, name) VALUES (?, 1, ?)').run(
+        m.version,
+        m.name,
+      );
+    }
+    expect(runMigrations(db, () => 2)).toEqual([1005, 1007]);
+    expect(recorded(db).map((r) => r.version)).toEqual([
+      1, 2, 1001, 1002, 1003, 1004, 1005, 1006, 1007,
+    ]);
+    expect(() => db.prepare('SELECT amr FROM authorization_codes').all()).not.toThrow();
+    expect(() => db.prepare('SELECT amr FROM sessions').all()).not.toThrow();
   });
 
   it("another lineage's version 3 (no directory_applied table) fails with a reset hint", () => {

@@ -9,6 +9,7 @@ import { MIGRATION_1003_APP_ACCESS_TOKEN_VERSION } from './migration-1003-app-ac
 import { MIGRATION_1004_FEDERATED_IDP } from './migration-1004-federated-idp.js';
 import { MIGRATION_1005_AUTH_CODE_AMR } from './migration-1005-auth-code-amr.js';
 import { MIGRATION_1006_AUTH_CODE_AUTH_TIME } from './migration-1006-auth-code-auth-time.js';
+import { MIGRATION_1007_SESSION_AMR } from './migration-1007-session-amr.js';
 
 /** A forward-only migration: a version number and the SQL that brings the schema to it. */
 export interface Migration {
@@ -33,6 +34,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 1004, name: 'federated-idp', sql: MIGRATION_1004_FEDERATED_IDP },
   { version: 1005, name: 'auth-code-amr', sql: MIGRATION_1005_AUTH_CODE_AMR },
   { version: 1006, name: 'auth-code-auth-time', sql: MIGRATION_1006_AUTH_CODE_AUTH_TIME },
+  { version: 1007, name: 'session-amr', sql: MIGRATION_1007_SESSION_AMR },
 ];
 
 /** Versions whose pre-name rows (written before `schema_migrations.name` existed) are known to be upstream's. */

@@ -42,6 +42,28 @@ expired code (10 minutes) is replaced by a new one; "Resend code" sends another.
 hidden field next to the usual signed authorize state, so the CSRF and tamper rules are unchanged. The SSO
 session cookie is set only after the code is verified.
 
+The challenge state lives for 15 minutes from the first factor (a resend keeps that deadline; verify, resend and
+the expired-code path are all refused after it). A code is one-time: a verified code cannot be posted again, and
+a resend invalidates the earlier code (the newest code of a challenge is held in memory, so a restart ends
+in-flight challenges). The state is not bound to the user's password: the emulator records no password-change
+time.
+
+### SSO sessions
+
+The SSO session records the `amr` of the sign-in that created it (migration 1007: `sessions.amr`; `pwd` for a
+password, nothing for the account picker, `mfa` once a challenge was passed; sessions from before the migration
+count as unknown). As with Conditional Access "require multifactor authentication", an app that requires MFA
+accepts only a session whose `amr` has `mfa`:
+
+- interactive request: the "Verify your identity" step runs for the session's user, then the code is issued
+  (a new session replaces the old one);
+- `prompt=none`: `interaction_required` with `AADSTS50076` (the text follows Learn's wording; provisional);
+- a session that did pass MFA is reused silently, and the SSO code carries `amr` (`["pwd","mfa"]`) again.
+
+The device-code approval page does the same: approving a code of an app that requires MFA first asks for the
+e-mail code unless the approval session already carries `mfa`; the session then records it. The device-code
+tokens themselves carry no `amr` claim (provisional).
+
 Tokens of an MFA sign-in carry the `amr` claim: `["pwd","mfa"]` (`["mfa"]` when there was no password step). It is
 persisted on the authorization code (migration 1005), so the `authorization_code` redemption emits it in the ID
 token and the access token. The emulator emits no `amr` for any other sign-in.
@@ -58,8 +80,6 @@ challenge type.
 
 - **SMS** as a second factor, and **registering a strong method** (`registration_required`, `/register/v1.0/*`).
   A user with no e-mail address is sent to the web fallback (native `redirect`) or an error page (hosted).
-- **Hosted SSO:** an existing session cookie signs the user in again without a challenge, even for an app that
-  requires MFA (provisional: whether External ID re-challenges per app is not documented).
 - **Sign-up** (hosted or native) does not challenge: the e-mail was just verified. A password reset does not
   either.
 - **Refresh tokens:** the `amr` claim is not carried into tokens issued from a refresh token.
@@ -72,7 +92,8 @@ challenge type.
 - **Order (native):** a federated-only account gets `redirect` first, then the sign-in method is chosen
   (`password` or, in an `emailOtp` flow, `oob`), and MFA follows the password only.
 - **Order (hosted):** MFA applies to the account-picker or password sign-in. The email one-time-passcode
-  sign-in (`signInMethod: emailOtp`) and a federated sign-in are not challenged; a federated code carries `idp`
+  sign-in (`signInMethod: emailOtp`, MFA is not available with it in External ID: the flow's `mfa` setting is
+  ignored for those apps, also for SSO) and a federated sign-in are not challenged; a federated code carries `idp`
   and no `amr`.
 - **Claims:** the code keeps `auth_time` (the sign-in time, emitted with `max_age`), `idp` and `amr` together,
   so an MFA sign-in with `max_age` gets both `auth_time` and `amr: ["pwd", "mfa"]`.

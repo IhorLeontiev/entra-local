@@ -16,13 +16,15 @@ import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
 import { correlationId } from './token.js';
-import { AMR_MFA_ONLY, AMR_PASSWORD_MFA, mfaPolicyFor } from './mfa.js';
+import { AMR_MFA_ONLY, AMR_OTP, AMR_PASSWORD, AMR_PASSWORD_MFA, mfaPolicyFor } from './mfa.js';
 import {
+  createMfaCodeLedger,
   runHostedMfaStep,
   startHostedMfa,
   type HostedMfaBase,
   type HostedMfaDeps,
   type HostedMfaOutcome,
+  type MfaCodeLedger,
   type MfaState,
 } from './mfaHosted.js';
 import { MFA_FIELDS } from './mfaPage.js';
@@ -388,6 +390,8 @@ interface AuthorizeContext {
   otpSigner: SignedStateSigner<EmailOtpState>;
   /** Signer for the hosted MFA challenge's state (`__el_mfa`). */
   mfaSigner: SignedStateSigner<MfaState>;
+  /** The one code each live hosted MFA challenge accepts. */
+  mfaCodes: MfaCodeLedger;
   issuer: string;
 }
 
@@ -413,7 +417,7 @@ function issueCodeAndRedirect(
     authTime,
     authTimeClaim: v.maxAge !== undefined,
     idp: idp ?? null,
-    ...(amr ? { amr } : {}),
+    ...(amr?.includes('mfa') ? { amr } : {}),
   });
   const params = { code, ...(v.state !== undefined ? { state: v.state } : {}) };
 
@@ -450,7 +454,7 @@ function redirectError(
 function resolveSession(
   request: FastifyRequest,
   store: Store,
-): { user: User; authTime: number } | undefined {
+): { user: User; authTime: number; amr: string[] } | undefined {
   const sid = request.cookies[SESSION_COOKIE];
   if (!sid) return undefined;
   const now = Math.floor(Date.now() / 1000);
@@ -458,7 +462,7 @@ function resolveSession(
   if (!session || session.expiresAt <= now) return undefined;
   const user = store.users.getById(session.userId);
   if (!user || !user.accountEnabled) return undefined;
-  return { user, authTime: session.createdAt };
+  return { user, authTime: session.createdAt, amr: session.amr };
 }
 
 /** Whether `hint` (a `login_hint`) names `user`: UPN, mail or a sign-in identity, any case. */
@@ -604,9 +608,29 @@ async function handleInitialAuthorize(
       ? found
       : undefined;
 
+  // An app that requires MFA accepts an SSO session only when it already carries `mfa`
+  // (Conditional Access "require multifactor authentication"); otherwise a challenge is needed.
+  // (MFA does not apply to the e-mail one-time passcode sign-in method, as in External ID.)
+  const mfaPolicy = usesEmailOtp(ctx.config, v.app.appId)
+    ? undefined
+    : mfaPolicyFor(ctx.config, v.app.appId);
+  const sessionNeedsMfa =
+    session !== undefined && mfaPolicy !== undefined && !session.amr.includes('mfa');
+
   if (prompt === 'none') {
-    if (session) {
-      issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime);
+    if (session && sessionNeedsMfa) {
+      redirectError(reply, {
+        kind: 'redirectError',
+        redirectUri: v.redirectUri,
+        responseMode: v.responseMode,
+        error: 'interaction_required',
+        description:
+          `AADSTS50076: Due to a configuration change made by your administrator, or because you ` +
+          `moved to a new location, you must use multi-factor authentication to access '${v.app.appId}'.`,
+        ...(v.state !== undefined ? { state: v.state } : {}),
+      });
+    } else if (session) {
+      issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime, undefined, session.amr);
     } else {
       redirectError(reply, {
         kind: 'redirectError',
@@ -633,7 +657,18 @@ async function handleInitialAuthorize(
 
   const forceInteractive = prompt === 'select_account' || prompt === 'login';
   if (session && !forceInteractive) {
-    issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime);
+    if (sessionNeedsMfa && mfaPolicy) {
+      const outcome = await startHostedMfa(
+        hostedMfaDeps(request, ctx),
+        hostedMfaBase(request, ctx, tenant, v, ctx.signer.sign(validatedToState(v))),
+        session.user,
+        mfaPolicy,
+        [...new Set([...session.amr, 'mfa'])],
+      );
+      finishMfa(request, reply, ctx, v, outcome);
+      return;
+    }
+    issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime, undefined, session.amr);
     return;
   }
 
@@ -725,7 +760,9 @@ async function handleSignInSubmit(
       '',
     );
     if (outcome.kind === 'html') sendHtml(reply, outcome.status, outcome.html);
-    else if (outcome.kind === 'signedIn') completeSignIn(request, reply, ctx, v, outcome.user);
+    else if (outcome.kind === 'signedIn') {
+      completeSignIn(request, reply, ctx, v, outcome.user, undefined, AMR_OTP);
+    }
     return;
   }
   if (flow !== undefined) {
@@ -788,7 +825,15 @@ async function handleSignInSubmit(
     return;
   }
 
-  completeSignIn(request, reply, ctx, v, user);
+  completeSignIn(
+    request,
+    reply,
+    ctx,
+    v,
+    user,
+    undefined,
+    ctx.config.requirePassword ? AMR_PASSWORD : undefined,
+  );
 }
 
 function hostedMfaDeps(request: FastifyRequest, ctx: AuthorizeContext): HostedMfaDeps {
@@ -796,6 +841,7 @@ function hostedMfaDeps(request: FastifyRequest, ctx: AuthorizeContext): HostedMf
     store: ctx.store,
     config: ctx.config,
     signer: ctx.mfaSigner,
+    codes: ctx.mfaCodes,
     now: Date.now,
     deliver: request.server.codeDelivery.deliverCode,
   };
@@ -855,6 +901,7 @@ function completeSignIn(
   const session = ctx.store.sessions.create({
     userId: user.id,
     expiresAt: now + SESSION_LIFETIME_SECONDS,
+    ...(amr ? { amr } : {}),
   });
   void reply.setCookie(SESSION_COOKIE, session.id, {
     httpOnly: true,
@@ -949,6 +996,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     ssSigner: createSignedStateSigner<SelfServiceState>(),
     otpSigner: createSignedStateSigner<EmailOtpState>(),
     mfaSigner: createSignedStateSigner<MfaState>(),
+    mfaCodes: createMfaCodeLedger(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import type { User } from '../store/types.js';
@@ -5,7 +6,7 @@ import type { SignedStateSigner } from './authState.js';
 import type { CodeDelivery } from './codeDelivery.js';
 import { enrolledMfaMethods, hashMfaCode, mfaCodeMatches, type MfaPolicy } from './mfa.js';
 import { MFA_FIELDS, renderMfaChallenge } from './mfaPage.js';
-import { CODE_TTL_MS, generateCode } from './selfService.js';
+import { CODE_TTL_MS, generateCode, STATE_TTL_MS } from './selfService.js';
 import { renderErrorPage } from './signinPage.js';
 
 /**
@@ -17,6 +18,10 @@ import { renderErrorPage } from './signinPage.js';
 
 export interface MfaState {
   userId: string;
+  /** Identifies one challenge flow: a resend keeps it, the {@link MfaCodeLedger} tracks its code. */
+  fid: string;
+  /** Epoch ms after which the whole state is rejected (verify, resend and the expired-code path). */
+  exp: number;
   codeHash: string;
   /** Epoch ms after which the code is rejected. */
   codeExp: number;
@@ -24,10 +29,43 @@ export interface MfaState {
   amr: string[];
 }
 
+/**
+ * The one code each live challenge flow accepts: a resend replaces it and a verified code is
+ * consumed, so neither an older code nor a replayed state + code works. In memory (lost on restart,
+ * which only makes an in-flight challenge restart), fail-closed: a flow without a record accepts nothing.
+ */
+export interface MfaCodeLedger {
+  remember(fid: string, codeHash: string, exp: number): void;
+  accepts(fid: string, codeHash: string): boolean;
+  consume(fid: string): void;
+}
+
+export function createMfaCodeLedger(now: () => number = Date.now): MfaCodeLedger {
+  const records = new Map<string, { codeHash: string; exp: number }>();
+  return {
+    remember(fid, codeHash, exp) {
+      records.delete(fid);
+      records.set(fid, { codeHash, exp });
+      for (const [id, r] of records) {
+        if (r.exp >= now()) break;
+        records.delete(id);
+      }
+    },
+    accepts(fid, codeHash) {
+      const r = records.get(fid);
+      return r !== undefined && now() <= r.exp && r.codeHash === codeHash;
+    },
+    consume(fid) {
+      records.delete(fid);
+    },
+  };
+}
+
 export interface HostedMfaDeps {
   store: Store;
   config: Config;
   signer: SignedStateSigner<MfaState>;
+  codes: MfaCodeLedger;
   now: () => number;
   deliver: CodeDelivery['deliverCode'];
 }
@@ -72,6 +110,7 @@ async function challenge(
   user: User,
   policy: MfaPolicy,
   amr: string[],
+  flow: { fid: string; exp: number },
   error: string | null,
 ): Promise<HostedMfaOutcome> {
   const method = enrolledMfaMethods(deps.store, user, policy)[0];
@@ -85,6 +124,8 @@ async function challenge(
   const code = generateCode();
   const state: MfaState = {
     userId: user.id,
+    fid: flow.fid,
+    exp: flow.exp,
     codeHash: hashMfaCode(user.id, code),
     codeExp: deps.now() + CODE_TTL_MS,
     amr,
@@ -103,6 +144,7 @@ async function challenge(
   if (!delivery.delivered) {
     return errorPage(base, 'We could not send the verification code. Please try again.');
   }
+  deps.codes.remember(state.fid, state.codeHash, flow.exp);
   return {
     kind: 'html',
     status: 200,
@@ -124,7 +166,15 @@ export function startHostedMfa(
   policy: MfaPolicy,
   amr: string[],
 ): Promise<HostedMfaOutcome> {
-  return challenge(deps, base, user, policy, amr, null);
+  return challenge(
+    deps,
+    base,
+    user,
+    policy,
+    amr,
+    { fid: randomUUID(), exp: deps.now() + STATE_TTL_MS },
+    null,
+  );
 }
 
 /** Handle a POST of the challenge page: verify the code or resend it. */
@@ -138,9 +188,13 @@ export async function runHostedMfaStep(
   const state = typeof signed === 'string' ? deps.signer.verify(signed) : undefined;
   const user = state ? deps.store.users.getById(state.userId) : undefined;
   if (!state || !user || !user.accountEnabled) return errorPage(base, UNVERIFIED);
+  if (typeof state.exp !== 'number' || deps.now() > state.exp) {
+    return errorPage(base, 'This session has expired. Please restart sign-in.');
+  }
+  const flow = { fid: state.fid, exp: state.exp };
 
   if (body[MFA_FIELDS.step] === 'resend') {
-    return challenge(deps, base, user, policy, state.amr, null);
+    return challenge(deps, base, user, policy, state.amr, flow, null);
   }
   const rawCode = body[MFA_FIELDS.code];
   const submitted = typeof rawCode === 'string' ? rawCode : '';
@@ -151,10 +205,14 @@ export async function runHostedMfaStep(
       user,
       policy,
       state.amr,
+      flow,
       'That code has expired. We sent a new one.',
     );
   }
-  if (!mfaCodeMatches(user.id, state.codeHash, submitted)) {
+  if (
+    !mfaCodeMatches(user.id, state.codeHash, submitted) ||
+    !deps.codes.accepts(state.fid, state.codeHash)
+  ) {
     const method = enrolledMfaMethods(deps.store, user, policy)[0];
     return {
       kind: 'html',
@@ -167,5 +225,6 @@ export async function runHostedMfaStep(
       }),
     };
   }
+  deps.codes.consume(state.fid);
   return { kind: 'verified', user, amr: state.amr };
 }

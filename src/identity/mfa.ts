@@ -23,6 +23,10 @@ export interface MfaPolicy {
 
 /** `amr` values of a password sign-in that completed MFA. */
 export const AMR_PASSWORD_MFA: readonly string[] = ['pwd', 'mfa'];
+/** `amr` of an SSO session established with a password only (not satisfying MFA). */
+export const AMR_PASSWORD: readonly string[] = ['pwd'];
+/** `amr` of an SSO session established by the e-mail one-time passcode sign-in. */
+export const AMR_OTP: readonly string[] = ['otp'];
 /** `amr` values of a sign-in with no password step (account picker) that completed MFA. */
 export const AMR_MFA_ONLY: readonly string[] = ['mfa'];
 
