@@ -140,11 +140,14 @@ In Entra the claims are emitted only when the application's claims mapping polic
 them with `JwtClaimType`). Entra Local has no such mapping: every returned claim is added, unless it is
 protected. This is a known difference; use the claim names you want to see in the token.
 
-These claims are **never overwritten**; a returned claim with one of these names (compared case-insensitively)
-is dropped and a warning is logged:
-
-`iss`, `aud`, `sub`, `oid`, `tid`, `exp`, `iat`, `nbf`, `ver`, `azp`, `azpacr`, `appid`, `scp`, `roles`,
-`nonce`, `auth_time`, `uti`, `rh`, `sid`, `aio`, `idtyp`.
+These claims are **never overwritten**: a returned claim in Entra's JWT restricted claim set (compared
+case-insensitively) is dropped and a warning is logged. The set is the one in Microsoft Learn,
+[Claims customization: JWT restricted claim set](https://learn.microsoft.com/en-us/entra/identity-platform/reference-claims-customization#json-web-token-jwt-restricted-claim-set),
+for example `iss`, `aud`, `sub`, `oid`, `tid`, `exp`, `iat`, `nbf`, `ver`, `azp`, `appid`, `scp`, `roles`,
+`wids`, `groups`, `email`, `preferred_username`, `upn`, `unique_name`, `nonce`, `auth_time`, `uti`, `rh`,
+`sid`, `aio`, `idtyp`, `amr`, `acr`, `idp`, `ipaddr`, `puid`, `tenant_*`, and any name starting with `xms_`
+or `extn.`. See `PROTECTED_CLAIMS` in `src/identity/tokenIssuanceCallout.ts` for the full list. Profile
+claims such as `name`, `given_name` and `family_name` are not restricted.
 
 Claims from the app's optional-claims configuration are added first; a returned claim with the same name
 replaces the optional claim.

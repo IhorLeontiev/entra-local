@@ -198,6 +198,48 @@ describe('applyProvidedClaims', () => {
   });
 });
 
+describe('applyProvidedClaims restricted claim set', () => {
+  it('drops groups, email, preferred_username, wids and xms_* (case-insensitive)', () => {
+    const target: Record<string, unknown> = { email: 'real@x.dev', groups: ['g1'] };
+    const dropped = applyProvidedClaims(target, {
+      groups: ['evil'],
+      Email: 'evil@x.dev',
+      preferred_username: 'evil',
+      wids: ['evil'],
+      xms_foo: 'x',
+      XMS_Bar: 'x',
+      tenant_id: 'x',
+      name: 'Allowed',
+      given_name: 'Allowed',
+      family_name: 'Allowed',
+    });
+    expect(dropped.sort()).toEqual(
+      ['Email', 'XMS_Bar', 'groups', 'preferred_username', 'tenant_id', 'wids', 'xms_foo'].sort(),
+    );
+    expect(target).toEqual({
+      email: 'real@x.dev',
+      groups: ['g1'],
+      name: 'Allowed',
+      given_name: 'Allowed',
+      family_name: 'Allowed',
+    });
+  });
+
+  it('lets a callout claim replace an extension_* optional claim of the same name, keeps others', () => {
+    const ext = 'extension_dddddddd111100000000000000000001_Company';
+    const other = 'extension_dddddddd111100000000000000000001_Points';
+    const target: Record<string, unknown> = { [ext]: 'Acme', [other]: 7 };
+    const dropped = applyProvidedClaims(target, { [ext]: 'FromReceiver', extra: 'ok' });
+    expect(dropped).toEqual([]);
+    expect(target).toEqual({ [ext]: 'FromReceiver', [other]: 7, extra: 'ok' });
+  });
+
+  it('does not treat extension_* as restricted (only xms_ is a prefix)', () => {
+    expect(PROTECTED_CLAIMS).not.toContain('name');
+    expect(PROTECTED_CLAIMS).toContain('groups');
+  });
+});
+
 describe('createTokenIssuanceCallout', () => {
   let ts: TestStore;
   beforeEach(() => {
