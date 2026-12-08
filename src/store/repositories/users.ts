@@ -132,6 +132,14 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
   const insertIdentity = db.prepare(
     'INSERT INTO user_identities (user_id, sign_in_type, issuer, issuer_assigned_id) VALUES (?, ?, ?, ?)',
   );
+  // Grants issued to a user. authorization_codes/refresh_tokens reference users(id) without
+  // ON DELETE CASCADE (so the user row cannot be deleted while they exist); device_codes.user_id
+  // has no FK but would otherwise leave an approved code bound to a missing user.
+  const deleteGrantStmts = [
+    'DELETE FROM authorization_codes WHERE user_id = ?',
+    'DELETE FROM refresh_tokens WHERE user_id = ?',
+    'DELETE FROM device_codes WHERE user_id = ?',
+  ].map((sql) => db.prepare(sql));
 
   const repo: UsersRepository = {
     getById(id) {
@@ -258,7 +266,10 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
       return repo.getById(id);
     },
     delete(id) {
-      return Number(deleteStmt.run(id).changes) > 0;
+      return transaction(db, () => {
+        for (const stmt of deleteGrantStmts) stmt.run(id);
+        return Number(deleteStmt.run(id).changes) > 0;
+      });
     },
     verifyPassword(id, plaintext) {
       const row = selectHash.get(id) as Row | undefined;
