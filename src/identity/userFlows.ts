@@ -1,9 +1,9 @@
-import { isValueOfType, parseExtensionWireName } from '../config/customAttributes.js';
 import {
-  resolveTenantDomain,
-  type ResolvedDirectory,
-  type ResolvedUserFlow,
-} from '../config/directoryFile.js';
+  extensionWireName,
+  isValueOfType,
+  parseExtensionWireName,
+} from '../config/customAttributes.js';
+import { resolveTenantDomain, type ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import { transaction } from '../store/db.js';
@@ -46,20 +46,13 @@ export function signUpFlowFor(config: Pick<Config, 'directory'>, appId: string):
   return flowForApp(config, appId) ?? DEFAULT_USER_FLOW;
 }
 
-/** Prefix of every custom attribute wire name: `extension_<extensionAppId without dashes>_`. */
-function extensionPrefix(directory: ResolvedDirectory | undefined): string | undefined {
-  return directory?.extensionAppId
-    ? `extension_${directory.extensionAppId.replaceAll('-', '').toLowerCase()}_`
-    : undefined;
-}
-
 /**
  * Wire name of the custom attribute `name`: `extension_<extensionAppIdWithoutDashes>_<Name>`.
  * `undefined` when the directory declares no `extensionAppId`.
  */
 export function extensionName(config: Pick<Config, 'directory'>, name: string): string | undefined {
-  const prefix = extensionPrefix(config.directory);
-  return prefix === undefined ? undefined : `${prefix}${name}`;
+  const extensionAppId = config.directory?.extensionAppId;
+  return extensionAppId ? extensionWireName(extensionAppId, name) : undefined;
 }
 
 /**
