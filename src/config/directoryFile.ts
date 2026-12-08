@@ -578,7 +578,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
 
     for (const kind of ['idToken', 'accessToken'] as const) {
       a.optionalClaims[kind].forEach((c, j) => {
-        if (!isSupportedOptionalClaim(kind, c.name)) {
+        if (!isSupportedOptionalClaim(kind, c.name, { extensionAppId, customAttributes })) {
           warnings.push(
             `${base}.optionalClaims.${kind}[${j}]: '${c.name}' is not supported by Entra Local ` +
               `(it is stored but never emitted)`,

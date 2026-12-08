@@ -58,6 +58,17 @@ Claim value sources:
 
 Claims are only emitted when a value is available (no empty claims).
 
+**Extension (custom) attributes.** When the directory file declares `extensionAppId` and `customAttributes`
+(see [directory-file.md](directory-file.md#external-id-directory-model)), the claim
+`extension_<extensionAppIdWithoutDashes>_<AttributeName>` is supported in both the ID and the access token
+collection. List it in the app's `optionalClaims` as in Entra (for example
+`{ "name": "extension_dddddddd111100000000000000000001_Company" }`); the value comes from the user's
+`customAttributes` with its declared JSON type (`string`, `boolean` or an integer), and the claim is omitted when
+the user has no value. The attribute name matches case-insensitively and the claim is emitted under the declared
+spelling. A name for an undeclared attribute, or one with another app id, stays unsupported (preserved, not
+emitted). `GET /admin/api/token-configuration/supported-claims` appends the declared extension claim names, so the
+portal does not mark them `unsupported`.
+
 ---
 
 ## Group claims

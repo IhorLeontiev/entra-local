@@ -263,7 +263,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "A supported claim name, or extension_<extensionAppIdWithoutDashes>_<Attribute> for a declared custom attribute."
         },
         "essential": {
           "type": "boolean"

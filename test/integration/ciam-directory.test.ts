@@ -86,12 +86,17 @@ const form = (fields: Record<string, string>): string => new URLSearchParams(fie
 const s256 = (v: string): string => createHash('sha256').update(v, 'ascii').digest('base64url');
 
 /** Submit the password form for `username` / `password`; returns the POST response. */
-async function passwordSignIn(app: FastifyInstance, username: string, password: string) {
+async function passwordSignIn(
+  app: FastifyInstance,
+  username: string,
+  password: string,
+  scope = 'openid',
+) {
   const params = new URLSearchParams({
     client_id: SPA,
     response_type: 'code',
     redirect_uri: 'http://localhost:5173',
-    scope: 'openid',
+    scope,
     code_challenge: s256('v'),
     code_challenge_method: 'S256',
   });
@@ -386,5 +391,81 @@ describe('directory file: requestedAccessTokenVersion', () => {
     delete dir.apps[0].requestedAccessTokenVersion;
     app = await boot(dbPath, dir);
     expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBeNull();
+  });
+});
+
+describe('extension attributes as optional claims', () => {
+  const API = 'cccccccc-1111-0000-0000-000000000001';
+  const EXT_TERMS = 'extension_dddddddd111100000000000000000001_AcceptedTerms';
+  const claimsOf = (jwt: string): Doc =>
+    JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString('utf8')) as Doc;
+
+  async function tokens(app: FastifyInstance, username: string) {
+    const scope = 'openid api://example-api/access_as_user';
+    const signIn = await passwordSignIn(app, username, 'Password1!', scope);
+    const code = new URL(signIn.headers.location as string).searchParams.get('code')!;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/${T}/oauth2/v2.0/token`,
+      headers: FORM_HEADERS,
+      payload: form({
+        grant_type: 'authorization_code',
+        client_id: SPA,
+        code,
+        redirect_uri: 'http://localhost:5173',
+        code_verifier: 'v',
+      }),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { id_token: string; access_token: string };
+    return { id: claimsOf(body.id_token), access: claimsOf(body.access_token) };
+  }
+
+  const configured = (): Doc => {
+    const doc = example();
+    const claims = [EXT_COMPANY, EXT_POINTS, EXT_TERMS.toLowerCase()];
+    const list = claims.map((name) => ({ name }));
+    doc.apps.find((a: Doc) => a.appId === SPA).optionalClaims = {
+      idToken: [...list],
+      accessToken: [],
+    };
+    doc.apps.find((a: Doc) => a.appId === API).optionalClaims = {
+      idToken: [],
+      accessToken: [...list],
+    };
+    return doc;
+  };
+
+  it('emits typed values in ID and access tokens, under the declared spelling', async () => {
+    const app = await boot(newDbPath(), configured(), { requirePassword: true });
+    const { id, access } = await tokens(app, 'ada');
+    for (const claims of [id, access]) {
+      expect(claims[EXT_COMPANY]).toBe('Analytical Engines');
+      expect(claims[EXT_POINTS]).toBe(42);
+      expect(claims[EXT_TERMS]).toBe(true);
+    }
+  });
+
+  it('omits a claim the user has no value for', async () => {
+    const app = await boot(newDbPath(), configured(), { requirePassword: true });
+    const { id, access } = await tokens(app, 'grace@example.dev');
+    for (const claims of [id, access]) {
+      expect(claims).not.toHaveProperty(EXT_COMPANY);
+      expect(claims).not.toHaveProperty(EXT_POINTS);
+    }
+  });
+
+  it('does not warn for declared attributes but still flags foreign and undeclared names', () => {
+    const doc = configured();
+    doc.apps
+      .find((a: Doc) => a.appId === SPA)
+      .optionalClaims.idToken.push(
+        { name: 'extension_dddddddd111100000000000000000001_Nope' },
+        { name: 'extension_eeeeeeee111100000000000000000001_Company' },
+      );
+    const warnings = parseDirectory(doc, 'test-directory.json').warnings;
+    expect(warnings).toHaveLength(2);
+    expect(warnings.some((w) => w.includes('_Nope'))).toBe(true);
+    expect(warnings.some((w) => w.includes('eeeeeeee'))).toBe(true);
   });
 });

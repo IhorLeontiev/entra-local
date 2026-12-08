@@ -95,6 +95,7 @@ The External ID (CIAM) fields below are optional and additive; `version` stays `
   consumer needs only one copy. If both are set and differ, start-up fails.
 - `redirectUris[].uri` may use custom schemes (`myapp://auth`). Redirect URIs match exactly.
 - `scopes` require the app to have an `appIdUri`.
+- `optionalClaims` entries may name an extension attribute, `extension_<extensionAppIdWithoutDashes>_<Attribute>`, declared at the top level; the claim is then emitted from the user's `customAttributes` (see [token-configuration.md](token-configuration.md#supported-optional-claims)). Other names the emulator does not support produce a warning and are never emitted.
 - `requestedAccessTokenVersion` is `1`, `2` or `null` (default: not set). It picks the `aud` of client-credentials access tokens issued for the app: `2` the appId GUID, `1` the requested identifier; unset follows the default of the emulator (requested identifier, or `2` in an External ID directory). See [token-configuration.md](token-configuration.md#access-token-version-and-aud). The token `ver` claim stays `2.0`.
 - `secrets[].id`, `scopes[].id` and `appRoles[].id` are optional. When omitted they are derived
   deterministically: the first 16 bytes of SHA-256 of `<appId>:scope:<value>`, `<appId>:role:<value>` or
