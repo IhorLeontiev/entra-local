@@ -55,6 +55,7 @@ export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHa
     config: app.config,
     tokenService: app.tokenService,
     codeDelivery: app.codeDelivery,
+    attributeCollection: app.attributeCollection,
     tokens: createContinuationTokens({ now }),
     latestCodes: createLatestCodes({ now }),
     now,

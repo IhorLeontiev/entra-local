@@ -106,6 +106,13 @@ it issues a delegated token (authorization code, device code, native authenticat
 receiver returns to the ID token and the access token. The token the receiver gets is validated like the one
 above. See [Token issuance callout](token-issuance-callout.md).
 
+### Attribute collection (OnAttributeCollectionStart and OnAttributeCollectionSubmit)
+
+With `ATTRIBUTE_COLLECTION_START_URL` and/or `ATTRIBUTE_COLLECTION_SUBMIT_URL` (plus
+`ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE`) set, the sign-up calls a receiver before the attribute page renders
+(prefill values, block) and after the attributes are submitted (modify values, validation errors, block), on
+the hosted pages and in native authentication. See [Attribute collection callout](attribute-collection-callout.md).
+
 ## 7. Mobile on a LAN
 
 A phone cannot reach `localhost` on the development machine.

@@ -224,6 +224,8 @@ export function attributesRequired(
 export function attributeValidationFailed(
   names: readonly string[],
   continuationToken?: string,
+  /** Per-attribute texts (OnAttributeCollectionSubmit `attributeErrors`), by name. */
+  messages: Readonly<Record<string, string>> = {},
 ): NativeErrorPreset {
   return {
     error: 'invalid_grant',
@@ -232,9 +234,17 @@ export function attributeValidationFailed(
     description: 'AADSTS55107: User attribute validation failed.',
     extra: {
       ...(continuationToken !== undefined ? { continuation_token: continuationToken } : {}),
-      invalid_attributes: names.map((name) => ({ name })),
+      invalid_attributes: names.map((name) =>
+        messages[name] !== undefined ? { name, message: messages[name] } : { name },
+      ),
     },
   };
+}
+
+// provisional: replace from golden fixtures (error, code and text of a sign-up blocked by a
+// showBlockPage action of an attribute collection callout; native authentication has no page)
+export function signUpBlocked(message: string): NativeErrorPreset {
+  return { error: 'access_denied', description: message };
 }
 
 // provisional: replace from golden fixtures (error code and text)

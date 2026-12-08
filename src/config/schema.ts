@@ -104,6 +104,12 @@ export const RawConfigSchema = z
     tokenIssuanceCalloutTimeoutMs: zInt(200, 2000),
     tokenIssuanceCalloutMaxRetries: zInt(0, 1),
     tokenIssuanceCalloutAppIds: z.preprocess(splitList, z.array(z.string().min(1))),
+    attributeCollectionStartUrl: zCalloutUrl,
+    attributeCollectionSubmitUrl: zCalloutUrl,
+    attributeCollectionCalloutResource: z.string().min(1).optional(),
+    attributeCollectionCalloutTimeoutMs: zInt(200, 2000),
+    attributeCollectionCalloutMaxRetries: zInt(0, 1),
+    attributeCollectionCalloutAppIds: z.preprocess(splitList, z.array(z.string().min(1))),
     tokenLifetimeAuthCode: zInt(1),
     tokenLifetimeId: zInt(1),
     tokenLifetimeAccess: zInt(1),
@@ -129,6 +135,18 @@ export const RawConfigSchema = z
           message: `required when ${urlEnv} is set (app id or app id URI of the receiver)`,
         });
       }
+    }
+    if (
+      (v.attributeCollectionStartUrl !== undefined ||
+        v.attributeCollectionSubmitUrl !== undefined) &&
+      v.attributeCollectionCalloutResource === undefined
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['attributeCollectionCalloutResource'],
+        message:
+          'required when ATTRIBUTE_COLLECTION_START_URL or ATTRIBUTE_COLLECTION_SUBMIT_URL is set (app id or app id URI of the receiver)',
+      });
     }
     const hasCert = v.tlsCertPath !== undefined;
     const hasKey = v.tlsKeyPath !== undefined;
@@ -216,6 +234,16 @@ export interface Config {
     /** Client app ids the callout applies to (case-insensitive); empty means every app. */
     readonly appIds: readonly string[];
   };
+  /**
+   * OnAttributeCollectionStart / OnAttributeCollectionSubmit callouts of the sign-up; present iff
+   * `ATTRIBUTE_COLLECTION_START_URL` or `ATTRIBUTE_COLLECTION_SUBMIT_URL` is set.
+   */
+  readonly attributeCollectionCallout?: {
+    readonly start?: CalloutEndpoint;
+    readonly submit?: CalloutEndpoint;
+    /** Client app ids the callouts apply to (case-insensitive); empty means every app. */
+    readonly appIds: readonly string[];
+  };
   readonly tokenLifetimes: {
     readonly authCode: number;
     readonly idToken: number;
@@ -296,6 +324,35 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
             timeoutMs: raw.tokenIssuanceCalloutTimeoutMs,
             maxRetries: raw.tokenIssuanceCalloutMaxRetries,
             appIds: Object.freeze([...raw.tokenIssuanceCalloutAppIds]),
+          }),
+        }
+      : {}),
+    ...(raw.attributeCollectionCalloutResource !== undefined &&
+    (raw.attributeCollectionStartUrl !== undefined ||
+      raw.attributeCollectionSubmitUrl !== undefined)
+      ? {
+          attributeCollectionCallout: Object.freeze({
+            ...(raw.attributeCollectionStartUrl !== undefined
+              ? {
+                  start: Object.freeze({
+                    url: raw.attributeCollectionStartUrl,
+                    resource: raw.attributeCollectionCalloutResource,
+                    timeoutMs: raw.attributeCollectionCalloutTimeoutMs,
+                    maxRetries: raw.attributeCollectionCalloutMaxRetries,
+                  }),
+                }
+              : {}),
+            ...(raw.attributeCollectionSubmitUrl !== undefined
+              ? {
+                  submit: Object.freeze({
+                    url: raw.attributeCollectionSubmitUrl,
+                    resource: raw.attributeCollectionCalloutResource,
+                    timeoutMs: raw.attributeCollectionCalloutTimeoutMs,
+                    maxRetries: raw.attributeCollectionCalloutMaxRetries,
+                  }),
+                }
+              : {}),
+            appIds: Object.freeze([...raw.attributeCollectionCalloutAppIds]),
           }),
         }
       : {}),

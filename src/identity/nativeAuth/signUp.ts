@@ -7,9 +7,16 @@ import type { ResolvedUserFlow } from '../../config/directoryFile.js';
 import type { Config } from '../../config/schema.js';
 import { hashPassword } from '../../store/hashing.js';
 import type { CustomAttributeValue } from '../../store/types.js';
+import {
+  type AttributeCollectionContext,
+  type StartOutcome,
+  type SubmitOutcome,
+} from '../attributeCollectionCallout.js';
 import { field } from '../clientAuth.js';
+import { primaryLanguageTag } from '../codeDelivery.js';
 import { checkPasswordPolicy } from '../passwordPolicy.js';
 import { normalizeEmail } from '../selfService.js';
+import { correlationId } from '../token.js';
 import {
   UserAlreadyExistsError,
   UserFlowAttributesError,
@@ -39,15 +46,18 @@ import { hashNativeCode, inSteps, type SignUpState, type SignUpStep } from './co
 import {
   attributeValidationFailed,
   attributesRequired,
+  codeSendFailed,
   credentialRequired,
   invalidOob,
   invalidUsername,
   malformedAttributes,
   missingParam,
   passwordPolicyError,
+  signUpBlocked,
   unsupportedGrant,
   userAlreadyExists,
   wrongStep,
+  type NativeErrorPreset,
   type RequiredAttributeBody,
 } from './errors.js';
 
@@ -336,13 +346,13 @@ export async function handleSignUpContinue(
  * else create the account. The final step checks for an existing user first, so a replay answers
  * `user_already_exists` and never creates a second account.
  */
-function advance(
+async function advance(
   ctx: NativeAuthContext,
   request: FastifyRequest,
   reply: FastifyReply,
   flow: ResolvedUserFlow,
   state: SignUpState,
-): void {
+): Promise<void> {
   if (emailTaken(ctx.store, state.email)) return fail(request, reply, userAlreadyExists());
 
   if (ctx.config.requirePassword && !state.passwordHash) {
@@ -353,9 +363,15 @@ function advance(
     );
   }
 
-  const attributes = state.attributes ?? {};
+  let attributes = state.attributes ?? {};
   const { missing } = validateAttributes(flow, attributes);
   if (missing.length > 0) {
+    // OnAttributeCollectionStart: when the sign-up first asks for attributes. Prefill values have no
+    // native equivalent (the app renders its own form), so only a block or a failure matters.
+    if (state.step !== 'attributes_required') {
+      const started = await attributeCollectionStart(ctx, request, state, flow);
+      if (started !== undefined) return fail(request, reply, started);
+    }
     return fail(
       request,
       reply,
@@ -365,6 +381,11 @@ function advance(
       ),
     );
   }
+
+  // OnAttributeCollectionSubmit: every attribute is present; the receiver may change them.
+  const submitted = await attributeCollectionSubmit(ctx, request, state, flow, attributes);
+  if ('error' in submitted) return fail(request, reply, submitted.error);
+  attributes = submitted.attributes;
 
   try {
     const user = createUserFromFlow(ctx.store, ctx.config, flow, {
@@ -400,4 +421,83 @@ function advance(
     }
     throw err;
   }
+}
+
+// ---- OnAttributeCollectionStart / OnAttributeCollectionSubmit ------------------------------------
+
+function calloutContext(
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  state: SignUpState,
+  flow: ResolvedUserFlow,
+  values: AttributeCollectionContext['values'],
+): AttributeCollectionContext | undefined {
+  const callout = ctx.attributeCollection;
+  if (!callout || !callout.appliesTo(state.clientId)) return undefined;
+  const client = ctx.store.apps.getByAppId(state.clientId);
+  if (!client) return undefined;
+  return {
+    tenantId: ctx.config.tenantId,
+    config: ctx.config,
+    client,
+    email: state.email,
+    attributes: flow.attributes,
+    values,
+    clientIp: request.ip,
+    locale: primaryLanguageTag(request.headers['accept-language']),
+    correlationId: correlationId(request),
+  };
+}
+
+/** The error that ends the sign-up for a Start/Submit outcome that blocks or failed, else `undefined`. */
+function stopError(outcome: StartOutcome | SubmitOutcome): NativeErrorPreset | undefined {
+  if (outcome.kind === 'block') return signUpBlocked(outcome.message);
+  if (outcome.kind === 'failed') return codeSendFailed(outcome.errorCode);
+  return undefined;
+}
+
+async function attributeCollectionStart(
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  state: SignUpState,
+  flow: ResolvedUserFlow,
+): Promise<NativeErrorPreset | undefined> {
+  const callout = ctx.attributeCollection;
+  if (!callout?.hasStart) return undefined;
+  const context = calloutContext(ctx, request, state, flow, {});
+  if (!context) return undefined;
+  return stopError(await callout.start(context));
+}
+
+async function attributeCollectionSubmit(
+  ctx: NativeAuthContext,
+  request: FastifyRequest,
+  state: SignUpState,
+  flow: ResolvedUserFlow,
+  attributes: Record<string, CustomAttributeValue>,
+): Promise<{ attributes: Record<string, CustomAttributeValue> } | { error: NativeErrorPreset }> {
+  const callout = ctx.attributeCollection;
+  if (!callout?.hasSubmit) return { attributes };
+  const context = calloutContext(ctx, request, state, flow, attributes);
+  if (!context) return { attributes };
+  const outcome = await callout.submit(context);
+  const stop = stopError(outcome);
+  if (stop) return { error: stop };
+  if (outcome.kind === 'validationError') {
+    const names = Object.keys(outcome.attributeErrors);
+    const wire = (name: string): string => {
+      const attr = flow.attributes.find((a) => a.name === name);
+      return attr ? attributeWireName(ctx.config, attr) : name;
+    };
+    return {
+      error: attributeValidationFailed(
+        names.map(wire),
+        // The client resubmits the attributes with this token.
+        reissue(ctx, state, { step: 'attributes_required' }),
+        Object.fromEntries(names.map((n) => [wire(n), outcome.attributeErrors[n] ?? ''])),
+      ),
+    };
+  }
+  if (outcome.kind === 'modify') return { attributes: { ...attributes, ...outcome.values } };
+  return { attributes };
 }

@@ -567,6 +567,8 @@ export interface ProfileField {
   checked?: boolean;
   autocomplete?: string;
   placeholder?: string;
+  /** Error shown under the input (an OnAttributeCollectionSubmit validation error). */
+  error?: string;
 }
 
 export interface SignUpProfileOptions extends SelfServicePageOptions {
@@ -581,11 +583,14 @@ function renderProfileField(f: ProfileField, index: number): string {
   const id = `el-f-${index}`;
   const star = f.required ? ' <span class="req" aria-hidden="true">*</span>' : '';
   const req = f.required ? ' required' : '';
+  const fieldError = f.error
+    ? `<div class="err" role="alert" data-testid="el-field-error" data-field="${escapeHtml(f.inputName)}">${escapeHtml(f.error)}</div>`
+    : '';
   if (f.kind === 'checkbox') {
     return `<div class="checkrow">
     <input id="${id}" type="checkbox" name="${escapeHtml(f.inputName)}" value="true"${f.checked ? ' checked' : ''}${req} />
     <label for="${id}">${escapeHtml(f.label)}${star}</label>
-    </div>`;
+    </div>${fieldError}`;
   }
   const attrs = [
     f.kind === 'number' ? 'type="number" step="1"' : 'type="text"',
@@ -596,7 +601,7 @@ function renderProfileField(f: ProfileField, index: number): string {
     req.trim(),
   ].filter(Boolean);
   return `<label for="${id}">${escapeHtml(f.label)}${star}</label>
-    <input id="${id}" ${attrs.join(' ')} value="${escapeHtml(f.value)}" />`;
+    <input id="${id}" ${attrs.join(' ')} value="${escapeHtml(f.value)}" />${fieldError}`;
 }
 
 /** Sign-up final step: profile (and password in password mode) for the verified e-mail. */

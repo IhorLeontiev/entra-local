@@ -9,6 +9,10 @@ import { registerGraphRoutes, registerHealth } from './http/plugins.js';
 import { registerSpaFallback } from './http/spaFallback.js';
 import { registerAdminApi } from './admin/plugin.js';
 import { createCodeDelivery, type CodeSender } from './identity/codeDelivery.js';
+import {
+  announceAttributeCollectionCallout,
+  createAttributeCollectionCallout,
+} from './identity/attributeCollectionCallout.js';
 import { announceOtpCallout, createOtpCalloutSender } from './identity/otpCallout.js';
 import { registerDiscoveryRoute } from './identity/discovery.js';
 import { registerOAuthRoutes } from './identity/oauth.js';
@@ -119,6 +123,22 @@ export async function buildApp(
             })
           : undefined),
     }),
+  );
+
+  const attributeCollection = config.attributeCollectionCallout;
+  if (attributeCollection) {
+    announceAttributeCollectionCallout(attributeCollection, app.store, calloutLog);
+  }
+  app.decorate(
+    'attributeCollection',
+    attributeCollection
+      ? createAttributeCollectionCallout({
+          config,
+          store: app.store,
+          mintToken: (audience) => app.tokenService.mintCustomExtensionToken({ audience }),
+          log: calloutLog,
+        })
+      : undefined,
   );
 
   registerHealth(app);

@@ -27,6 +27,8 @@ export const DEFAULTS = {
   otpSendCalloutMaxRetries: 1,
   tokenIssuanceCalloutTimeoutMs: 2000,
   tokenIssuanceCalloutMaxRetries: 1,
+  attributeCollectionCalloutTimeoutMs: 2000,
+  attributeCollectionCalloutMaxRetries: 1,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,
