@@ -397,6 +397,19 @@ export function resolveTenantDomain(
   return directory?.tenant.domain ?? `${tenantId}.onmicrosoft.com`;
 }
 
+/**
+ * The tenant's initial verified domain: `<label>.onmicrosoft.com`, where `<label>` is the first
+ * label of `tenant.domain` (what the tenant router also accepts); `<tenantId>.onmicrosoft.com`
+ * without a directory domain.
+ */
+export function initialTenantDomain(
+  directory: Pick<ResolvedDirectory, 'tenant'> | undefined,
+  tenantId: string,
+): string {
+  const label = directory?.tenant.domain?.trim().toLowerCase().split('.')[0] ?? '';
+  return `${label !== '' ? label : tenantId}.onmicrosoft.com`;
+}
+
 // --- deterministic ids ---------------------------------------------------------------------------
 
 /**

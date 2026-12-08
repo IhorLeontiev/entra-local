@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
+import { initialTenantDomain } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import { TENANT_ALIASES } from './pathmap.js';
 
@@ -11,10 +12,7 @@ import { TENANT_ALIASES } from './pathmap.js';
 export function tenantDomainAliases(config: Pick<Config, 'directory'>): string[] {
   const domain = config.directory?.tenant.domain?.trim().toLowerCase();
   if (!domain) return [];
-  const aliases = [domain];
-  const label = domain.split('.')[0] ?? '';
-  if (label !== '') aliases.push(`${label}.onmicrosoft.com`);
-  return [...new Set(aliases)];
+  return [...new Set([domain, initialTenantDomain(config.directory, '')])];
 }
 
 /** Build the allowlist of accepted `{tenant}` segment values for the configured tenant. */

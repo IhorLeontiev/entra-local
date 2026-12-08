@@ -389,11 +389,39 @@ describe('organization', () => {
     const [org] = json(res).value;
     expect(org).toMatchObject({ id: T, displayName: 'Contoso Example', tenantType: 'CIAM' });
     expect(org.verifiedDomains).toEqual([
-      expect.objectContaining({ name: `${T}.onmicrosoft.com`, isInitial: true, isDefault: false }),
+      expect.objectContaining({
+        name: 'contoso.onmicrosoft.com',
+        isInitial: true,
+        isDefault: false,
+      }),
       expect.objectContaining({ name: DOMAIN, isDefault: true, isInitial: false }),
     ]);
     expect(json(await get(`/organization/${T}`)).id).toBe(T);
     expect((await get(`/organization/${NO_SUCH}`)).statusCode).toBe(404);
+  });
+
+  it('uses <tenantId>.onmicrosoft.com as the only domain without a tenant domain', async () => {
+    const d = doc();
+    (d.tenant as Record<string, unknown>).domain = undefined;
+    await boot({}, d);
+    const [org] = json(await get('/organization')).value;
+    expect(org.verifiedDomains).toEqual([
+      expect.objectContaining({ name: `${T}.onmicrosoft.com`, isInitial: true, isDefault: true }),
+    ]);
+  });
+
+  it('reports the onmicrosoft.com tenant domain once, as initial and default', async () => {
+    const d = doc();
+    (d.tenant as Record<string, unknown>).domain = 'contoso.onmicrosoft.com';
+    await boot({}, d);
+    const [org] = json(await get('/organization')).value;
+    expect(org.verifiedDomains).toEqual([
+      expect.objectContaining({
+        name: 'contoso.onmicrosoft.com',
+        isInitial: true,
+        isDefault: true,
+      }),
+    ]);
   });
 
   it('is AAD without user flows and an External ID issuer', async () => {

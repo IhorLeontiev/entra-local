@@ -23,7 +23,8 @@ this.
 | `max_age=<seconds>` | A session older than this is not reused (same outcomes as above). A malformed value is `invalid_request`. The ID token then carries `auth_time`. |
 | `response_mode` | `query`, `fragment`, `form_post`; anything else is `invalid_request`. |
 | `state`, `nonce` | Echoed on every response / put in the ID token. |
-| `domain_hint`, `ui_locales` | Accepted and ignored. |
+| `domain_hint` | A hint equal to the `idp` value or id of a simulated federated identity provider offered to the app skips the picker and goes to that provider (see [federation](federation.md)); any other value is ignored. |
+| `ui_locales` | Accepted and ignored. |
 
 `auth_time` is the interactive sign-in time (the session's creation), also on silent re-use. Without
 `max_age` the claim appears only if configured as an optional claim (as before).

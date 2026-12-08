@@ -72,8 +72,10 @@ no flag, authenticate like `/users` and, unlike it, check the permission the Gra
   and `authenticationConfiguration.resourceId` (the callout's `resource`). The ids equal the
   `customAuthenticationExtensionId` the callout sends. The target URL is returned as configured.
 - **Organization.** `tenantType` is `CIAM` in an External ID directory (see
-  `isExternalIdDirectory`), else `AAD`; `verifiedDomains` lists `<tenantId>.onmicrosoft.com` (initial)
-  and the directory file's `tenant.domain` (default) when it differs.
+  `isExternalIdDirectory`), else `AAD`; `verifiedDomains` lists the initial domain and the directory file's
+  `tenant.domain` (default) when it differs. With a `tenant.domain` the initial domain is
+  `<first label>.onmicrosoft.com` (the alias the tenant router accepts, for example `contoso.onmicrosoft.com`
+  for `contoso.example`); without one it is `<tenantId>.onmicrosoft.com`.
 
 ## Enable it
 

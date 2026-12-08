@@ -1,4 +1,8 @@
-import { deterministicGuid, resolveTenantDomain } from '../../config/directoryFile.js';
+import {
+  deterministicGuid,
+  initialTenantDomain,
+  resolveTenantDomain,
+} from '../../config/directoryFile.js';
 import type { ResolvedIdentityProvider, ResolvedUserFlow } from '../../config/directoryFile.js';
 import type { Config } from '../../config/schema.js';
 import { graphMetadataContextUrl } from '../../http/pathmap.js';
@@ -435,7 +439,7 @@ export function toGraphOrganization(
 ): Json {
   const tenant = store.tenants.get(config.tenantId);
   const domain = resolveTenantDomain(config.directory, config.tenantId);
-  const initial = `${config.tenantId}.onmicrosoft.com`;
+  const initial = initialTenantDomain(config.directory, config.tenantId);
   const domainEntry = (name: string, isDefault: boolean, isInitial: boolean): Json => ({
     capabilities: 'Email, OfficeCommunicationsOnline',
     isDefault,
