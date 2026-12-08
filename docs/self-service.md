@@ -35,20 +35,41 @@ picker mode the created account has no password.
 1. **Entry.** Either your app sends `prompt=create` (MSAL: `loginRedirect({ scopes, prompt: 'create' })`)
    — which goes straight to sign-up and skips single sign-on — or the user selects **Create one** under
    "No account?" on the account picker or password form. A `login_hint` pre-fills the e-mail.
-2. **E-mail.** The address is checked against existing users' user principal name **and** `mail`,
-   case-insensitively. If it exists the page says "An account with this email address already exists." and
+2. **E-mail.** The address is checked against existing users' user principal name, `mail` **and** sign-in
+   identities, case-insensitively (the same check as native sign-up). If it exists the page says "An account with this email address already exists." and
    offers **Sign in instead**, which returns to sign-in with the matched account's stored user principal name as the
    hint (password sign-in matches the UPN exactly, so `Alice@Contoso.com` is hinted as stored).
 3. **Verify your email.** A random 6-digit code is generated. It is shown in the simulated e-mail panel
    (`data-testid="el-simulated-code"` on the code element, handy for browser tests) and logged. It expires
    after 10 minutes; **Resend code** issues a new one. A wrong code asks you to resend.
-4. **Profile.** Given name, surname and display name (default "given surname"), plus password and
-   confirmation in password mode (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match). The verified e-mail cannot be changed.
+4. **Profile.** What the page asks for depends on the app (see [User flows](#user-flows)): by default given
+   name, surname and display name (default "given surname"). In password mode it also asks for a password and
+   confirmation (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match). The
+   verified e-mail cannot be changed.
 5. **Done.** The user is created (random object id; user principal name and `mail` are the lower-cased
-   e-mail) and the original authorize request completes as a normal sign-in: SSO session, authorization
+   e-mail, plus an `emailAddress` sign-in identity with the tenant domain as issuer) and the original authorize request completes as a normal sign-in: SSO session, authorization
    code to your redirect URI, tokens from `/token`.
 
 The whole attempt must finish within 15 minutes.
+
+### User flows
+
+If the [directory file](directory-file.md) assigns the app (`client_id`) to a user flow, the profile step
+shows that flow's attributes and creates the user exactly as [native sign-up](native-auth.md#sign-up) does:
+
+| Attribute | Input |
+|---|---|
+| `givenName`, `surname`, `displayName` | text (the usual fields) |
+| custom `string` | text |
+| custom `boolean` | checkbox (a required consent must be checked) |
+| custom `int64` | number |
+
+Every attribute of the flow is required and marked with `*`. A missing or invalid value shows the page again
+with an error and the typed values; the custom attributes are stored on the user (read them with Graph
+`$select=extension_<appId>_<Name>`). Without a `displayName` attribute the display name is "given surname".
+
+An app in no flow keeps the plain form: given name and surname required, display name optional. It still gets
+the `emailAddress` identity.
 
 ### How it is protected
 
@@ -62,10 +83,8 @@ development tool).
 
 The device-code approval pages offer neither sign-up nor password reset.
 
-The hosted sign-up collects given name, surname and the password only. The same switches also gate the
-[native authentication](native-auth.md#sign-up) sign-up and reset (`SELF_SERVICE_SIGNUP`;
-`PASSWORD_RESET` with `REQUIRE_PASSWORD`), which collect the attributes of the app's user flow and create an
-e-mail identity.
+The same switches also gate the [native authentication](native-auth.md#sign-up) sign-up and reset
+(`SELF_SERVICE_SIGNUP`; `PASSWORD_RESET` with `REQUIRE_PASSWORD`), which share the user-flow behaviour above.
 
 Verification codes also go to the in-memory outbox: `GET /admin/api/outbox?to=<e-mail>` lists them
 (newest first, last 100, hosted flows record `surface: "hosted"` with `requestType` `signUp` or

@@ -1,7 +1,8 @@
 import { createHash, randomInt } from 'node:crypto';
+import type { ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
-import type { User } from '../store/types.js';
+import type { CustomAttributeValue, User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
 import type { CodeDelivery } from './codeDelivery.js';
 import {
@@ -19,8 +20,19 @@ import {
   renderVerifyCode,
   SIGNIN_FIELDS,
   SS_FIELDS,
+  type ProfileField,
   type SelfServicePageOptions,
 } from './signinPage.js';
+import {
+  createUserFromFlow,
+  DEFAULT_USER_FLOW,
+  emailTaken,
+  flowForApp,
+  InvalidEmailError,
+  UserAlreadyExistsError,
+  UserFlowAttributesError,
+  validateAttributes,
+} from './userFlows.js';
 
 /**
  * Self-service sign-up and password reset (specs `2026-12-05_30-self-service-signup`, `..._31-password-reset`):
@@ -148,6 +160,100 @@ export function defaultDisplayName(givenName: string, surname: string): string {
 }
 
 type Body = Record<string, unknown>;
+
+const BUILT_IN_LABELS: Record<string, { label: string; autocomplete: string }> = {
+  givenName: { label: 'Given name', autocomplete: 'given-name' },
+  surname: { label: 'Surname', autocomplete: 'family-name' },
+  displayName: { label: 'Display name', autocomplete: 'name' },
+};
+
+/** Form field name of a flow attribute: the legacy names for built-ins, `__el_attr_<Name>` else. */
+function attributeInputName(attr: { name: string; custom: boolean }): string {
+  if (attr.custom) return `${SS_FIELDS.attrPrefix}${attr.name}`;
+  if (attr.name === 'givenName') return SS_FIELDS.given;
+  if (attr.name === 'surname') return SS_FIELDS.surname;
+  return SS_FIELDS.displayName;
+}
+
+/** What the profile step collected, as typed (`raw`) and as flow attribute values. */
+interface ProfileInput {
+  /** Echo values by form field name. */
+  raw: Record<string, string>;
+  /** Typed attribute values keyed by attribute name. */
+  attributes: Record<string, CustomAttributeValue>;
+}
+
+/** Read the profile form for `flow`: strings trimmed, checkbox presence as boolean, integers parsed. */
+function readFlowProfile(flow: ResolvedUserFlow, body: Body): ProfileInput {
+  const raw: Record<string, string> = {};
+  const attributes: Record<string, CustomAttributeValue> = {};
+  for (const attr of flow.attributes) {
+    const inputName = attributeInputName(attr);
+    const text = field(body, inputName).trim();
+    raw[inputName] = text;
+    if (attr.dataType === 'boolean') {
+      attributes[attr.name] = text !== '' && text.toLowerCase() !== 'false';
+    } else if (attr.dataType === 'int64') {
+      const n = Number(text);
+      if (/^-?\d+$/.test(text) && Number.isSafeInteger(n)) attributes[attr.name] = n;
+      else if (text !== '') attributes[attr.name] = text; // wrong type: rejected by validation
+    } else if (text !== '') {
+      attributes[attr.name] = text;
+    }
+  }
+  return { raw, attributes };
+}
+
+/** The profile inputs for `flow` (or the legacy given name / surname / optional display name). */
+function profileFields(
+  flow: ResolvedUserFlow | undefined,
+  raw: Record<string, string>,
+): ProfileField[] {
+  if (flow === undefined) {
+    return [
+      {
+        inputName: SS_FIELDS.given,
+        label: 'Given name',
+        kind: 'text',
+        required: true,
+        value: raw[SS_FIELDS.given] ?? '',
+        autocomplete: 'given-name',
+      },
+      {
+        inputName: SS_FIELDS.surname,
+        label: 'Surname',
+        kind: 'text',
+        required: true,
+        value: raw[SS_FIELDS.surname] ?? '',
+        autocomplete: 'family-name',
+      },
+      {
+        inputName: SS_FIELDS.displayName,
+        label: 'Display name',
+        kind: 'text',
+        required: false,
+        value: raw[SS_FIELDS.displayName] ?? '',
+        autocomplete: 'name',
+        placeholder: 'Given name Surname',
+      },
+    ];
+  }
+  return flow.attributes.map((attr) => {
+    const inputName = attributeInputName(attr);
+    const value = raw[inputName] ?? '';
+    const builtIn = BUILT_IN_LABELS[attr.name];
+    return {
+      inputName,
+      label: builtIn?.label ?? attr.name,
+      kind:
+        attr.dataType === 'boolean' ? 'checkbox' : attr.dataType === 'int64' ? 'number' : 'text',
+      required: true,
+      value,
+      checked: value !== '' && value.toLowerCase() !== 'false',
+      ...(builtIn ? { autocomplete: builtIn.autocomplete } : {}),
+    };
+  });
+}
 
 function field(body: Body, name: string): string {
   const v = body[name];
@@ -281,7 +387,7 @@ export async function runSelfServiceStep(
         userId: account.id,
       });
     }
-    if (findUserByEmail(store, email)) {
+    if (emailTaken(store, email)) {
       return html(200, renderSignUpExists({ ...page(), email }));
     }
     return issueCode(deps, base, { flow, email, exp: now + STATE_TTL_MS });
@@ -334,9 +440,7 @@ export async function runSelfServiceStep(
       renderSignUpProfile({
         ...page({ ss: signer.sign(verified) }),
         email: state.email,
-        givenName: '',
-        surname: '',
-        displayName: '',
+        fields: profileFields(flowForApp(config, base.clientId), {}),
         askPassword: config.requirePassword,
       }),
     );
@@ -366,43 +470,77 @@ export async function runSelfServiceStep(
     if (state.step !== 'verified') {
       return failed(UNVERIFIED);
     }
-    const givenName = field(body, SS_FIELDS.given).trim();
-    const surname = field(body, SS_FIELDS.surname).trim();
-    const displayName = field(body, SS_FIELDS.displayName).trim();
+    const flow = flowForApp(config, base.clientId);
     const password = field(body, SS_FIELDS.password);
     const confirm = field(body, SS_FIELDS.confirm);
+    let raw: Record<string, string>;
+    let attributes: Record<string, CustomAttributeValue>;
+    if (flow === undefined) {
+      // No user flow: the original fields (given name and surname required, display name optional).
+      const givenName = field(body, SS_FIELDS.given).trim();
+      const surname = field(body, SS_FIELDS.surname).trim();
+      const displayName = field(body, SS_FIELDS.displayName).trim();
+      raw = {
+        [SS_FIELDS.given]: givenName,
+        [SS_FIELDS.surname]: surname,
+        [SS_FIELDS.displayName]: displayName,
+      };
+      attributes = { givenName, surname };
+    } else {
+      ({ raw, attributes } = readFlowProfile(flow, body));
+    }
     const rerender = (error: string): SelfServiceOutcome =>
       html(
         200,
         renderSignUpProfile({
           ...page({ error, ss: token }),
           email: state.email,
-          givenName,
-          surname,
-          displayName,
+          fields: profileFields(flow, raw),
           askPassword: config.requirePassword,
         }),
       );
-    if (!givenName || !surname) return rerender('Enter your given name and surname.');
+    if (flow === undefined) {
+      if (!attributes.givenName || !attributes.surname) {
+        return rerender('Enter your given name and surname.');
+      }
+    } else {
+      const labels = (names: string[]): string =>
+        names.map((n) => BUILT_IN_LABELS[n]?.label ?? n).join(', ');
+      const result = validateAttributes(flow, attributes);
+      if (result.missing.length > 0) {
+        return rerender(`Enter a value for: ${labels(result.missing)}.`);
+      }
+      if (result.invalid.length > 0) {
+        return rerender(`Enter a valid value for: ${labels(result.invalid)}.`);
+      }
+    }
     if (config.requirePassword) {
       const problem = validatePassword(password, confirm);
       if (problem) return rerender(problem);
     }
     // Re-check duplicates: another sign-up may have claimed the address since the first step.
-    if (findUserByEmail(store, state.email)) {
-      return html(200, renderSignUpExists({ ...page(), email: state.email }));
+    const exists = (): SelfServiceOutcome =>
+      html(200, renderSignUpExists({ ...page(), email: state.email }));
+    if (emailTaken(store, state.email)) return exists();
+    try {
+      const user = createUserFromFlow(store, config, flow ?? DEFAULT_USER_FLOW, {
+        email: state.email,
+        attributes,
+        ...(config.requirePassword ? { password } : {}),
+      });
+      const displayName = raw[SS_FIELDS.displayName];
+      if (flow === undefined && displayName) {
+        return { kind: 'signedIn', user: store.users.update(user.id, { displayName }) ?? user };
+      }
+      return { kind: 'signedIn', user };
+    } catch (err) {
+      if (err instanceof UserAlreadyExistsError) return exists();
+      if (err instanceof InvalidEmailError) return failed(UNVERIFIED);
+      if (err instanceof UserFlowAttributesError) {
+        return rerender('Check the values you entered and try again.');
+      }
+      throw err;
     }
-    const user = store.users.create({
-      tenantId: config.tenantId,
-      userPrincipalName: state.email,
-      mail: state.email,
-      displayName: displayName || defaultDisplayName(givenName, surname),
-      givenName,
-      surname,
-      accountEnabled: true,
-      ...(config.requirePassword ? { password } : {}),
-    });
-    return { kind: 'signedIn', user };
   }
 
   return failed(UNVERIFIED);
