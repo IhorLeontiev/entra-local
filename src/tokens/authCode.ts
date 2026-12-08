@@ -25,6 +25,10 @@ export interface IssueAuthCodeParams {
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
   nonce?: string | null;
+  /** Epoch seconds of the sign-in the code is issued from. */
+  authTime?: number | null;
+  /** Make the ID token carry `auth_time` (the request had `max_age`). */
+  authTimeClaim?: boolean;
 }
 
 export interface RedeemAuthCodeParams {
@@ -41,6 +45,8 @@ export type RedeemAuthCodeResult =
       scopes: string[];
       resource: string | null;
       nonce: string | null;
+      authTime: number | null;
+      authTimeClaim: boolean;
     }
   | { ok: false; error: 'invalid_grant'; detail: string };
 
@@ -93,6 +99,8 @@ export function createAuthCodeService(
         codeChallenge: params.codeChallenge ?? null,
         codeChallengeMethod: params.codeChallengeMethod ?? null,
         nonce: params.nonce ?? null,
+        authTime: params.authTime ?? null,
+        authTimeClaim: params.authTimeClaim ?? false,
         expiresAt: clock() + lifetimeSeconds,
       });
       return code;
@@ -129,6 +137,8 @@ export function createAuthCodeService(
         scopes: row.scopes.length > 0 ? row.scopes.split(' ') : [],
         resource: row.resource,
         nonce: row.nonce,
+        authTime: row.authTime,
+        authTimeClaim: row.authTimeClaim,
       };
     },
   };

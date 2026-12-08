@@ -120,6 +120,8 @@ async function handleAuthorizationCode(
     nonce: redeem.nonce,
     grant: 'authorization_code',
     ipAddress: request.ip,
+    ...(redeem.authTime !== null ? { authTime: redeem.authTime } : {}),
+    ...(redeem.authTimeClaim ? { includeAuthTimeClaim: true } : {}),
   });
 
   // Entra parity: the token-response `scope` envelope echoes the granted scopes as requested

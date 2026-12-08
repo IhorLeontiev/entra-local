@@ -27,6 +27,8 @@ export interface AuthorizeState {
   nonce?: string;
   codeChallenge?: string;
   codeChallengeMethod?: string;
+  /** `max_age` of the request (seconds): the ID token then carries `auth_time`. */
+  maxAge?: number;
   resource: string | null;
   scopes: string[];
 }
