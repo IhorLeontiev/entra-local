@@ -128,6 +128,28 @@ describe('$filter parser: identities/any', () => {
 });
 
 describe('$filter parser: rejections', () => {
+  it('classifies known but unsupported operators as unsupported, not syntax', () => {
+    for (const op of ['ne', 'gt', 'ge', 'lt', 'le', 'in', 'has', 'NE']) {
+      expect(errorKind(`mail ${op} 'a'`), op).toBe('unsupported');
+    }
+    expect(errorKind("jobTitle ne 'x'")).toBe('unsupported');
+    expect(errorKind("mail in ('a','b')")).toBe('unsupported');
+    expect(errorKind("identities/any(c:c/issuer ne 'a')")).toBe('unsupported');
+    expect(errorKind("contains(mail,'a')")).toBe('unsupported');
+    expect(errorKind("endswith(mail,'a')")).toBe('unsupported');
+    expect(errorKind("mail eq 'a' and mail gt 'b'")).toBe('unsupported');
+    // Genuinely malformed text stays a syntax error.
+    expect(errorKind("mail foo 'a'")).toBe('syntax');
+  });
+
+  it('does not resolve prototype members as properties', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(errorKind(`${name} eq 'x'`), name).toBe('unsupported');
+      expect(errorKind(`startswith(${name},'x')`), name).toBe('unsupported');
+      expect(errorKind(`identities/any(c:c/${name} eq 'x')`), name).toBe('unsupported');
+    }
+  });
+
   it('rejects malformed text as syntax errors', () => {
     for (const f of [
       '',
@@ -139,7 +161,6 @@ describe('$filter parser: rejections', () => {
       "mail eq 'a')",
       'mail eq 5',
       'accountEnabled eq 1',
-      "mail ne 'a'",
       "startswith(mail 'a')",
       'startswith(mail,5)',
       "identities/any(c:d/issuer eq 'a')",

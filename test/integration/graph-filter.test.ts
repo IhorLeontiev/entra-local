@@ -88,6 +88,23 @@ describe('GET /users?$filter', () => {
     expect((malformed.json() as { error: { code: string } }).error.code).toBe('BadRequest');
   });
 
+  it('answers 400 Request_UnsupportedQuery for known operators and prototype property names', async () => {
+    for (const f of [
+      "mail ne 'a'",
+      "mail gt 'a'",
+      "mail in ('a')",
+      "constructor eq 'x'",
+      "identities/any(c:c/constructor eq 'x')",
+      "startswith(__proto__,'x')",
+    ]) {
+      const res = await get(q(f));
+      expect(res.statusCode, f).toBe(400);
+      expect((res.json() as { error: { code: string } }).error.code, f).toBe(
+        'Request_UnsupportedQuery',
+      );
+    }
+  });
+
   it('applies the filter before paging and carries it in the nextLink', async () => {
     for (const n of ['a1', 'a2', 'a3', 'a4', 'a5']) await create(n);
     const filter = "startswith(displayName,'User a')";

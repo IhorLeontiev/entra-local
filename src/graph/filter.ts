@@ -105,14 +105,15 @@ function sameText(a: string, b: string): boolean {
 
 type StringProp = 'id' | 'mail' | 'userPrincipalName' | 'displayName' | 'givenName' | 'surname';
 
-const STRING_PROPS: Record<string, StringProp> = {
-  id: 'id',
-  mail: 'mail',
-  userprincipalname: 'userPrincipalName',
-  displayname: 'displayName',
-  givenname: 'givenName',
-  surname: 'surname',
-};
+// Maps, not object literals: `constructor` / `__proto__` / `toString` must not resolve.
+const STRING_PROPS = new Map<string, StringProp>([
+  ['id', 'id'],
+  ['mail', 'mail'],
+  ['userprincipalname', 'userPrincipalName'],
+  ['displayname', 'displayName'],
+  ['givenname', 'givenName'],
+  ['surname', 'surname'],
+]);
 const STARTSWITH_PROPS = new Set<StringProp>([
   'displayName',
   'mail',
@@ -121,11 +122,14 @@ const STARTSWITH_PROPS = new Set<StringProp>([
   'surname',
 ]);
 
-const IDENTITY_PROPS: Record<string, keyof UserIdentity> = {
-  issuerassignedid: 'issuerAssignedId',
-  issuer: 'issuer',
-  signintype: 'signInType',
-};
+const IDENTITY_PROPS = new Map<string, keyof UserIdentity>([
+  ['issuerassignedid', 'issuerAssignedId'],
+  ['issuer', 'issuer'],
+  ['signintype', 'signInType'],
+]);
+
+/** OData operators Graph knows but this subset does not implement (answered as unsupported). */
+const UNSUPPORTED_OPERATORS = new Set(['ne', 'gt', 'ge', 'lt', 'le', 'in', 'has', 'not']);
 
 class Parser {
   private pos = 0;
@@ -159,6 +163,15 @@ class Parser {
 
   private expect(type: 'lparen' | 'rparen' | 'comma' | 'colon'): void {
     if (this.next().type !== type) throw new FilterError('syntax', 'Unexpected token.');
+  }
+
+  /** Expect the `eq` operator; another known OData operator is unsupported, anything else a syntax error. */
+  private expectEq(): void {
+    const t = this.peek();
+    if (t?.type === 'word' && UNSUPPORTED_OPERATORS.has(t.value.toLowerCase())) {
+      throw new FilterError('unsupported', `The operator '${t.value}' is not supported.`);
+    }
+    this.expectKeyword('eq');
   }
 
   private expectKeyword(word: string): void {
@@ -205,11 +218,11 @@ class Parser {
     if (this.peek()?.type === 'lparen') {
       throw new FilterError('unsupported', `Function '${name}' is not supported.`);
     }
-    this.expectKeyword('eq');
+    this.expectEq();
     const lit = this.next();
     const lower = name.toLowerCase();
 
-    const prop = STRING_PROPS[lower];
+    const prop = STRING_PROPS.get(lower);
     if (prop !== undefined) {
       if (lit.type !== 'string') throw new FilterError('syntax', `'${name}' compares to a string.`);
       const want = lit.value;
@@ -253,7 +266,7 @@ class Parser {
     const lit = this.next();
     if (lit.type !== 'string') throw new FilterError('syntax', 'startswith needs a string.');
     this.expect('rparen');
-    const prop = STRING_PROPS[nameToken.value.toLowerCase()];
+    const prop = STRING_PROPS.get(nameToken.value.toLowerCase());
     if (prop === undefined || !STARTSWITH_PROPS.has(prop)) {
       throw new FilterError('unsupported', `startswith on '${nameToken.value}' is not supported.`);
     }
@@ -277,11 +290,11 @@ class Parser {
       if (t.type !== 'word' || !t.value.toLowerCase().startsWith(prefix)) {
         throw new FilterError('syntax', `Expected a property of '${variable.value}'.`);
       }
-      const prop = IDENTITY_PROPS[t.value.slice(prefix.length).toLowerCase()];
+      const prop = IDENTITY_PROPS.get(t.value.slice(prefix.length).toLowerCase());
       if (prop === undefined) {
         throw new FilterError('unsupported', `Filtering on '${t.value}' is not supported.`);
       }
-      this.expectKeyword('eq');
+      this.expectEq();
       const lit = this.next();
       if (lit.type !== 'string') throw new FilterError('syntax', 'Expected a string literal.');
       clauses.push([prop, lit.value]);

@@ -99,7 +99,8 @@ deleted". The batch endpoint rejects a step URL that contains `/v1.0/` with a `4
   `c/signInType eq '…'` is also accepted. Terms may come in either order.
 - Strings are single-quoted; `''` is a quote inside a string. String comparisons ignore case.
 - Anything else answers `400`: `Request_UnsupportedQuery` ("Unsupported Query.") for a property, function
-  or operator outside this list, `BadRequest` ("Invalid filter clause: …") for malformed text. Earlier
+  or operator outside this list (including the known operators `ne`, `gt`, `ge`, `lt`, `le`, `in`, `has` and
+  `not`, and `contains` / `endswith`), `BadRequest` ("Invalid filter clause: …") for malformed text. Earlier
   versions ignored `$filter` and returned every user.
 - Not supported: `$count`, `ConsistencyLevel`, `not`, `ne`, `endswith`, `contains`, `$search`, `$orderby`.
 
