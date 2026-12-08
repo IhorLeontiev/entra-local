@@ -30,6 +30,7 @@ import {
 import {
   announceTokenIssuanceCallout,
   createTokenIssuanceCallout,
+  type TokenIssuanceCallout,
 } from '../identity/tokenIssuanceCallout.js';
 import type { CalloutLog } from '../identity/customExtension.js';
 import {
@@ -140,20 +141,18 @@ export function createTokenService(deps: CreateTokenServiceDeps): TokenService {
         lifetimeSeconds: config.tokenLifetimes.accessToken,
       }),
     );
-  const silent: CalloutLog = { info: () => {}, warn: () => {}, error: () => {} };
-  const calloutLog = deps.calloutLog ?? silent;
+  let tokenIssuance: TokenIssuanceCallout | undefined;
   if (config.tokenIssuanceCallout) {
-    announceTokenIssuanceCallout(config.tokenIssuanceCallout, store, calloutLog);
+    const log = deps.calloutLog ?? { info: () => {}, warn: () => {}, error: () => {} };
+    announceTokenIssuanceCallout(config.tokenIssuanceCallout, store, log);
+    tokenIssuance = createTokenIssuanceCallout({
+      config,
+      store,
+      mintToken: (audience) => mintCustomExtensionToken({ audience }),
+      log,
+      ...(deps.calloutFetch !== undefined ? { fetch: deps.calloutFetch } : {}),
+    });
   }
-  const tokenIssuance = config.tokenIssuanceCallout
-    ? createTokenIssuanceCallout({
-        config,
-        store,
-        mintToken: (audience) => mintCustomExtensionToken({ audience }),
-        log: calloutLog,
-        ...(deps.calloutFetch !== undefined ? { fetch: deps.calloutFetch } : {}),
-      })
-    : undefined;
   const responseBuilder = createTokenResponseBuilder({
     store,
     signing,

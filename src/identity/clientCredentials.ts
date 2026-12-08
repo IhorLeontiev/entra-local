@@ -78,9 +78,7 @@ export function resolveClientCredentialScope(
   // 2. Registered app by app_id_uri; 3. registered app by GUID app_id. Real Entra puts the appId
   // GUID in v2 access tokens and the requested resource identifier in v1 tokens, so the app's
   // access-token version picks: v2 -> GUID, otherwise (upstream default) the requested identifier.
-  const byUri = store.apps.getByAppIdUri(resource);
-  const byId = byUri ? undefined : store.apps.getByAppId(resource);
-  const resourceApp = byUri ?? byId;
+  const resourceApp = store.apps.getByAppIdUri(resource) ?? store.apps.getByAppId(resource);
   if (resourceApp) {
     const aud =
       effectiveAccessTokenVersion(resourceApp, config) === 2 ? resourceApp.appId : resource;
