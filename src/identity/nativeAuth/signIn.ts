@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { User, UserIdentity } from '../../store/types.js';
+import { isFederatedOnly, type User } from '../../store/types.js';
 import { type GrantHandler } from '../token.js';
 import { field } from '../clientAuth.js';
 import { resolveResource, scopesAreValid, splitScopes } from '../scopes.js';
@@ -70,10 +70,7 @@ export function chooseSignInMethod(
   return offered.has('oob') && address !== null ? 'oob' : 'redirect';
 }
 
-/** An account whose only identities are federated (it signs in at an external provider). */
-export function isFederatedOnly(identities: readonly UserIdentity[]): boolean {
-  return identities.length > 0 && identities.every((i) => i.signInType === 'federated');
-}
+export { isFederatedOnly };
 
 export async function handleInitiate(
   ctx: NativeAuthContext,

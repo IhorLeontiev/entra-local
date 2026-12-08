@@ -3,7 +3,7 @@ import type { CustomAttributeDataType } from '../config/customAttributes.js';
 import type { ResolvedFlowAttribute, ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
-import type { CustomAttributeValue, User } from '../store/types.js';
+import { isFederatedOnly, type CustomAttributeValue, type User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
 import type {
   AttributeCollectionCallout,
@@ -154,10 +154,21 @@ export function findUserByEmail(store: Store, email: string): User | undefined {
   return store.users.list({ top: 100_000 }).find((u) => hasEmail(u, lower));
 }
 
-/** Find an ENABLED user whose UPN or mail equals `email`, case-insensitively (password reset). */
+/**
+ * Find the ENABLED local account whose UPN or mail equals `email`, case-insensitively (password
+ * reset and e-mail OTP sign-in). A federated-only account signs in at its provider and is never
+ * returned, so a federated twin never stands in for a disabled local account that owns the address.
+ */
 export function findEnabledUserByEmail(store: Store, email: string): User | undefined {
   const lower = email.toLowerCase();
-  return store.users.list({ top: 100_000 }).find((u) => u.accountEnabled && hasEmail(u, lower));
+  return store.users
+    .list({ top: 100_000 })
+    .find(
+      (u) =>
+        u.accountEnabled &&
+        hasEmail(u, lower) &&
+        !isFederatedOnly(store.users.listIdentities(u.id)),
+    );
 }
 
 /** Default display name: "given surname". */

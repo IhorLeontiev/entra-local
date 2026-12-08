@@ -51,6 +51,11 @@ export interface UserIdentity {
   issuerAssignedId: string;
 }
 
+/** An account whose only identities are federated (it signs in at an external provider). */
+export function isFederatedOnly(identities: readonly UserIdentity[]): boolean {
+  return identities.length > 0 && identities.every((i) => i.signInType === 'federated');
+}
+
 export interface NewUser {
   /** Optional explicit id (== oid). Generated when omitted (admin/server-assigned ids). */
   id?: string;
