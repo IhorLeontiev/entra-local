@@ -73,8 +73,8 @@ export interface UsersRepository {
   getByUpn(upn: string): User | undefined;
   /**
    * Resolve a user by sign-in name: the user principal name first (case-insensitive; an exact-case
-   * match wins over a case variant), then a sign-in identity (`issuerAssignedId`, any issuer)
-   * compared case-insensitively.
+   * match wins over a case variant), then a local sign-in identity (`emailAddress` or `userName`;
+   * a `federated` subject never matches) compared case-insensitively.
    */
   findBySignInName(name: string): User | undefined;
   /** A user whose UPN or `mail` equals `email`, case-insensitively (sign-up duplicate check). */
@@ -121,7 +121,8 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
   );
   const selectByIdentity = db.prepare(
     `SELECT u.* FROM user_identities i JOIN users u ON u.id = i.user_id
-      WHERE i.issuer_assigned_id = ? ORDER BY u.created_at, u.id LIMIT 1`,
+      WHERE i.issuer_assigned_id = ? AND i.sign_in_type IN ('emailAddress', 'userName')
+      ORDER BY u.created_at, u.id LIMIT 1`,
   );
   const selectByExactIdentity = db.prepare(
     `SELECT u.* FROM user_identities i JOIN users u ON u.id = i.user_id

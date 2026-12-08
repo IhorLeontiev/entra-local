@@ -467,7 +467,9 @@ function hintMatches(store: Store, user: User, hint: string): boolean {
   return (
     user.userPrincipalName.toLowerCase() === lower ||
     (user.mail ?? '').toLowerCase() === lower ||
-    store.users.listIdentities(user.id).some((i) => i.issuerAssignedId.toLowerCase() === lower)
+    store.users
+      .listIdentities(user.id)
+      .some((i) => i.signInType !== 'federated' && i.issuerAssignedId.toLowerCase() === lower)
   );
 }
 
@@ -728,6 +730,13 @@ async function handleSignInSubmit(
   }
   if (flow !== undefined) {
     await handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
+    return;
+  }
+
+  // An emailOtp app signs in with the e-mail code only (native authentication forces `oob` too):
+  // a posted password or picker selection never completes the sign-in, the e-mail page is shown.
+  if (usesEmailOtp(ctx.config, app.appId)) {
+    renderSignIn(request, reply, ctx, tenant, v);
     return;
   }
 
