@@ -150,7 +150,7 @@ Migration `003` adds `directory_applied (kind, id, applied_at)`, primary key `(k
   `loadDirectoryFile(path)`.
 - `src/config/{schema,loadConfig,defaults}.ts`: `seedFile` key + `SEED_FILE` env; `Config.seedFile` and
   `Config.directory` (the parsed file); `tenant.id` resolution.
-- `src/store/migrations/migration-003-directory-applied.ts`: tracking table.
+- `src/store/migrations/migration-1001-directory-applied.ts`: tracking table (originally version 3; renumbered to 1001, see decision in `memory/decisions.md`).
   **Note:** upstream PR #37 also adds a `migration-003`; whichever merges second must renumber (version
   numbers are forward-only, so rename to `004` and bump the entry in `migrations/index.ts`).
 - `src/store/directory.ts`: `applyDirectory`, prune, adopt, `DirectoryConflictError`, tenant check.

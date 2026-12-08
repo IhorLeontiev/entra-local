@@ -32,7 +32,17 @@ export interface User {
 /** Value of a custom (extension) attribute: `string`, `boolean` or an `int64` as a JS number. */
 export type CustomAttributeValue = string | boolean | number;
 
-export type SignInType = 'emailAddress' | 'userName';
+/**
+ * Sign-in identity types the emulator accepts. The single list every write path validates against
+ * (the database column carries no CHECK, so adding a type such as `federated` is a code change only).
+ */
+export const SIGN_IN_TYPES = ['emailAddress', 'userName'] as const;
+
+export type SignInType = (typeof SIGN_IN_TYPES)[number];
+
+export function isSignInType(value: unknown): value is SignInType {
+  return typeof value === 'string' && (SIGN_IN_TYPES as readonly string[]).includes(value);
+}
 
 /** A sign-in identity of a user (Graph `objectIdentity`). */
 export interface UserIdentity {
@@ -110,8 +120,13 @@ export interface AppRegistration {
   groupMembershipClaims: GroupMembershipClaims;
   /** Per-app override of the global group overage limit; `null` uses the configured default. */
   groupOverageLimit: number | null;
+  /** `requestedAccessTokenVersion`: 1, 2 or `null` (not set: see `effectiveAccessTokenVersion`). */
+  requestedAccessTokenVersion: AccessTokenVersion | null;
   createdAt: number;
 }
+
+/** Access-token version an app asks for (Entra `api.requestedAccessTokenVersion`). */
+export type AccessTokenVersion = 1 | 2;
 
 /** A single optional claim entry (Entra `optionalClaims.{idToken,accessToken}[]` shape). */
 export interface OptionalClaim {
@@ -160,6 +175,7 @@ export interface NewApp {
   optionalClaims?: OptionalClaimsConfig;
   groupMembershipClaims?: GroupMembershipClaims;
   groupOverageLimit?: number | null;
+  requestedAccessTokenVersion?: AccessTokenVersion | null;
 }
 
 export interface AppUpdate {
@@ -169,6 +185,7 @@ export interface AppUpdate {
   optionalClaims?: OptionalClaimsConfig;
   groupMembershipClaims?: GroupMembershipClaims;
   groupOverageLimit?: number | null;
+  requestedAccessTokenVersion?: AccessTokenVersion | null;
 }
 
 export interface ScopeUpdate {

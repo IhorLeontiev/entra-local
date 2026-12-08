@@ -30,3 +30,31 @@ export function isValueOfType(dataType: CustomAttributeDataType, value: unknown)
       );
   }
 }
+
+/** The part of a directory that names custom attributes on the wire. */
+export interface ExtensionNaming {
+  /** Lower-cased app id that owns the custom attributes, or `null` when none is declared. */
+  extensionAppId: string | null;
+  customAttributes: readonly { name: string }[];
+}
+
+/** Wire name of custom attribute `name`: `extension_<extensionAppIdWithoutDashes>_<Name>`. */
+export function extensionWireName(extensionAppId: string, name: string): string {
+  return `extension_${extensionAppId.replaceAll('-', '').toLowerCase()}_${name}`;
+}
+
+/**
+ * Reverse of the `extension_<extensionAppIdWithoutDashes>_<Name>` wire name: the declared
+ * attribute's spelling (matched case-insensitively), or `undefined` for a foreign prefix or an
+ * undeclared attribute.
+ */
+export function parseExtensionWireName(
+  directory: ExtensionNaming | undefined,
+  wireName: string,
+): string | undefined {
+  if (!directory?.extensionAppId) return undefined;
+  const prefix = extensionWireName(directory.extensionAppId, '');
+  if (!wireName.toLowerCase().startsWith(prefix)) return undefined;
+  const name = wireName.slice(prefix.length).toLowerCase();
+  return directory.customAttributes.find((c) => c.name.toLowerCase() === name)?.name;
+}

@@ -2,13 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Database } from '../db.js';
 import { transaction } from '../db.js';
 import { hashPassword, verifyPassword } from '../hashing.js';
-import type {
-  CustomAttributeValue,
-  NewUser,
-  SignInType,
-  User,
-  UserIdentity,
-  UserUpdate,
+import {
+  SIGN_IN_TYPES,
+  isSignInType,
+  type CustomAttributeValue,
+  type NewUser,
+  type SignInType,
+  type User,
+  type UserIdentity,
+  type UserUpdate,
 } from '../types.js';
 import type { Clock, Row } from '../util.js';
 import { asBool, escapeLike, fromBool, optStr, reqNum, reqStr } from '../util.js';
@@ -157,6 +159,13 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
       return (selectIdentities.all(userId) as Row[]).map(mapIdentity);
     },
     replaceIdentities(userId, identities) {
+      for (const i of identities) {
+        if (!isSignInType(i.signInType)) {
+          throw new Error(
+            `Unsupported sign-in type "${String(i.signInType)}" (allowed: ${SIGN_IN_TYPES.join(', ')})`,
+          );
+        }
+      }
       transaction(db, () => {
         deleteIdentities.run(userId);
         for (const i of identities) {

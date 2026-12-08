@@ -93,7 +93,7 @@ try
         ValidateIssuer = true,
         ValidIssuer = expectedIssuer,
         ValidateAudience = true,
-        ValidAudience = daemonId, // real Entra v2.0: aud is the resource app's client id GUID
+        ValidAudience = resource, // default config: aud is the requested resource identifier
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
         IssuerSigningKeys = jwks.GetSigningKeys(),
@@ -107,7 +107,7 @@ try
     var iss = jwt.Issuer;
     var roles = string.Join("+", jwt.Claims.Where(c => c.Type == "roles").Select(c => c.Value));
 
-    if (aud != daemonId)
+    if (aud != resource)
     {
         Console.WriteLine($"{Tag}: FAIL unexpected aud={aud}");
         return 1;

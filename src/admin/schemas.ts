@@ -118,6 +118,7 @@ export const appPatchSchema = z
     optionalClaims: optionalClaimsSchema,
     groupMembershipClaims: groupMembershipClaimsSchema,
     groupOverageLimit: z.coerce.number().int().min(1).nullable(),
+    requestedAccessTokenVersion: z.union([z.literal(1), z.literal(2)]).nullable(),
   })
   .partial();
 

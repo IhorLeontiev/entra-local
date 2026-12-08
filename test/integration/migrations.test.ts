@@ -1,0 +1,138 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { Database } from '../../src/store/db.js';
+import { openDatabase } from '../../src/store/db.js';
+import { MIGRATIONS, runMigrations } from '../../src/store/migrations/index.js';
+import { SIGN_IN_TYPES } from '../../src/store/types.js';
+import { createStore } from '../../src/store/store.js';
+import { TEST_TENANT_ID, TMP_DIR } from '../helpers/constants.js';
+
+function newDb(): Database {
+  mkdirSync(TMP_DIR, { recursive: true });
+  return openDatabase(join(TMP_DIR, `${randomUUID()}.db`));
+}
+
+function recorded(db: Database): { version: number; name: string | null }[] {
+  return (
+    db.prepare('SELECT version, name FROM schema_migrations ORDER BY version').all() as {
+      version: number;
+      name: string | null;
+    }[]
+  ).map((r) => ({ version: Number(r.version), name: r.name }));
+}
+
+/** Simulate a database written by the build before `name` existed: apply versions, no names. */
+function legacyDb(versions: readonly { sql: string; as: number }[]): Database {
+  const db = newDb();
+  db.exec(
+    'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);',
+  );
+  for (const v of versions) {
+    db.exec(v.sql);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, 1)').run(v.as);
+  }
+  return db;
+}
+
+const sqlOf = (version: number): string => MIGRATIONS.find((m) => m.version === version)!.sql;
+
+describe('migration runner: names and ranges', () => {
+  it('fork migrations live in the 1001+ range', () => {
+    expect(MIGRATIONS.map((m) => [m.version, m.name])).toEqual([
+      [1, 'initial'],
+      [2, 'token-config'],
+      [1001, 'directory-applied'],
+      [1002, 'ciam-directory'],
+      [1003, 'app-access-token-version'],
+    ]);
+  });
+
+  it('a fresh database records every version with its name', () => {
+    const db = newDb();
+    expect(runMigrations(db, () => 1)).toEqual([1, 2, 1001, 1002, 1003]);
+    expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
+    expect(runMigrations(db, () => 2)).toEqual([]);
+  });
+
+  it('an upstream-only database (versions 1-2, no names) is backfilled and then upgraded', () => {
+    const db = legacyDb([
+      { sql: sqlOf(1), as: 1 },
+      { sql: sqlOf(2), as: 2 },
+    ]);
+    expect(runMigrations(db, () => 2)).toEqual([1001, 1002, 1003]);
+    expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
+  });
+
+  it('an old fork database (versions 3 and 4, no names) is renumbered to 1001 and 1002 (then 1003 applies)', () => {
+    const db = legacyDb([
+      { sql: sqlOf(1), as: 1 },
+      { sql: sqlOf(2), as: 2 },
+      { sql: sqlOf(1001), as: 3 },
+      { sql: sqlOf(1002).replace(/ CHECK \([^)]*\)\)?/, ','), as: 4 },
+    ]);
+    expect(runMigrations(db, () => 2)).toEqual([1003]);
+    expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
+  });
+
+  it('an old fork database stuck at version 3 gets 1001 renumbered and 1002 applied', () => {
+    const db = legacyDb([
+      { sql: sqlOf(1), as: 1 },
+      { sql: sqlOf(2), as: 2 },
+      { sql: sqlOf(1001), as: 3 },
+    ]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003]);
+    expect(recorded(db).map((r) => r.version)).toEqual([1, 2, 1001, 1002, 1003]);
+  });
+
+  it("another lineage's version 3 (no directory_applied table) fails with a reset hint", () => {
+    const db = legacyDb([
+      { sql: sqlOf(1), as: 1 },
+      { sql: sqlOf(2), as: 2 },
+      { sql: 'CREATE TABLE user_app_roles (x TEXT);', as: 3 },
+    ]);
+    expect(() => runMigrations(db, () => 2)).toThrow(
+      /migration 3 does not match.*Delete or reset/s,
+    );
+  });
+
+  it('a recorded name that differs from the code fails fast', () => {
+    const db = newDb();
+    runMigrations(db, () => 1);
+    db.prepare("UPDATE schema_migrations SET name = 'something-else' WHERE version = 2").run();
+    expect(() => runMigrations(db, () => 2)).toThrow(/migration 2 does not match.*something-else/s);
+  });
+
+  it('a name-less row outside versions 1-2 that is not a legacy fork row fails', () => {
+    const db = newDb();
+    runMigrations(db, () => 1);
+    db.prepare('UPDATE schema_migrations SET name = NULL WHERE version = 1001').run();
+    expect(() => runMigrations(db, () => 2)).toThrow(/migration 1001 does not match/);
+  });
+});
+
+describe('sign-in type validation (no CHECK in the schema)', () => {
+  it('rejects an unsupported type in code, accepts the exported list', () => {
+    const db = newDb();
+    runMigrations(db, () => 1);
+    const store = createStore(db, {
+      tenantId: TEST_TENANT_ID,
+      issuer: `http://localhost/${TEST_TENANT_ID}/v2.0`,
+      clock: () => 1,
+    });
+    store.seed();
+    const user = store.users.list({})[0]!;
+    expect(SIGN_IN_TYPES).toEqual(['emailAddress', 'userName']);
+    for (const signInType of SIGN_IN_TYPES) {
+      store.users.replaceIdentities(user.id, [
+        { signInType, issuer: 'contoso.test', issuerAssignedId: 'a@contoso.test' },
+      ]);
+    }
+    expect(() =>
+      store.users.replaceIdentities(user.id, [
+        { signInType: 'federated' as never, issuer: 'x', issuerAssignedId: 'y' },
+      ]),
+    ).toThrow(/Unsupported sign-in type "federated"/);
+  });
+});

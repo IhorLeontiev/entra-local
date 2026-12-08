@@ -3,9 +3,12 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import {
   GROUP_MEMBERSHIP_CLAIMS_VALUES,
+  SIGN_IN_TYPES,
+  type AccessTokenVersion,
   type CustomAttributeValue,
   type GroupMembershipClaims,
   type OptionalClaim,
+  type SignInType,
 } from '../store/types.js';
 import { isSupportedOptionalClaim } from '../tokens/tokenConfig.js';
 import {
@@ -68,7 +71,7 @@ const zCustomAttributeDecl = z
 
 const zIdentity = z
   .object({
-    signInType: z.enum(['emailAddress', 'userName']),
+    signInType: z.enum(SIGN_IN_TYPES),
     issuer: z.string().min(1).optional(),
     issuerAssignedId: z.string().min(1),
   })
@@ -175,7 +178,10 @@ const zApp = z
       .enum(GROUP_MEMBERSHIP_CLAIMS_VALUES as [GroupMembershipClaims, ...GroupMembershipClaims[]])
       .default('None'),
     groupOverageLimit: z.number().int().min(1).optional(),
-    requestedAccessTokenVersion: z.literal(2).optional(),
+    requestedAccessTokenVersion: z
+      .union([z.literal(1), z.literal(2)])
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -217,7 +223,7 @@ export interface ResolvedUser {
   accountEnabled: boolean;
   /** Sign-in identities; an omitted `issuer` is the tenant domain (resolved when applied). */
   identities: {
-    signInType: 'emailAddress' | 'userName';
+    signInType: SignInType;
     issuer: string | null;
     issuerAssignedId: string;
   }[];
@@ -264,6 +270,7 @@ export interface ResolvedApp {
   optionalClaims: { idToken: OptionalClaim[]; accessToken: OptionalClaim[] };
   groupMembershipClaims: GroupMembershipClaims;
   groupOverageLimit: number | null;
+  requestedAccessTokenVersion: AccessTokenVersion | null;
 }
 
 /** An attribute a user flow collects, with its declared type (built-ins are `string`). */
@@ -571,7 +578,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
 
     for (const kind of ['idToken', 'accessToken'] as const) {
       a.optionalClaims[kind].forEach((c, j) => {
-        if (!isSupportedOptionalClaim(kind, c.name)) {
+        if (!isSupportedOptionalClaim(kind, c.name, { extensionAppId, customAttributes })) {
           warnings.push(
             `${base}.optionalClaims.${kind}[${j}]: '${c.name}' is not supported by Entra Local ` +
               `(it is stored but never emitted)`,
@@ -595,6 +602,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       },
       groupMembershipClaims: a.groupMembershipClaims,
       groupOverageLimit: a.groupOverageLimit ?? null,
+      requestedAccessTokenVersion: a.requestedAccessTokenVersion ?? null,
     };
   });
 

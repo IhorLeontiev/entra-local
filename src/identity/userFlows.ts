@@ -1,4 +1,4 @@
-import { isValueOfType } from '../config/customAttributes.js';
+import { isValueOfType, parseExtensionWireName } from '../config/customAttributes.js';
 import {
   resolveTenantDomain,
   type ResolvedDirectory,
@@ -70,10 +70,7 @@ export function parseExtensionName(
   config: Pick<Config, 'directory'>,
   wireName: string,
 ): string | undefined {
-  const prefix = extensionPrefix(config.directory);
-  if (prefix === undefined || !wireName.toLowerCase().startsWith(prefix)) return undefined;
-  const name = wireName.slice(prefix.length).toLowerCase();
-  return config.directory?.customAttributes.find((c) => c.name.toLowerCase() === name)?.name;
+  return parseExtensionWireName(config.directory, wireName);
 }
 
 /** The name a flow attribute travels under: `extension_<…>_<Name>` for custom, the plain name else. */

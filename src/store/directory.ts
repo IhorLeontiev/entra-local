@@ -453,6 +453,7 @@ function run(
         optionalClaims: a.optionalClaims,
         groupMembershipClaims: a.groupMembershipClaims,
         groupOverageLimit: a.groupOverageLimit,
+        requestedAccessTokenVersion: a.requestedAccessTokenVersion,
       });
       result.apps.created++;
     } else {
@@ -463,6 +464,7 @@ function run(
         existing.appIdUri !== a.appIdUri ||
         existing.groupMembershipClaims !== a.groupMembershipClaims ||
         existing.groupOverageLimit !== a.groupOverageLimit ||
+        existing.requestedAccessTokenVersion !== a.requestedAccessTokenVersion ||
         JSON.stringify(existing.optionalClaims) !== JSON.stringify(a.optionalClaims)
       ) {
         repos.apps.update(a.appId, {
@@ -472,6 +474,7 @@ function run(
           optionalClaims: a.optionalClaims,
           groupMembershipClaims: a.groupMembershipClaims,
           groupOverageLimit: a.groupOverageLimit,
+          requestedAccessTokenVersion: a.requestedAccessTokenVersion,
         });
         changed = true;
       }

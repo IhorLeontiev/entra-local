@@ -95,7 +95,8 @@ The External ID (CIAM) fields below are optional and additive; `version` stays `
   consumer needs only one copy. If both are set and differ, start-up fails.
 - `redirectUris[].uri` may use custom schemes (`myapp://auth`). Redirect URIs match exactly.
 - `scopes` require the app to have an `appIdUri`.
-- `requestedAccessTokenVersion` accepts only `2` (the emulator issues v2 tokens); it is not stored.
+- `optionalClaims` entries may name an extension attribute, `extension_<extensionAppIdWithoutDashes>_<Attribute>`, declared at the top level; the claim is then emitted from the user's `customAttributes` (see [token-configuration.md](token-configuration.md#supported-optional-claims)). Other names the emulator does not support produce a warning and are never emitted.
+- `requestedAccessTokenVersion` is `1`, `2` or `null` (default: not set). It picks the `aud` of client-credentials access tokens issued for the app: `2` the appId GUID, `1` the requested identifier; unset follows the default of the emulator (requested identifier, or `2` in an External ID directory). See [token-configuration.md](token-configuration.md#access-token-version-and-aud). The token `ver` claim stays `2.0`.
 - `secrets[].id`, `scopes[].id` and `appRoles[].id` are optional. When omitted they are derived
   deterministically: the first 16 bytes of SHA-256 of `<appId>:scope:<value>`, `<appId>:role:<value>` or
   `<appId>:secret:<displayName>`, formatted as a GUID. Secret ids never depend on the secret value.
@@ -220,6 +221,10 @@ Entra Local records which users, groups and apps it applied from the file (table
 
 ## Notes for contributors
 
-The CIAM model is migration `004` (`users.custom_attributes`, `user_identities`, `deleted_items`).
-The tracking table is migration `003`. Upstream PR #37 also adds a `migration-003`; whichever merges second
-must renumber (see `specs/2026-12-05_29-directory-seed-file.md`).
+The CIAM model is migration `1002` (`users.custom_attributes`, `user_identities`, `deleted_items`).
+The tracking table is migration `1001`. Versions 1-999 belong to upstream; this fork's migrations start at
+1001 so they never collide. `schema_migrations` records each migration's name, and start-up fails with a
+clear error when a recorded name differs from the code's (reset the data directory; the directory file
+restores its data). A database migrated by an earlier build of this fork (versions 3 and 4) is renumbered
+to 1001 and 1002 automatically. Sign-in types are validated in code (`SIGN_IN_TYPES`), not by a CHECK
+constraint; a database created before this change keeps its old CHECK.

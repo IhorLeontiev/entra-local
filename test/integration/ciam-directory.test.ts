@@ -86,12 +86,17 @@ const form = (fields: Record<string, string>): string => new URLSearchParams(fie
 const s256 = (v: string): string => createHash('sha256').update(v, 'ascii').digest('base64url');
 
 /** Submit the password form for `username` / `password`; returns the POST response. */
-async function passwordSignIn(app: FastifyInstance, username: string, password: string) {
+async function passwordSignIn(
+  app: FastifyInstance,
+  username: string,
+  password: string,
+  scope = 'openid',
+) {
   const params = new URLSearchParams({
     client_id: SPA,
     response_type: 'code',
     redirect_uri: 'http://localhost:5173',
-    scope: 'openid',
+    scope,
     code_challenge: s256('v'),
     code_challenge_method: 'S256',
   });
@@ -324,17 +329,18 @@ describe('Graph $select of identities and extension attributes', () => {
   });
 });
 
-describe('migration 004 on an existing database', () => {
-  it('upgrades a version-3 database, keeping its users', () => {
+describe('migration 1002 on an existing database', () => {
+  it('upgrades a database at version 1001, keeping its users', () => {
     const dbPath = newDbPath();
     const db = openDatabase(dbPath);
     db.exec(
-      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);',
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, name TEXT);',
     );
-    for (const m of MIGRATIONS.filter((x) => x.version <= 3)) {
+    for (const m of MIGRATIONS.filter((x) => x.version <= 1001)) {
       db.exec(m.sql);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, 1)').run(
+      db.prepare('INSERT INTO schema_migrations (version, applied_at, name) VALUES (?, 1, ?)').run(
         m.version,
+        m.name,
       );
     }
     db.prepare(
@@ -345,7 +351,7 @@ describe('migration 004 on an existing database', () => {
        VALUES ('u1', ?, 'old@x.dev', 'Old', 1)`,
     ).run(T);
 
-    expect(runMigrations(db, () => 2)).toEqual([4]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003]);
     expect(runMigrations(db, () => 3)).toEqual([]);
 
     const row = db.prepare('SELECT custom_attributes FROM users WHERE id = ?').get('u1');
@@ -364,5 +370,102 @@ describe('migration 004 on an existing database', () => {
     db.exec('DELETE FROM users');
     expect(db.prepare('SELECT COUNT(*) AS n FROM user_identities').get()).toEqual({ n: 0 });
     db.close();
+  });
+});
+
+describe('directory file: requestedAccessTokenVersion', () => {
+  it('persists the version, updates it on re-apply and clears it when removed', async () => {
+    const dbPath = newDbPath();
+    const dir = example();
+    dir.apps[0].requestedAccessTokenVersion = 1;
+    let app = await boot(dbPath, dir);
+    const appId = dir.apps[0].appId as string;
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBe(1);
+    await stop(app);
+
+    dir.apps[0].requestedAccessTokenVersion = 2;
+    app = await boot(dbPath, dir);
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBe(2);
+    await stop(app);
+
+    delete dir.apps[0].requestedAccessTokenVersion;
+    app = await boot(dbPath, dir);
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBeNull();
+  });
+});
+
+describe('extension attributes as optional claims', () => {
+  const API = 'cccccccc-1111-0000-0000-000000000001';
+  const EXT_TERMS = 'extension_dddddddd111100000000000000000001_AcceptedTerms';
+  const claimsOf = (jwt: string): Doc =>
+    JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString('utf8')) as Doc;
+
+  async function tokens(app: FastifyInstance, username: string) {
+    const scope = 'openid api://example-api/access_as_user';
+    const signIn = await passwordSignIn(app, username, 'Password1!', scope);
+    const code = new URL(signIn.headers.location as string).searchParams.get('code')!;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/${T}/oauth2/v2.0/token`,
+      headers: FORM_HEADERS,
+      payload: form({
+        grant_type: 'authorization_code',
+        client_id: SPA,
+        code,
+        redirect_uri: 'http://localhost:5173',
+        code_verifier: 'v',
+      }),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { id_token: string; access_token: string };
+    return { id: claimsOf(body.id_token), access: claimsOf(body.access_token) };
+  }
+
+  const configured = (): Doc => {
+    const doc = example();
+    const claims = [EXT_COMPANY, EXT_POINTS, EXT_TERMS.toLowerCase()];
+    const list = claims.map((name) => ({ name }));
+    doc.apps.find((a: Doc) => a.appId === SPA).optionalClaims = {
+      idToken: [...list],
+      accessToken: [],
+    };
+    doc.apps.find((a: Doc) => a.appId === API).optionalClaims = {
+      idToken: [],
+      accessToken: [...list],
+    };
+    return doc;
+  };
+
+  it('emits typed values in ID and access tokens, under the declared spelling', async () => {
+    const app = await boot(newDbPath(), configured(), { requirePassword: true });
+    const { id, access } = await tokens(app, 'ada');
+    for (const claims of [id, access]) {
+      expect(claims[EXT_COMPANY]).toBe('Analytical Engines');
+      expect(claims[EXT_POINTS]).toBe(42);
+      expect(claims[EXT_TERMS]).toBe(true);
+    }
+  });
+
+  it('omits a claim the user has no value for', async () => {
+    const app = await boot(newDbPath(), configured(), { requirePassword: true });
+    const { id, access } = await tokens(app, 'grace@example.dev');
+    for (const claims of [id, access]) {
+      expect(claims).not.toHaveProperty(EXT_COMPANY);
+      expect(claims).not.toHaveProperty(EXT_POINTS);
+    }
+  });
+
+  it('does not warn for declared attributes but still flags foreign and undeclared names', () => {
+    const doc = configured();
+    doc.apps
+      .find((a: Doc) => a.appId === SPA)
+      .optionalClaims.idToken.push(
+        { name: 'extension_dddddddd111100000000000000000001_Nope' },
+        { name: 'extension_eeeeeeee111100000000000000000001_Company' },
+      );
+    const warnings = parseDirectory(doc, 'test-directory.json').warnings;
+    expect(warnings).toHaveLength(2);
+    expect(warnings.some((w) => w.includes('_Nope'))).toBe(true);
+    expect(warnings.some((w) => w.includes('eeeeeeee'))).toBe(true);
   });
 });
