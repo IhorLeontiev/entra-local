@@ -122,6 +122,10 @@ Validate it like any Entra-issued token (this is also what Microsoft's "Protect 
 
 The receiver must be able to reach the emulator to fetch the keys.
 
+The same token and the same checks apply to the [token issuance callout](token-issuance-callout.md), which also
+lists the settings for receivers built on Microsoft's `Microsoft.Azure.WebJobs.Extensions.AuthenticationEvents`
+library.
+
 ## Response
 
 The receiver must answer **HTTP 200** with `Content-Type: application/json` and exactly one action:
