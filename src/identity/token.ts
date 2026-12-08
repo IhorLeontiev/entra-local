@@ -9,6 +9,7 @@ import { authenticateClient, field, type Body } from './clientAuth.js';
 import { autoGrantedRoles, resolveClientCredentialScope } from './clientCredentials.js';
 import { DEVICE_CODE_GRANT, handleDeviceCodeGrant } from './deviceCode.js';
 import { sendOAuthError } from './oauthErrors.js';
+import { TokenIssuanceCalloutError } from './tokenIssuanceCallout.js';
 import { entraTraceHeaders } from './requestTrace.js';
 
 /**
@@ -386,7 +387,19 @@ export function registerTokenRoute(
         });
         return;
       }
-      await handler(request, reply, ctx, body);
+      try {
+        await handler(request, reply, ctx, body);
+      } catch (err) {
+        if (!(err instanceof TokenIssuanceCalloutError)) throw err;
+        // The OnTokenIssuanceStart callout failed: no token is issued.
+        sendOAuthError(reply, {
+          error: 'server_error',
+          status: 400,
+          errorCodes: [1100001],
+          description: err.description,
+          correlationId: correlationId(request),
+        });
+      }
     },
   );
 }

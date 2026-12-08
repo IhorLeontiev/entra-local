@@ -9,6 +9,11 @@ import {
   scopeNames,
   scopeString,
 } from './claims.js';
+import {
+  applyProvidedClaims,
+  type ProvidedClaims,
+  type TokenIssuanceCallout,
+} from '../identity/tokenIssuanceCallout.js';
 import type { SigningService } from './keys.js';
 import { mintAccessToken, mintIdToken } from './mint.js';
 import type { RefreshTokenService } from './refresh.js';
@@ -88,7 +93,15 @@ export interface TokenResponseBuilderDeps {
   clock: () => number;
   /** Optional warning sink for unsupported configured optional claims (defaults to no-op). */
   warn?: (message: string) => void;
+  /** The OnTokenIssuanceStart custom claims provider callout; absent unless configured. */
+  tokenIssuance?: TokenIssuanceCallout;
 }
+
+/**
+ * The grants whose delegated tokens go through the OnTokenIssuanceStart callout. A refresh token
+ * redemption does not (what Entra does there is unverified), nor does client credentials (no user).
+ */
+const CALLOUT_GRANTS: readonly GrantType[] = ['authorization_code', 'device_code', 'native'];
 
 export interface TokenResponseBuilder {
   buildTokenResponse(params: BuildTokenResponseParams): Promise<TokenResponse>;
@@ -100,6 +113,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
   const accessLifetime = config.tokenLifetimes.accessToken;
   const idLifetime = config.tokenLifetimes.idToken;
   const warn = deps.warn ?? (() => {});
+  const { tokenIssuance } = deps;
 
   /** Log a warning for each configured optional claim Entra Local does not support. */
   const warnUnsupported = (appId: string, kind: string, names: string[]): void => {
@@ -115,6 +129,28 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
       const delegated = user !== null;
       const audience = params.audience ?? resolveAudience(params.resource, config, store);
       const names = scopeNames(params.scopes);
+
+      // OnTokenIssuanceStart: one call per token response, before anything is minted. A failure
+      // throws (the token endpoint answers with the error); no token is issued.
+      let provided: ProvidedClaims = {};
+      if (
+        delegated &&
+        tokenIssuance?.appliesTo(params.app.appId) &&
+        CALLOUT_GRANTS.includes(params.grant)
+      ) {
+        provided = await tokenIssuance.provideClaims({
+          tenantId,
+          client: params.app,
+          resource: { appId: audience, registration: store.apps.getByAppId(audience) },
+          user,
+          clientIp: params.ipAddress,
+        });
+      }
+      const applyProvided = (target: Record<string, unknown>, kind: string): void => {
+        for (const name of applyProvidedClaims(target, provided)) {
+          warn(`Ignoring the protected claim '${name}' from the token issuance callout (${kind}).`);
+        }
+      };
 
       // Access-token optional/group claims come from the *resource/API* app registration (the app
       // whose appId equals the resolved audience), never the client — unless the client is the
@@ -159,6 +195,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
             lifetimeSeconds: accessLifetime,
           });
       Object.assign(accessPayload, accessClaims);
+      applyProvided(accessPayload, 'access token');
 
       const accessToken = await mintAccessToken(signing, tenantId, accessPayload);
 
@@ -194,6 +231,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           lifetimeSeconds: idLifetime,
         });
         Object.assign(idPayload, idResolved.claims);
+        applyProvided(idPayload, 'ID token');
         response.id_token = await mintIdToken(signing, tenantId, idPayload);
       }
 
