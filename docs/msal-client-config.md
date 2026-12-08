@@ -34,7 +34,7 @@ authority.
 **External ID authority forms.** With a directory file `tenant.domain` (see
 [External ID recipe](external-id-recipe.md)), `<origin>/<tenant.domain>` and `<origin>/<subdomain>.onmicrosoft.com`
 are accepted as the tenant segment too (the GUID issuer is unchanged). In External ID mode the discovery document
-adds the `ciamlogin.com` fields (`cloud_instance_name`, `msgraph_host`, ...).
+adds the `ciamlogin.com` fields (`cloud_instance_name`, `msgraph_host`, ...) when the issuer host ends in `.ciamlogin.com` or the directory file declares any `userFlows`. The ciamlogin host is not accepted as the tenant segment (`<origin>/<label>.ciamlogin.com/...` answers 404; only the GUID, the domain forms and the literal aliases are), so list `<label>.ciamlogin.com` in `knownAuthorities`.
 
 ## Configuration matrix
 

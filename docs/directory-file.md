@@ -27,6 +27,9 @@ docker run -p 8443:8443 -v entra-local-data:/app/data \
   ghcr.io/cmaneu/entra-local
 ```
 
+The Helm chart mounts no volume for such a file, so `SEED_FILE` there needs a custom volume (and mount) added to
+the chart.
+
 A complete example is in [`entra-local.directory.example.json`](../entra-local.directory.example.json).
 Add `"$schema": "./schemas/directory.v1.schema.json"` for editor completion and validation; the schema is
 [`schemas/directory.v1.schema.json`](../schemas/directory.v1.schema.json).
@@ -129,7 +132,16 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
       "displayName": "Sign up and sign in",
       "applications": ["<app id>"], // an app is in at most one flow
       "attributes": ["givenName", "surname", "Company", "AcceptedTerms"],
-      "mfa": { "required": true, "methods": ["email"] }, // optional, see docs/mfa.md
+      "signInMethod": "emailPassword", // optional: emailPassword (default) | emailOtp
+      "identityProviders": ["google"], // optional, ids declared in identityProviders below
+      "mfa": { "required": true, "methods": ["email"] }, // optional, see mfa.md
+    },
+  ],
+  "identityProviders": [
+    {
+      "id": "google",
+      "type": "google", // google | facebook | apple | oidc
+      "profiles": [{ "sub": "g-1", "email": "ada@gmail.test", "givenName": "Ada", "surname": "Lovelace" }],
     },
   ],
   "users": [
@@ -159,10 +171,13 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
 - **`userFlows`** say which attributes an app collects at sign-up: `givenName`, `surname`, `displayName` or a
   declared custom attribute. **All listed attributes are required** (a required boolean must be `true`); the
   e-mail address is implicit. Applications must be declared in `apps`, and an app is in at most one flow.
-  Flows are read from the loaded file at runtime (there are no tables); they are used by native
-  [sign-up](native-auth.md#sign-up) and the shared create-user-from-flow helper
-  (`src/identity/userFlows.ts`). Native sign-up names custom attributes by their wire name, and an app that
-  is in no flow collects `givenName` and `surname`.
+  Flows are read from the loaded file at runtime (there are no tables); both hosted
+  [sign-up](self-service.md) and native [sign-up](native-auth.md#sign-up) use them to collect the attributes
+  and create the user. Native sign-up names custom attributes by their wire name, and an app that is in no
+  flow collects `givenName` and `surname`.
+- **`userFlows[].signInMethod`** (optional) is how the flow's apps sign in: `emailPassword` (default) or
+  `emailOtp`, a passwordless sign-in with an e-mail one-time passcode on the hosted pages and in native
+  authentication. See [Sign-in behaviour](sign-in-behaviour.md#email-one-time-passcode-passwordless).
 - **`identityProviders`** declare simulated social / federated providers (`google`, `facebook`, `apple`,
   `oidc`) and `userFlows[].identityProviders` lists the ones a flow offers next to the local account. See
   [Federation](federation.md). An `oidc` provider needs an `issuer` (its `idp` claim); the other types have a
