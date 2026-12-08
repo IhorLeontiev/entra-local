@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import {
   GROUP_MEMBERSHIP_CLAIMS_VALUES,
+  SIGN_IN_TYPES,
   type CustomAttributeValue,
   type GroupMembershipClaims,
   type OptionalClaim,
+  type SignInType,
 } from '../store/types.js';
 import { isSupportedOptionalClaim } from '../tokens/tokenConfig.js';
 import {
@@ -68,7 +70,7 @@ const zCustomAttributeDecl = z
 
 const zIdentity = z
   .object({
-    signInType: z.enum(['emailAddress', 'userName']),
+    signInType: z.enum(SIGN_IN_TYPES),
     issuer: z.string().min(1).optional(),
     issuerAssignedId: z.string().min(1),
   })
@@ -217,7 +219,7 @@ export interface ResolvedUser {
   accountEnabled: boolean;
   /** Sign-in identities; an omitted `issuer` is the tenant domain (resolved when applied). */
   identities: {
-    signInType: 'emailAddress' | 'userName';
+    signInType: SignInType;
     issuer: string | null;
     issuerAssignedId: string;
   }[];

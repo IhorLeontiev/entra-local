@@ -220,6 +220,10 @@ Entra Local records which users, groups and apps it applied from the file (table
 
 ## Notes for contributors
 
-The CIAM model is migration `004` (`users.custom_attributes`, `user_identities`, `deleted_items`).
-The tracking table is migration `003`. Upstream PR #37 also adds a `migration-003`; whichever merges second
-must renumber (see `specs/2026-12-05_29-directory-seed-file.md`).
+The CIAM model is migration `1002` (`users.custom_attributes`, `user_identities`, `deleted_items`).
+The tracking table is migration `1001`. Versions 1-999 belong to upstream; this fork's migrations start at
+1001 so they never collide. `schema_migrations` records each migration's name, and start-up fails with a
+clear error when a recorded name differs from the code's (reset the data directory; the directory file
+restores its data). A database migrated by an earlier build of this fork (versions 3 and 4) is renumbered
+to 1001 and 1002 automatically. Sign-in types are validated in code (`SIGN_IN_TYPES`), not by a CHECK
+constraint; a database created before this change keeps its old CHECK.

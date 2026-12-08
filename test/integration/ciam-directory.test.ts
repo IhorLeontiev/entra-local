@@ -324,17 +324,18 @@ describe('Graph $select of identities and extension attributes', () => {
   });
 });
 
-describe('migration 004 on an existing database', () => {
-  it('upgrades a version-3 database, keeping its users', () => {
+describe('migration 1002 on an existing database', () => {
+  it('upgrades a database at version 1001, keeping its users', () => {
     const dbPath = newDbPath();
     const db = openDatabase(dbPath);
     db.exec(
-      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);',
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, name TEXT);',
     );
-    for (const m of MIGRATIONS.filter((x) => x.version <= 3)) {
+    for (const m of MIGRATIONS.filter((x) => x.version <= 1001)) {
       db.exec(m.sql);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, 1)').run(
+      db.prepare('INSERT INTO schema_migrations (version, applied_at, name) VALUES (?, 1, ?)').run(
         m.version,
+        m.name,
       );
     }
     db.prepare(
@@ -345,7 +346,7 @@ describe('migration 004 on an existing database', () => {
        VALUES ('u1', ?, 'old@x.dev', 'Old', 1)`,
     ).run(T);
 
-    expect(runMigrations(db, () => 2)).toEqual([4]);
+    expect(runMigrations(db, () => 2)).toEqual([1002]);
     expect(runMigrations(db, () => 3)).toEqual([]);
 
     const row = db.prepare('SELECT custom_attributes FROM users WHERE id = ?').get('u1');

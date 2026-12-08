@@ -27,7 +27,7 @@ from the attributes a flow collects.
 
 ### In scope
 
-- Migration 004 (additive): `users.custom_attributes`, `user_identities`, `deleted_items`.
+- Migration 1002 (additive; originally 004): `users.custom_attributes`, `user_identities`, `deleted_items`.
 - Directory file (still `version: 1`, all new fields optional): zod schema, JSON Schema, example, docs.
 - `src/identity/userFlows.ts`: `flowForApp`, `extensionName` / `parseExtensionName`, `validateAttributes`,
   `createUserFromFlow`.
@@ -48,7 +48,7 @@ from the attributes a flow collects.
 
 ## Contract
 
-### Schema (migration 004)
+### Schema (migration 1002)
 
 | Object | Definition |
 |---|---|

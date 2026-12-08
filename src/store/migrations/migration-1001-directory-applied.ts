@@ -1,5 +1,5 @@
 /**
- * Migration 003 — tracking table for entities applied from the declarative directory file
+ * Migration 1001 — tracking table for entities applied from the declarative directory file
  * (`SEED_FILE`, spec #29).
  *
  * One row per top-level entity (`user`, `group`, `app`) the file declared on its last apply. On the
@@ -9,7 +9,7 @@
  *
  * Purely additive: existing databases keep working and the table stays empty without a file.
  */
-export const MIGRATION_003_DIRECTORY_APPLIED = `
+export const MIGRATION_1001_DIRECTORY_APPLIED = `
 CREATE TABLE directory_applied (
   kind       TEXT NOT NULL CHECK (kind IN ('user', 'group', 'app')),
   id         TEXT NOT NULL,
