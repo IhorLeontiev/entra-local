@@ -705,3 +705,24 @@
 - **Decision**: Migration 1005 adds a nullable `authorization_codes.amr`. `buildTokenResponse` takes an optional `amr` and sets the claim on the ID and access tokens only when it is non-empty. Native `mfa_oob` passes `['pwd','mfa']` directly. Other sign-ins and refresh-token redemptions get no `amr`.
 - **Rationale**: Adding `amr` to non-MFA tokens would change every token the emulator issues. A nullable column is the minimal change.
 - **Alternatives**: An in-memory set of MFA auth codes consulted by the token endpoint (not durable, hidden coupling); emitting `amr` for all sign-ins (changes existing output).
+
+### SSO sessions record the amr of their sign-in; MFA apps need `mfa` in it
+- **Date**: 2026-12-08
+- **Context**: A session from an app without MFA, or from device-code approval, was reused silently for an MFA app, and an MFA session lost `amr` on later SSO codes.
+- **Decision**: `sessions.amr` (migration 1007). An app that requires MFA accepts only a session whose `amr` includes `mfa` (interactive step-up, or `interaction_required` / AADSTS50076 with `prompt=none`, provisional wording). SSO codes carry the session `amr` when it includes `mfa`. emailOtp apps are exempt. Device-code approval runs the same challenge; device-code tokens carry no `amr` (provisional).
+- **Rationale**: Mirrors Conditional Access "require multifactor authentication"; closes the bypass.
+- **Alternatives**: Keep the provisional "session skips MFA" note; re-challenge on every request.
+
+### Hosted MFA challenge state is bounded and single-use
+- **Date**: 2026-12-08
+- **Context**: `__el_mfa` had no lifetime, and a verified code could be replayed.
+- **Decision**: A 15-minute flow deadline preserved across resends, and an in-memory ledger so a code is one-time and a resend invalidates the earlier one. Native `/token` fails closed (`invalid_grant` 50076, provisional) when MFA applies and the client lacks `mfa_required`.
+- **Rationale**: Matches native behaviour and the self-service state convention.
+- **Alternatives**: Persist consumed codes in the store (not needed: states are short-lived, and a restart only ends in-flight challenges).
+
+### Native `invalid_attributes` entries are `{ name }` only
+- **Date**: 2026-12-08
+- **Context**: A callout's validation messages were put in `message` fields that Learn does not document, and a page-level message was lost.
+- **Decision**: Entries are `{ name }`; the page message and `<name>: <message>` pairs go to `error_description`. This supersedes the `{name, message}` shape in "Native Submit callout fires in the final sign-up step".
+- **Rationale**: Learn documents `invalid_attributes` as an array of objects naming the attributes, with no message field.
+- **Alternatives**: Keep `{ name, message }` (provisional).
