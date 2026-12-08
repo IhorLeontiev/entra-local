@@ -49,7 +49,7 @@ describe('buildOtpSendPayload', () => {
     expect(p.type).toBe('microsoft.graph.authenticationEvent.emailOtpSend');
     expect(p.source).toBe(`/tenants/${TEST_TENANT_ID}/applications/${SEED.appSpaId}`);
     expect(p.data['@odata.type']).toBe(OTP_SEND_DATA_TYPE);
-    expect(p.data.otpContext).toEqual({ identifier: REQ.to, oneTimeCode: REQ.code });
+    expect(p.data.otpContext).toEqual({ identifier: REQ.to, onetimecode: REQ.code });
     expect(p.data.tenantId).toBe(TEST_TENANT_ID);
     const ctx = p.data.authenticationContext;
     expect(ctx.correlationId).toBe(correlationId);
@@ -244,7 +244,7 @@ describe('createOtpCalloutSender', () => {
     expect(headers['content-type']).toBe('application/json');
     expect(headers.authorization).toBe(`Bearer ${TOKEN}`);
     const body = JSON.parse(init.body as string) as { data: { otpContext: unknown } };
-    expect(body.data.otpContext).toEqual({ identifier: REQ.to, oneTimeCode: REQ.code });
+    expect(body.data.otpContext).toEqual({ identifier: REQ.to, onetimecode: REQ.code });
     expect(t.minted).toEqual([SEED.appDaemonId]);
   });
 

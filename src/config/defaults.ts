@@ -25,6 +25,8 @@ export const DEFAULTS = {
   graphWrites: false,
   otpSendCalloutTimeoutMs: 2000,
   otpSendCalloutMaxRetries: 1,
+  tokenIssuanceCalloutTimeoutMs: 2000,
+  tokenIssuanceCalloutMaxRetries: 1,
   tokenLifetimeAuthCode: 300,
   tokenLifetimeId: 3600,
   tokenLifetimeAccess: 3600,

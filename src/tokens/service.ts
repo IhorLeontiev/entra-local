@@ -28,6 +28,11 @@ import {
   type RedeemRefreshTokenResult,
 } from './refresh.js';
 import {
+  announceTokenIssuanceCallout,
+  createTokenIssuanceCallout,
+} from '../identity/tokenIssuanceCallout.js';
+import type { CalloutLog } from '../identity/customExtension.js';
+import {
   createTokenResponseBuilder,
   type BuildTokenResponseParams,
   type TokenResponse,
@@ -108,6 +113,10 @@ export interface CreateTokenServiceDeps {
   clock?: Clock;
   /** Optional warning sink for unsupported configured optional claims (defaults to no-op). */
   warn?: (message: string) => void;
+  /** Log sink of the token issuance callout (defaults to silent). */
+  calloutLog?: CalloutLog;
+  /** Tests: replaces `fetch` in the token issuance callout. */
+  calloutFetch?: typeof fetch;
 }
 
 /** Assemble the token service over the store, signing service and config. */
@@ -119,6 +128,32 @@ export function createTokenService(deps: CreateTokenServiceDeps): TokenService {
 
   const authCodes = createAuthCodeService(store, clock, config.tokenLifetimes.authCode);
   const refresh = createRefreshTokenService(store, clock, config.tokenLifetimes.refreshToken);
+  const mintCustomExtensionToken = ({ audience }: { audience: string }): Promise<string> =>
+    mintAccessToken(
+      signing,
+      tenantId,
+      buildCustomExtensionAccessClaims({
+        tenantId,
+        issuer,
+        audience,
+        now: clock(),
+        lifetimeSeconds: config.tokenLifetimes.accessToken,
+      }),
+    );
+  const silent: CalloutLog = { info: () => {}, warn: () => {}, error: () => {} };
+  const calloutLog = deps.calloutLog ?? silent;
+  if (config.tokenIssuanceCallout) {
+    announceTokenIssuanceCallout(config.tokenIssuanceCallout, store, calloutLog);
+  }
+  const tokenIssuance = config.tokenIssuanceCallout
+    ? createTokenIssuanceCallout({
+        config,
+        store,
+        mintToken: (audience) => mintCustomExtensionToken({ audience }),
+        log: calloutLog,
+        ...(deps.calloutFetch !== undefined ? { fetch: deps.calloutFetch } : {}),
+      })
+    : undefined;
   const responseBuilder = createTokenResponseBuilder({
     store,
     signing,
@@ -128,6 +163,7 @@ export function createTokenService(deps: CreateTokenServiceDeps): TokenService {
     tenantId,
     clock,
     ...(deps.warn !== undefined ? { warn: deps.warn } : {}),
+    ...(tokenIssuance !== undefined ? { tokenIssuance } : {}),
   });
   const validator = createAccessTokenValidator(signing, config, issuer, clock);
 
@@ -135,18 +171,7 @@ export function createTokenService(deps: CreateTokenServiceDeps): TokenService {
     buildTokenResponse: (params) => responseBuilder.buildTokenResponse(params),
     mintIdToken: (tid, claims) => mintIdToken(signing, tid, claims),
     mintAccessToken: (tid, claims) => mintAccessToken(signing, tid, claims),
-    mintCustomExtensionToken: ({ audience }) =>
-      mintAccessToken(
-        signing,
-        tenantId,
-        buildCustomExtensionAccessClaims({
-          tenantId,
-          issuer,
-          audience,
-          now: clock(),
-          lifetimeSeconds: config.tokenLifetimes.accessToken,
-        }),
-      ),
+    mintCustomExtensionToken,
     validateAccessToken: (bearer, opts) => validator(bearer, opts),
     issueAuthCode: (params) => authCodes.issueAuthCode(params),
     redeemAuthCode: (params) => authCodes.redeemAuthCode(params),
@@ -213,6 +238,11 @@ export function registerTokenService(app: FastifyInstance): void {
     signing: app.signing,
     config: app.config,
     warn: (message) => app.log.warn(message),
+    calloutLog: {
+      info: (message) => app.log.info(message),
+      warn: (message) => app.log.warn(message),
+      error: (message) => app.log.error(message),
+    },
   });
   app.decorate('tokenService', tokenService);
 }

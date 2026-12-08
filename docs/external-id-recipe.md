@@ -93,11 +93,18 @@ reset go to the receiver, and so do the codes of hosted sign-up and hosted passw
   `OTP_SEND_CALLOUT_RESOURCE`, `azp` = `99045fe1-7639-4a75-9d4a-577b6ca3810f` (the well-known authentication
   events app id, which the emulator uses for these tokens).
 - The body names the flow in `data.authenticationContext.requestType`, the address in
-  `data.otpContext.identifier` and the code in `data.otpContext.oneTimeCode`. Microsoft documents only the
+  `data.otpContext.identifier` and the code in `data.otpContext.onetimecode`. Microsoft documents only the
   `signUp` request type; the `signIn` and `passwordReset` strings are provisional until captured from a real
   tenant.
 - Answer 200 with the `continueWithDefaultBehavior` action:
   `{"data":{"@odata.type":"microsoft.graph.OnOtpSendResponseData","actions":[{"@odata.type":"microsoft.graph.OtpSend.continueWithDefaultBehavior"}]}}`.
+
+### Custom claims provider (OnTokenIssuanceStart)
+
+With `TOKEN_ISSUANCE_CALLOUT_URL` and `TOKEN_ISSUANCE_CALLOUT_RESOURCE` set, the emulator calls a receiver while
+it issues a delegated token (authorization code, device code, native authentication) and adds the claims the
+receiver returns to the ID token and the access token. The token the receiver gets is validated like the one
+above. See [Token issuance callout](token-issuance-callout.md).
 
 ## 7. Mobile on a LAN
 
