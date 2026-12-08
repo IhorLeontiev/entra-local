@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isReservedApiPath } from '../../src/http/pathmap.js';
-import { isAllowedTenant, tenantAllowlist } from '../../src/http/tenant.js';
+import { isAllowedTenant, tenantAllowlist, tenantDomainAliases } from '../../src/http/tenant.js';
 import { TEST_TENANT_ID } from '../helpers/constants.js';
 import { FIXTURES } from '../helpers/fixtures.js';
 
@@ -56,5 +56,24 @@ describe('tenant allowlist', () => {
     }
     expect(isAllowedTenant(FIXTURES.invalidTenant, TEST_TENANT_ID)).toBe(false);
     expect(isAllowedTenant('22222222-2222-2222-2222-222222222222', TEST_TENANT_ID)).toBe(false);
+  });
+});
+
+describe('tenant domain aliases', () => {
+  it('derives the domain and <subdomain>.onmicrosoft.com forms, lower-cased', () => {
+    expect(tenantDomainAliases({})).toEqual([]);
+    expect(
+      tenantDomainAliases({ directory: { tenant: { domain: 'Contoso.Example.com' } } } as never),
+    ).toEqual(['contoso.example.com', 'contoso.onmicrosoft.com']);
+    expect(
+      tenantDomainAliases({ directory: { tenant: { domain: 'x.onmicrosoft.com' } } } as never),
+    ).toEqual(['x.onmicrosoft.com']);
+  });
+
+  it('allows aliases case-insensitively and nothing else', () => {
+    const aliases = ['x.onmicrosoft.com'];
+    expect(isAllowedTenant('X.onmicrosoft.com', TEST_TENANT_ID, aliases)).toBe(true);
+    expect(isAllowedTenant('y.onmicrosoft.com', TEST_TENANT_ID, aliases)).toBe(false);
+    expect(isAllowedTenant('x.onmicrosoft.com', TEST_TENANT_ID)).toBe(false);
   });
 });
