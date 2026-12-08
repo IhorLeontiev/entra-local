@@ -103,6 +103,12 @@ function sameText(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/** The value of a `true` / `false` literal (any case), or `undefined` for any other token. */
+function booleanLiteral(t: Token): boolean | undefined {
+  if (t.type !== 'word' || !/^(true|false)$/i.test(t.value)) return undefined;
+  return t.value.toLowerCase() === 'true';
+}
+
 type StringProp = 'id' | 'mail' | 'userPrincipalName' | 'displayName' | 'givenName' | 'surname';
 
 // Maps, not object literals: `constructor` / `__proto__` / `toString` must not resolve.
@@ -156,9 +162,12 @@ class Parser {
     return t;
   }
 
-  private isKeyword(word: string): boolean {
+  /** Consume the next token when it is the keyword `word`. */
+  private acceptKeyword(word: string): boolean {
     const t = this.peek();
-    return t?.type === 'word' && t.value.toLowerCase() === word;
+    if (t?.type !== 'word' || t.value.toLowerCase() !== word) return false;
+    this.pos += 1;
+    return true;
   }
 
   private expect(type: 'lparen' | 'rparen' | 'comma' | 'colon'): void {
@@ -183,19 +192,13 @@ class Parser {
 
   private parseOr(): UserFilter {
     const parts = [this.parseAnd()];
-    while (this.isKeyword('or')) {
-      this.pos += 1;
-      parts.push(this.parseAnd());
-    }
+    while (this.acceptKeyword('or')) parts.push(this.parseAnd());
     return parts.length === 1 ? (parts[0] as UserFilter) : (s) => parts.some((p) => p(s));
   }
 
   private parseAnd(): UserFilter {
     const parts = [this.parseTerm()];
-    while (this.isKeyword('and')) {
-      this.pos += 1;
-      parts.push(this.parseTerm());
-    }
+    while (this.acceptKeyword('and')) parts.push(this.parseTerm());
     return parts.length === 1 ? (parts[0] as UserFilter) : (s) => parts.every((p) => p(s));
   }
 
@@ -232,10 +235,10 @@ class Parser {
       };
     }
     if (lower === 'accountenabled') {
-      if (lit.type !== 'word' || !/^(true|false)$/i.test(lit.value)) {
+      const want = booleanLiteral(lit);
+      if (want === undefined) {
         throw new FilterError('syntax', "'accountEnabled' compares to true or false.");
       }
-      const want = lit.value.toLowerCase() === 'true';
       return ({ user }) => user.accountEnabled === want;
     }
     if (lower.startsWith('extension_')) {
@@ -243,11 +246,11 @@ class Parser {
       if (attr === undefined) {
         throw new FilterError('unsupported', `Unknown extension property '${name}'.`);
       }
-      let want: CustomAttributeValue;
-      if (lit.type === 'string' || lit.type === 'number') want = lit.value;
-      else if (lit.type === 'word' && /^(true|false)$/i.test(lit.value)) {
-        want = lit.value.toLowerCase() === 'true';
-      } else throw new FilterError('syntax', 'Expected a string, number or boolean literal.');
+      const want: CustomAttributeValue | undefined =
+        lit.type === 'string' || lit.type === 'number' ? lit.value : booleanLiteral(lit);
+      if (want === undefined) {
+        throw new FilterError('syntax', 'Expected a string, number or boolean literal.');
+      }
       return ({ user }) => {
         const have = user.customAttributes[attr];
         if (have === undefined) return false;
@@ -283,10 +286,10 @@ class Parser {
     const variable = this.next();
     if (variable.type !== 'word') throw new FilterError('syntax', 'Expected a lambda variable.');
     this.expect('colon');
+    const prefix = `${variable.value.toLowerCase()}/`;
     const clauses: [keyof UserIdentity, string][] = [];
-    for (;;) {
+    do {
       const t = this.next();
-      const prefix = `${variable.value.toLowerCase()}/`;
       if (t.type !== 'word' || !t.value.toLowerCase().startsWith(prefix)) {
         throw new FilterError('syntax', `Expected a property of '${variable.value}'.`);
       }
@@ -298,12 +301,7 @@ class Parser {
       const lit = this.next();
       if (lit.type !== 'string') throw new FilterError('syntax', 'Expected a string literal.');
       clauses.push([prop, lit.value]);
-      if (this.isKeyword('and')) {
-        this.pos += 1;
-        continue;
-      }
-      break;
-    }
+    } while (this.acceptKeyword('and'));
     this.expect('rparen');
     return ({ identities }) =>
       identities().some((identity) => clauses.every(([p, v]) => sameText(identity[p], v)));
