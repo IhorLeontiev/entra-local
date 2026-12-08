@@ -130,3 +130,9 @@ sign-up state cannot be replayed into the reset). Resetting the password of a se
 the stored hash until the database is reset.
 
 Spec: [`specs/2026-12-05_31-password-reset.md`](../specs/2026-12-05_31-password-reset.md).
+
+## Email one-time passcode sign-in
+
+A user flow with `"signInMethod": "emailOtp"` replaces the hosted password / picker page with
+e-mail -> simulated code -> signed in, using the same code delivery (outbox, OnOtpSend callout) as
+sign-up. See [sign-in-behaviour.md](sign-in-behaviour.md#email-one-time-passcode-passwordless).

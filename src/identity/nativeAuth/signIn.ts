@@ -18,6 +18,7 @@ import {
   sendOobCode,
   sendRedirect,
 } from './common.js';
+import { usesEmailOtp } from '../userFlows.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
   hashNativeCode,
@@ -50,13 +51,15 @@ import {
 /**
  * The account decides: a user with a password gets `password`, a user without one gets `oob` (needs
  * a delivery address). Either falls back to `redirect` when the client did not offer the method.
+ * An app in an `emailOtp` user flow always gets `oob`, whether or not the account has a password.
  */
 export function chooseSignInMethod(
   user: User,
   address: string | null,
   offered: ReadonlySet<string>,
+  emailOtp = false,
 ): ChallengeType {
-  if (user.hasPassword) return offered.has('password') ? 'password' : 'redirect';
+  if (user.hasPassword && !emailOtp) return offered.has('password') ? 'password' : 'redirect';
   return offered.has('oob') && address !== null ? 'oob' : 'redirect';
 }
 
@@ -80,7 +83,8 @@ export async function handleInitiate(
   if (!user) return fail(request, reply, userNotFound());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
-  if (chooseSignInMethod(user, address, offered) === 'redirect') {
+  const emailOtp = usesEmailOtp(ctx.config, client.app.appId);
+  if (chooseSignInMethod(user, address, offered, emailOtp) === 'redirect') {
     return sendRedirect(reply);
   }
   sendJson(reply, {
@@ -122,7 +126,12 @@ export async function handleChallenge(
   if (!user) return fail(request, reply, userGone());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
-  const method = chooseSignInMethod(user, address, offered);
+  const method = chooseSignInMethod(
+    user,
+    address,
+    offered,
+    usesEmailOtp(ctx.config, client.app.appId),
+  );
 
   if (method === 'password') {
     return sendJson(reply, {

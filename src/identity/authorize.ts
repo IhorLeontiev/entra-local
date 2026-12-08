@@ -17,6 +17,13 @@ import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
 import { correlationId } from './token.js';
 import {
+  EMAIL_OTP_FLOW,
+  renderEmailOtpEntry,
+  runEmailOtpStep,
+  type EmailOtpState,
+} from './emailOtpSignIn.js';
+import { usesEmailOtp } from './userFlows.js';
+import {
   isPasswordResetEnabled,
   runSelfServiceStep,
   type SelfServiceBase,
@@ -116,6 +123,8 @@ interface ValidatedAuthorize {
   codeChallengeMethod?: string;
   prompt?: string;
   loginHint?: string;
+  /** `max_age` (seconds): a session older than this must re-authenticate. */
+  maxAge?: number;
 }
 
 type ValidationOutcome =
@@ -216,6 +225,15 @@ function validateAuthorize(source: ParamSource, store: Store, config: Config): V
     }
   }
 
+  const maxAgeRaw = getParam(source, 'max_age');
+  let maxAge: number | undefined;
+  if (maxAgeRaw !== undefined) {
+    if (!/^\d{1,10}$/.test(maxAgeRaw.trim())) {
+      return redirErr('invalid_request', "The 'max_age' parameter must be a non-negative integer.");
+    }
+    maxAge = Number(maxAgeRaw.trim());
+  }
+
   const validated: ValidatedAuthorize = {
     app,
     redirectUri,
@@ -231,6 +249,7 @@ function validateAuthorize(source: ParamSource, store: Store, config: Config): V
     ...(getParam(source, 'login_hint') !== undefined
       ? { loginHint: getParam(source, 'login_hint') }
       : {}),
+    ...(maxAge !== undefined ? { maxAge } : {}),
   };
   return { kind: 'ok', validated };
 }
@@ -320,6 +339,7 @@ function stateToValidated(state: AuthorizeState, app: AppRegistration): Validate
     ...(state.codeChallengeMethod !== undefined
       ? { codeChallengeMethod: state.codeChallengeMethod }
       : {}),
+    ...(state.maxAge !== undefined ? { maxAge: state.maxAge } : {}),
   };
 }
 
@@ -336,6 +356,7 @@ function validatedToState(v: ValidatedAuthorize): AuthorizeState {
     ...(v.nonce !== undefined ? { nonce: v.nonce } : {}),
     ...(v.codeChallenge !== undefined ? { codeChallenge: v.codeChallenge } : {}),
     ...(v.codeChallengeMethod !== undefined ? { codeChallengeMethod: v.codeChallengeMethod } : {}),
+    ...(v.maxAge !== undefined ? { maxAge: v.maxAge } : {}),
   };
 }
 
@@ -346,6 +367,8 @@ interface AuthorizeContext {
   signer: AuthStateSigner;
   /** Signer for the self-service flow's second state (`__el_ss`). */
   ssSigner: SignedStateSigner<SelfServiceState>;
+  /** Signer for the e-mail one-time-passcode sign-in's state (`__el_ss`). */
+  otpSigner: SignedStateSigner<EmailOtpState>;
   issuer: string;
 }
 
@@ -355,6 +378,7 @@ function issueCodeAndRedirect(
   ctx: AuthorizeContext,
   v: ValidatedAuthorize,
   user: User,
+  authTime: number,
 ): void {
   const code = ctx.tokenService.issueAuthCode({
     appId: v.app.appId,
@@ -365,6 +389,8 @@ function issueCodeAndRedirect(
     codeChallenge: v.codeChallenge ?? null,
     codeChallengeMethod: v.codeChallengeMethod ?? null,
     nonce: v.nonce ?? null,
+    authTime,
+    authTimeClaim: v.maxAge !== undefined,
   });
   const params = { code, ...(v.state !== undefined ? { state: v.state } : {}) };
 
@@ -398,7 +424,10 @@ function redirectError(
 }
 
 /** Resolve a valid (non-expired, enabled-user) session from the request cookie, if any. */
-function resolveSession(request: FastifyRequest, store: Store): User | undefined {
+function resolveSession(
+  request: FastifyRequest,
+  store: Store,
+): { user: User; authTime: number } | undefined {
   const sid = request.cookies[SESSION_COOKIE];
   if (!sid) return undefined;
   const now = Math.floor(Date.now() / 1000);
@@ -406,7 +435,17 @@ function resolveSession(request: FastifyRequest, store: Store): User | undefined
   if (!session || session.expiresAt <= now) return undefined;
   const user = store.users.getById(session.userId);
   if (!user || !user.accountEnabled) return undefined;
-  return user;
+  return { user, authTime: session.createdAt };
+}
+
+/** Whether `hint` (a `login_hint`) names `user`: UPN, mail or a sign-in identity, any case. */
+function hintMatches(store: Store, user: User, hint: string): boolean {
+  const lower = hint.trim().toLowerCase();
+  return (
+    user.userPrincipalName.toLowerCase() === lower ||
+    (user.mail ?? '').toLowerCase() === lower ||
+    store.users.listIdentities(user.id).some((i) => i.issuerAssignedId.toLowerCase() === lower)
+  );
 }
 
 /** Render the appropriate sign-in surface (account-picker or password form) for a validated req. */
@@ -420,6 +459,14 @@ function renderSignIn(
 ): void {
   const actionPath = `/${tenant}/${TENANT_ENDPOINTS.authorize}`;
   const signedState = ctx.signer.sign(validatedToState(v));
+  if (usesEmailOtp(ctx.config, v.app.appId)) {
+    sendHtml(
+      reply,
+      200,
+      renderEmailOtpEntry(selfServiceBase(request, ctx, tenant, v, signedState), v.loginHint ?? ''),
+    );
+    return;
+  }
   const shared = {
     actionPath,
     signedState,
@@ -453,6 +500,28 @@ function renderSignIn(
       error: opts.error ?? null,
     }),
   );
+}
+
+/** The page chrome shared by the self-service style pages (sign-up, reset, e-mail OTP). */
+function selfServiceBase(
+  request: FastifyRequest,
+  ctx: AuthorizeContext,
+  tenant: string,
+  v: ValidatedAuthorize,
+  signedState: string,
+): SelfServiceBase {
+  return {
+    actionPath: `/${tenant}/${TENANT_ENDPOINTS.authorize}`,
+    signedState,
+    appName: v.app.displayName,
+    continueTo: v.redirectUri,
+    tenantId: ctx.config.tenantId,
+    issuer: ctx.issuer,
+    clientId: v.app.appId,
+    locale: primaryLanguageTag(request.headers['accept-language']),
+    clientIp: request.ip,
+    correlationId: correlationId(request),
+  };
 }
 
 /** Enabled users for the configured tenant, ordered for a stable picker. */
@@ -489,18 +558,29 @@ async function handleInitialAuthorize(
 
   const v = outcome.validated;
   const prompt = v.prompt;
-  const sessionUser = resolveSession(request, ctx.store);
+  // The SSO session only counts when it is recent enough (`max_age`) and belongs to the account
+  // a `login_hint` names; otherwise the request needs an interactive sign-in.
+  const found = resolveSession(request, ctx.store);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const session =
+    found &&
+    (v.maxAge === undefined || nowSeconds - found.authTime <= v.maxAge) &&
+    (v.loginHint === undefined || hintMatches(ctx.store, found.user, v.loginHint))
+      ? found
+      : undefined;
 
   if (prompt === 'none') {
-    if (sessionUser) {
-      issueCodeAndRedirect(reply, ctx, v, sessionUser);
+    if (session) {
+      issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime);
     } else {
       redirectError(reply, {
         kind: 'redirectError',
         redirectUri: v.redirectUri,
         responseMode: v.responseMode,
         error: 'login_required',
-        description: 'No active emulator session; interactive sign-in is required.',
+        description:
+          'AADSTS50058: A silent sign-in request was sent but no user is signed in. ' +
+          'The session cookie is missing, expired, too old for max_age or belongs to another account.',
         ...(v.state !== undefined ? { state: v.state } : {}),
       });
     }
@@ -517,8 +597,8 @@ async function handleInitialAuthorize(
   }
 
   const forceInteractive = prompt === 'select_account' || prompt === 'login';
-  if (sessionUser && !forceInteractive) {
-    issueCodeAndRedirect(reply, ctx, v, sessionUser);
+  if (session && !forceInteractive) {
+    issueCodeAndRedirect(reply, ctx, v, session.user, session.authTime);
     return;
   }
 
@@ -573,6 +653,22 @@ async function handleSignInSubmit(
   // and sign-in is simply re-rendered (no state change). Device-code approval pages never offer
   // these flows (they do not pass the link options to the renderers).
   const flow = getParam(body, SS_FIELDS.flow);
+  if (flow === EMAIL_OTP_FLOW && usesEmailOtp(ctx.config, app.appId)) {
+    const outcome = await runEmailOtpStep(
+      {
+        store: ctx.store,
+        signer: ctx.otpSigner,
+        now: Date.now,
+        deliver: request.server.codeDelivery.deliverCode,
+      },
+      selfServiceBase(request, ctx, tenant, v, signed as string),
+      body,
+      '',
+    );
+    if (outcome.kind === 'html') sendHtml(reply, outcome.status, outcome.html);
+    else if (outcome.kind === 'signedIn') completeSignIn(request, reply, ctx, v, outcome.user);
+    return;
+  }
   if (flow !== undefined) {
     await handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
     return;
@@ -646,7 +742,7 @@ function completeSignIn(
   // Set after the session cookie so the session cookie stays the primary `Set-Cookie`.
   rememberRecentUpn(request, reply, user.userPrincipalName);
 
-  issueCodeAndRedirect(reply, ctx, v, user);
+  issueCodeAndRedirect(reply, ctx, v, user, now);
 }
 
 /** Run one self-service step and turn its outcome into a response. */
@@ -724,6 +820,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     tokenService: app.tokenService,
     signer: createAuthStateSigner(),
     ssSigner: createSignedStateSigner<SelfServiceState>(),
+    otpSigner: createSignedStateSigner<EmailOtpState>(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };

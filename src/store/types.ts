@@ -303,6 +303,10 @@ export interface AuthCode {
   codeChallenge: string | null;
   codeChallengeMethod: string | null;
   nonce: string | null;
+  /** Epoch seconds of the sign-in the code was issued from (`NULL`: unknown). */
+  authTime: number | null;
+  /** The authorize request carried `max_age`: the ID token carries `auth_time`. */
+  authTimeClaim: boolean;
   expiresAt: number;
   consumed: boolean;
   createdAt: number;
@@ -318,6 +322,8 @@ export interface NewAuthCode {
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
   nonce?: string | null;
+  authTime?: number | null;
+  authTimeClaim?: boolean;
   expiresAt: number;
 }
 

@@ -433,7 +433,7 @@ export interface SelfServicePageOptions {
   /** Optional error banner. */
   error?: string | null;
   /** Which self-service flow the page belongs to. */
-  flow: 'signup' | 'reset';
+  flow: 'signup' | 'reset' | 'otp';
 }
 
 /** Opening `<form>` + the hidden fields every self-service step carries. */
@@ -464,9 +464,10 @@ function ssPage(o: SelfServicePageOptions, heading: string, inner: string): stri
 /** Step 1 (both flows): ask for the e-mail address (prefilled from login_hint / typed username). */
 export function renderSelfServiceEmail(o: SelfServicePageOptions & { email: string }): string {
   const reset = o.flow === 'reset';
+  const otp = o.flow === 'otp';
   return ssPage(
     o,
-    reset ? 'Reset password' : 'Create account',
+    reset ? 'Reset password' : otp ? 'Sign in' : 'Create account',
     `${ssSub(o)}
   ${ssError(o)}
   ${ssFormOpen(o, 'email')}
@@ -476,11 +477,15 @@ export function renderSelfServiceEmail(o: SelfServicePageOptions & { email: stri
            value="${escapeHtml(o.email)}" />
     <button class="primary" type="submit">Next</button>
   </form>
-  ${ssFormOpen(o, 'signin')}
+  ${
+    otp
+      ? ''
+      : `${ssFormOpen(o, 'signin')}
     <input type="hidden" name="${SS_FIELDS.email}" value="${escapeHtml(o.email)}" />
     <p class="altform">${reset ? 'Remembered it?' : 'Already have an account?'}
        <button class="linkbtn" type="submit">Sign in</button></p>
-  </form>`,
+  </form>`
+  }`,
   );
 }
 

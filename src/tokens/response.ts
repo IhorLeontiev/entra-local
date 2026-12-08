@@ -74,6 +74,8 @@ export interface BuildTokenResponseParams {
   ipAddress?: string;
   /** Authentication/session time (epoch seconds), sourced into the `auth_time` optional claim. */
   authTime?: number;
+  /** Emit `auth_time` in the ID token regardless of optional-claim config (authorize `max_age`). */
+  includeAuthTimeClaim?: boolean;
   /** Override the build clock (seconds) for deterministic responses; defaults to the service clock. */
   now?: number;
 }
@@ -232,6 +234,9 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           lifetimeSeconds: idLifetime,
         });
         Object.assign(idPayload, idResolved.claims);
+        if (params.includeAuthTimeClaim && params.authTime !== undefined) {
+          idPayload.auth_time = params.authTime;
+        }
         applyProvided(idPayload, 'ID token');
         response.id_token = await mintIdToken(signing, tenantId, idPayload);
       }
