@@ -186,6 +186,19 @@ async function handleRefreshToken(
     requestedScopes,
   });
   if (!redeem.ok) {
+    if (redeem.reason) {
+      // Account problem, not a token problem: Entra AADSTS50057 (disabled) / AADSTS50034 (missing).
+      const disabled = redeem.reason === 'user_disabled';
+      sendOAuthError(reply, {
+        error: 'invalid_grant',
+        description: disabled
+          ? 'AADSTS50057: The user account is disabled.'
+          : 'AADSTS50034: The user account does not exist in this directory.',
+        errorCodes: [disabled ? 50057 : 50034],
+        correlationId: cid,
+      });
+      return;
+    }
     sendOAuthError(reply, {
       error: redeem.error,
       description:
