@@ -8,10 +8,12 @@ import {
   announceOtpCallout,
   buildOtpSendPayload,
   createOtpCalloutSender,
-  describeCalloutTarget,
   interpretOtpSendResponse,
-  resolveCalloutAudience,
 } from '../../src/identity/otpCallout.js';
+import {
+  describeCalloutTarget,
+  resolveCalloutAudience,
+} from '../../src/identity/customExtension.js';
 import { SEED } from '../../src/store/seed.js';
 import { servicePrincipalObjectId } from '../../src/tokens/claims.js';
 import { buildTestStore, type TestStore } from '../helpers/buildTestStore.js';

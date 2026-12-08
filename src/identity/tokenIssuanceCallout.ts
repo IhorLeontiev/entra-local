@@ -3,17 +3,19 @@ import type { Config } from '../config/schema.js';
 import { deterministicGuid } from '../config/directoryFile.js';
 import type { Store } from '../store/store.js';
 import type { AppRegistration, User } from '../store/types.js';
-import { servicePrincipalObjectId } from '../tokens/claims.js';
 import {
+  announceCallout,
+  calloutClient,
   createCustomExtensionCaller,
   customExtensionErrorDescription,
-  describeCalloutTarget,
   failure,
-  normalizeActionType,
   parseJsonAnswer,
-  resolveCalloutAudience,
+  servicePrincipalRef,
+  singleAction,
   type CalloutLog,
+  type CalloutServices,
   type Failed,
+  type ServicePrincipalRef,
 } from './customExtension.js';
 
 /**
@@ -234,19 +236,9 @@ export function isProtectedClaim(name: string): boolean {
   return PROTECTED.has(lower) || RESTRICTED_PREFIXES.some((p) => lower.startsWith(p));
 }
 
-const DEFAULT_LOCALE = 'en-us';
-const DEFAULT_CLIENT_IP = '127.0.0.1';
-
 /** A claim value Entra accepts from a claims provider: a string or an array of strings. */
 export type ProvidedClaimValue = string | string[];
 export type ProvidedClaims = Record<string, ProvidedClaimValue>;
-
-interface ServicePrincipalRef {
-  id: string;
-  appId: string;
-  appDisplayName: string;
-  displayName: string;
-}
 
 export interface TokenIssuanceCalloutRequest {
   type: typeof TOKEN_ISSUANCE_EVENT_TYPE;
@@ -281,20 +273,6 @@ export interface TokenIssuanceContext {
   correlationId?: string | undefined;
 }
 
-function servicePrincipal(
-  tenantId: string,
-  appId: string,
-  registration: AppRegistration | undefined,
-): ServicePrincipalRef {
-  const name = registration?.displayName ?? appId;
-  return {
-    id: servicePrincipalObjectId(tenantId, appId),
-    appId,
-    appDisplayName: name,
-    displayName: name,
-  };
-}
-
 /** `2016-03-01T15:23:40Z`: the format of the reference's `createdDateTime`. */
 function isoSeconds(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -326,12 +304,7 @@ export function buildTokenIssuancePayload(ctx: TokenIssuanceContext): TokenIssua
     ctx.graphResourceId !== undefined &&
     ctx.resource.appId.toLowerCase() === ctx.graphResourceId.toLowerCase();
   const resourceAppId = isGraph ? GRAPH_APP_ID : ctx.resource.appId;
-  const resourceSp = servicePrincipal(tenantId, resourceAppId, ctx.resource.registration);
-  if (isGraph) {
-    resourceSp.appDisplayName = 'Microsoft Graph';
-    resourceSp.displayName = 'Microsoft Graph';
-  }
-  const locale = ctx.locale?.toLowerCase() ?? DEFAULT_LOCALE;
+  const resourceName = isGraph ? 'Microsoft Graph' : ctx.resource.registration?.displayName;
   return {
     type: TOKEN_ISSUANCE_EVENT_TYPE,
     source: `/tenants/${tenantId}/applications/${resourceAppId}`,
@@ -344,10 +317,14 @@ export function buildTokenIssuancePayload(ctx: TokenIssuanceContext): TokenIssua
       ),
       authenticationContext: {
         correlationId: ctx.correlationId ?? randomUUID(),
-        client: { ip: ctx.clientIp ?? DEFAULT_CLIENT_IP, locale, market: locale },
+        client: calloutClient(ctx.clientIp, ctx.locale),
         protocol: 'OAUTH2.0',
-        clientServicePrincipal: servicePrincipal(tenantId, ctx.client.appId, ctx.client),
-        resourceServicePrincipal: resourceSp,
+        clientServicePrincipal: servicePrincipalRef(
+          tenantId,
+          ctx.client.appId,
+          ctx.client.displayName,
+        ),
+        resourceServicePrincipal: servicePrincipalRef(tenantId, resourceAppId, resourceName),
         user: userObject(ctx.user),
       },
     },
@@ -366,15 +343,9 @@ export function interpretTokenIssuanceResponse(
 ): { ok: true; claims: ProvidedClaims } | Failed {
   const answer = parseJsonAnswer(status, contentType, body);
   if (!answer.ok) return answer;
-  const actions = (answer.json as { data?: { actions?: unknown } } | null)?.data?.actions;
-  if (!Array.isArray(actions) || actions.length !== 1) {
-    return failure('invalidActionCount', false, '', body);
-  }
-  const action = actions[0] as Record<string, unknown> | null;
-  if (normalizeActionType(action?.['@odata.type']) !== PROVIDE_CLAIMS_ACTION.toLowerCase()) {
-    return failure('invalidActionType', false, '', body);
-  }
-  const claims = action?.claims;
+  const action = singleAction(answer.json, PROVIDE_CLAIMS_ACTION, body);
+  if (!action.ok) return action;
+  const { claims } = action.action;
   if (claims === undefined || claims === null) return failure('nullClaims', false, '', body);
   if (typeof claims !== 'object' || Array.isArray(claims)) {
     return failure('invalidBody', false, 'claims is not an object', body);
@@ -443,27 +414,14 @@ export function announceTokenIssuanceCallout(
   store: Store,
   log: CalloutLog,
 ): void {
-  log.info(
-    `Token issuance callout enabled: ${describeCalloutTarget(callout.url)} ` +
-      `(resource ${callout.resource}, timeout ${callout.timeoutMs} ms, retries ${callout.maxRetries}, ` +
-      `apps ${callout.appIds.length > 0 ? callout.appIds.join(',') : 'all'})`,
-  );
-  if (resolveCalloutAudience(store, callout.resource) === undefined) {
-    log.warn(
-      `Token issuance callout resource '${callout.resource}' matches no registered application: ` +
-        'no token can be issued until an app with that id or app id URI exists',
-    );
-  }
+  const apps = callout.appIds.length > 0 ? callout.appIds.join(',') : 'all';
+  announceCallout('Token issuance callout', callout, { store, log }, 'no token can be issued', [
+    `apps ${apps}`,
+  ]);
 }
 
-export interface TokenIssuanceCalloutDeps {
+export interface TokenIssuanceCalloutDeps extends CalloutServices {
   config: Config;
-  store: Store;
-  mintToken: (audience: string) => Promise<string>;
-  log: CalloutLog;
-  /** Tests. */
-  fetch?: typeof fetch;
-  now?: () => number;
 }
 
 export interface TokenIssuanceCallout {
@@ -478,13 +436,9 @@ export function createTokenIssuanceCallout(deps: TokenIssuanceCalloutDeps): Toke
   if (!callout) throw new Error('createTokenIssuanceCallout needs config.tokenIssuanceCallout');
   const apps = new Set(callout.appIds.map((id) => id.toLowerCase()));
   const caller = createCustomExtensionCaller({
+    ...deps,
     endpoint: callout,
     label: 'Token issuance callout',
-    store: deps.store,
-    mintToken: deps.mintToken,
-    log: deps.log,
-    ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
   });
 
   return {

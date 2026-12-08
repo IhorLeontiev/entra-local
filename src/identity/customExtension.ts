@@ -1,4 +1,6 @@
+import type { CalloutEndpoint } from '../config/schema.js';
 import type { Store } from '../store/store.js';
+import { servicePrincipalObjectId } from '../tokens/claims.js';
 
 /**
  * The generic part of an Entra custom authentication extension callout: the bearer token for the
@@ -63,7 +65,7 @@ export function failure(
   };
 }
 
-export function normalizeActionType(value: unknown): string {
+function normalizeActionType(value: unknown): string {
   return typeof value === 'string' ? value.replace(/^#/, '').toLowerCase() : '';
 }
 
@@ -90,6 +92,61 @@ export function parseJsonAnswer(
   } catch {
     return failure('invalidBody', false, '', body);
   }
+}
+
+/**
+ * The answer's only action, which must be of `actionType` (`@odata.type`, a leading `#` and the case
+ * ignored). `body` is the raw answer, kept for the failure's log line.
+ */
+export function singleAction(
+  json: unknown,
+  actionType: string,
+  body: string,
+): { ok: true; action: Record<string, unknown> } | Failed {
+  const actions = (json as { data?: { actions?: unknown } } | null)?.data?.actions;
+  if (!Array.isArray(actions) || actions.length !== 1) {
+    return failure('invalidActionCount', false, '', body);
+  }
+  const action = actions[0] as Record<string, unknown> | null;
+  if (action === null || normalizeActionType(action['@odata.type']) !== actionType.toLowerCase()) {
+    return failure('invalidActionType', false, '', body);
+  }
+  return { ok: true, action };
+}
+
+/** Default `client.locale`/`client.market` when the request has no `Accept-Language`. */
+const DEFAULT_LOCALE = 'en-us';
+const DEFAULT_CLIENT_IP = '127.0.0.1';
+
+/** A service principal as the callout payloads describe it. */
+export interface ServicePrincipalRef {
+  id: string;
+  appId: string;
+  appDisplayName: string;
+  displayName: string;
+}
+
+/** The service principal of `appId`; its names are `displayName`, else the app id. */
+export function servicePrincipalRef(
+  tenantId: string,
+  appId: string,
+  displayName: string = appId,
+): ServicePrincipalRef {
+  return {
+    id: servicePrincipalObjectId(tenantId, appId),
+    appId,
+    appDisplayName: displayName,
+    displayName,
+  };
+}
+
+/** The payload's `authenticationContext.client`, with the defaults for an unknown IP or locale. */
+export function calloutClient(
+  ip: string | undefined,
+  locale: string | undefined,
+): { ip: string; locale: string; market: string } {
+  const lower = locale?.toLowerCase() ?? DEFAULT_LOCALE;
+  return { ip: ip ?? DEFAULT_CLIENT_IP, locale: lower, market: lower };
 }
 
 /** The receiver app's id (GUID) for `resource` (app id or app id URI), if it is registered. */
@@ -138,7 +195,7 @@ function collectQuerySecrets(url: string): string[] {
   return secrets;
 }
 
-export function errorMessage(err: unknown): string {
+function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
@@ -154,19 +211,8 @@ export interface CalloutLog {
   error(message: string): void;
 }
 
-/** The settings every callout shares (the OTP and token issuance config blocks have this shape). */
-export interface CalloutEndpoint {
-  url: string;
-  /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
-  resource: string;
-  timeoutMs: number;
-  maxRetries: number;
-}
-
-export interface CustomExtensionCallerDeps {
-  endpoint: CalloutEndpoint;
-  /** Prefix of every log line, for example `OTP send callout`. */
-  label: string;
+/** What every callout needs besides its endpoint (the event modules' deps extend this). */
+export interface CalloutServices {
   store: Store;
   mintToken: (audience: string) => Promise<string>;
   log: CalloutLog;
@@ -174,6 +220,40 @@ export interface CustomExtensionCallerDeps {
   fetch?: typeof fetch;
   /** Milliseconds; durations in the logs. */
   now?: () => number;
+}
+
+export interface CustomExtensionCallerDeps extends CalloutServices {
+  endpoint: CalloutEndpoint;
+  /** Prefix of every log line, for example `OTP send callout`. */
+  label: string;
+}
+
+/**
+ * The one start-up line of a callout and, when its resource is not registered, a warning that
+ * `blocked` (for example `no code can be sent`) until it is. `settings` extends the line's list.
+ */
+export function announceCallout(
+  label: string,
+  endpoint: CalloutEndpoint,
+  services: Pick<CalloutServices, 'store' | 'log'>,
+  blocked: string,
+  settings: readonly string[] = [],
+): void {
+  const listed = [
+    `resource ${endpoint.resource}`,
+    `timeout ${endpoint.timeoutMs} ms`,
+    `retries ${endpoint.maxRetries}`,
+    ...settings,
+  ];
+  services.log.info(
+    `${label} enabled: ${describeCalloutTarget(endpoint.url)} (${listed.join(', ')})`,
+  );
+  if (resolveCalloutAudience(services.store, endpoint.resource) === undefined) {
+    services.log.warn(
+      `${label} resource '${endpoint.resource}' matches no registered application: ` +
+        `${blocked} until an app with that id or app id URI exists`,
+    );
+  }
 }
 
 export interface CustomExtensionCall<T> {

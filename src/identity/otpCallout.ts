@@ -3,7 +3,6 @@ import { deterministicGuid } from '../config/directoryFile.js';
 import { GUID_RE, type Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import type { AppRegistration } from '../store/types.js';
-import { servicePrincipalObjectId } from '../tokens/claims.js';
 import type {
   CodeDeliveryRequest,
   CodeDeliveryResult,
@@ -11,19 +10,17 @@ import type {
   OtpRequestType,
 } from './codeDelivery.js';
 import {
+  announceCallout,
+  calloutClient,
   createCustomExtensionCaller,
-  describeCalloutTarget,
-  failure,
-  normalizeActionType,
   parseJsonAnswer,
-  resolveCalloutAudience,
+  servicePrincipalRef,
+  singleAction,
   type CalloutLog,
-  type CalloutFailure,
+  type CalloutServices,
   type Failed,
+  type ServicePrincipalRef,
 } from './customExtension.js';
-
-// Kept here for the callers that import the OTP helpers from this module.
-export { describeCalloutTarget, resolveCalloutAudience, type CalloutFailure };
 
 /**
  * The OnOtpSend custom authentication extension callout: a {@link CodeSender} that posts every
@@ -37,17 +34,6 @@ export { describeCalloutTarget, resolveCalloutAudience, type CalloutFailure };
 export const OTP_SEND_EVENT_TYPE = 'microsoft.graph.authenticationEvent.emailOtpSend';
 export const OTP_SEND_DATA_TYPE = 'microsoft.graph.onOtpSendCalloutData';
 export const CONTINUE_ACTION = 'microsoft.graph.OtpSend.continueWithDefaultBehavior';
-
-/** Fallback `client.locale`/`client.market` when the request has no `Accept-Language`. */
-const DEFAULT_LOCALE = 'en-us';
-const DEFAULT_CLIENT_IP = '127.0.0.1';
-
-interface ServicePrincipalRef {
-  id: string;
-  appId: string;
-  appDisplayName: string;
-  displayName: string;
-}
 
 export interface OtpSendCalloutRequest {
   type: typeof OTP_SEND_EVENT_TYPE;
@@ -74,14 +60,7 @@ export function buildOtpSendPayload(
   ctx: { tenantId: string; client?: AppRegistration | undefined },
 ): OtpSendCalloutRequest {
   const { tenantId } = ctx;
-  const locale = req.locale?.toLowerCase() ?? DEFAULT_LOCALE;
-  const name = ctx.client?.displayName ?? req.clientId;
-  const sp: ServicePrincipalRef = {
-    id: servicePrincipalObjectId(tenantId, req.clientId),
-    appId: req.clientId,
-    appDisplayName: name,
-    displayName: name,
-  };
+  const sp = servicePrincipalRef(tenantId, req.clientId, ctx.client?.displayName);
   return {
     type: OTP_SEND_EVENT_TYPE,
     source: `/tenants/${tenantId}/applications/${req.clientId}`,
@@ -96,7 +75,7 @@ export function buildOtpSendPayload(
           req.correlationId !== undefined && GUID_RE.test(req.correlationId)
             ? req.correlationId
             : randomUUID(),
-        client: { ip: req.clientIp ?? DEFAULT_CLIENT_IP, locale, market: locale },
+        client: calloutClient(req.clientIp, req.locale),
         protocol: 'OAUTH2.0',
         requestType: req.requestType,
         // No resource is known when a code is sent; the documented example repeats the app.
@@ -118,16 +97,8 @@ export function interpretOtpSendResponse(
 ): { ok: true } | Failed {
   const answer = parseJsonAnswer(status, contentType, body);
   if (!answer.ok) return answer;
-  const parsed = answer.json;
-  const actions = (parsed as { data?: { actions?: unknown } } | null)?.data?.actions;
-  if (!Array.isArray(actions) || actions.length !== 1) {
-    return failure('invalidActionCount', false, '', body);
-  }
-  const type = (actions[0] as Record<string, unknown> | null)?.['@odata.type'];
-  if (normalizeActionType(type) !== CONTINUE_ACTION.toLowerCase()) {
-    return failure('invalidActionType', false, '', body);
-  }
-  return { ok: true };
+  const action = singleAction(answer.json, CONTINUE_ACTION, body);
+  return action.ok ? { ok: true } : action;
 }
 
 function noCodeSent(req: CodeDeliveryRequest): string {
@@ -144,40 +115,20 @@ export function announceOtpCallout(
   store: Store,
   log: CalloutLog,
 ): void {
-  log.info(
-    `OTP send callout enabled: ${describeCalloutTarget(callout.url)} ` +
-      `(resource ${callout.resource}, timeout ${callout.timeoutMs} ms, retries ${callout.maxRetries})`,
-  );
-  if (resolveCalloutAudience(store, callout.resource) === undefined) {
-    log.warn(
-      `OTP send callout resource '${callout.resource}' matches no registered application: ` +
-        'no code can be sent until an app with that id or app id URI exists',
-    );
-  }
+  announceCallout('OTP send callout', callout, { store, log }, 'no code can be sent');
 }
 
-export interface OtpCalloutDeps {
+export interface OtpCalloutDeps extends CalloutServices {
   config: Config;
-  store: Store;
-  mintToken: (audience: string) => Promise<string>;
-  log: CalloutLog;
-  /** Tests. */
-  fetch?: typeof fetch;
-  /** Milliseconds; durations in the logs. */
-  now?: () => number;
 }
 
 export function createOtpCalloutSender(deps: OtpCalloutDeps): CodeSender {
   const callout = deps.config.otpSendCallout;
   if (!callout) throw new Error('createOtpCalloutSender needs config.otpSendCallout');
   const caller = createCustomExtensionCaller({
+    ...deps,
     endpoint: callout,
     label: 'OTP send callout',
-    store: deps.store,
-    mintToken: deps.mintToken,
-    log: deps.log,
-    ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
   });
 
   return {
