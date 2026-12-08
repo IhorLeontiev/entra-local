@@ -455,6 +455,72 @@ describe('native authentication: the other grants call the receiver too', () => 
     expectClaimsAdded(res);
   });
 
+  it('oob grant: a failing receiver spends the code; a resend issues a fresh one that succeeds', async () => {
+    // Two failures (the request and its one retry), then the receiver recovers.
+    receiver.script = [{ status: 500, body: 'boom' }, { status: 500, body: 'boom' }, {}];
+    ctx = await buildTestApp({ nativeAuth: true, ...callout() });
+    const upn = 'otp.retry@entralocal.dev';
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: upn,
+      mail: upn,
+      displayName: 'Otp Retry',
+      accountEnabled: true,
+    });
+    const init = await post(INITIATE_PATH, {
+      client_id: SPA,
+      username: upn,
+      challenge_type: TYPES,
+    });
+    const initToken = (init.json() as { continuation_token: string }).continuation_token;
+    const chal = await post(CHALLENGE_PATH, {
+      client_id: SPA,
+      continuation_token: initToken,
+      challenge_type: TYPES,
+    });
+    const token = (chal.json() as { continuation_token: string }).continuation_token;
+    const grant = (code: string) =>
+      post(TOKEN_PATH, {
+        client_id: SPA,
+        continuation_token: token,
+        grant_type: 'oob',
+        oob: code,
+        scope: SCOPE,
+      });
+    const first = ctx.app.codeDelivery.outbox({ to: upn })[0]!.code;
+
+    const failed = await grant(first);
+    expect(failed.statusCode).toBe(400);
+    expect(failed.json()).toMatchObject({ error: 'server_error' });
+    expect(receiver.requests).toHaveLength(2);
+
+    // The code was consumed before the callout, so the same token + code is refused ...
+    const retry = await grant(first);
+    expect(retry.statusCode).toBe(400);
+    expect(retry.json()).toMatchObject({ error: 'invalid_grant', suberror: 'invalid_oob_value' });
+    expect(receiver.requests).toHaveLength(2);
+
+    // ... until a resend issues a fresh code, which now gets through.
+    const resend = await post(CHALLENGE_PATH, {
+      client_id: SPA,
+      continuation_token: initToken,
+      challenge_type: TYPES,
+    });
+    expect(resend.statusCode).toBe(200);
+    const sent = ctx.app.codeDelivery.outbox({ to: upn });
+    expect(sent).toHaveLength(2);
+    const fresh = sent[1]!.code;
+    const ok = await post(TOKEN_PATH, {
+      client_id: SPA,
+      continuation_token: (resend.json() as { continuation_token: string }).continuation_token,
+      grant_type: 'oob',
+      oob: fresh,
+      scope: SCOPE,
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(decodeJwt((ok.json() as TokenBody).access_token).DateOfBirth).toBe('01/01/2000');
+  });
+
   it('mfa_oob grant: calls it and adds the claims', async () => {
     ctx = await buildTestApp({
       nativeAuth: true,
