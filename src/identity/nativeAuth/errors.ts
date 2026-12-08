@@ -323,6 +323,20 @@ export function mfaRequired(continuationToken: string): NativeErrorPreset {
   };
 }
 
+/**
+ * MFA applies but the client cannot complete it inline (no `mfa_required` capability, or no strong
+ * method): the `/token` counterpart of the `redirect` challenge type, so the client falls back to
+ * the browser.
+ */
+// provisional: replace from golden fixtures (error code and text)
+export function mfaWebFallback(reason: string): NativeErrorPreset {
+  return {
+    error: 'invalid_grant',
+    errorCodes: [50076],
+    description: `AADSTS50076: Multifactor authentication is required and cannot be completed in the app (${reason}). Use the web sign-in.`,
+  };
+}
+
 // provisional: replace from golden fixtures (error code and text)
 export function unsupportedCapability(): NativeErrorPreset {
   return {

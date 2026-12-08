@@ -146,7 +146,10 @@ second factor: an e-mail one-time passcode. See [multifactor authentication](mfa
 A client that does not send `mfa_required` gets `{ "challenge_type": "redirect", "redirect_reason": "Client is
 missing mfa_required capability" }` from `initiate` (web fallback), as does a user with no e-mail address to
 send the code to. MFA applies after the password only; a user who signs in with an e-mail code is not asked.
-An unknown `capabilities` value is `invalid_request` (90100).
+An unknown `capabilities` value is `invalid_request` (90100). The `password` grant fails closed too: if MFA
+applies but the sign-in did not advertise `mfa_required` (or the user has no method), it answers `invalid_grant`
+(50076, no `suberror`, the text names the reason and says to use the web sign-in; provisional) instead of issuing
+tokens.
 
 ## Reading codes
 
@@ -198,6 +201,7 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 | Account without a password (reset `start`) | `invalid_request` | 500222 | |
 | Reset not enabled (reset `start`) | `invalid_request` | 90100 | |
 | MFA required (password step) | `invalid_grant` | 50076 | `suberror: mfa_required`, carries `continuation_token` (provisional code and text) |
+| MFA required, client cannot do it inline (password step) | `invalid_grant` | 50076 | no `suberror`; web fallback (provisional) |
 | Unsupported `capabilities` value | `invalid_request` | 90100 | provisional |
 | Unknown MFA method `id` | `invalid_request` | 90100 | provisional |
 | Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend |

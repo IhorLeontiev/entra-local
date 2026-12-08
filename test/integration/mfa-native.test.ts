@@ -192,6 +192,80 @@ describe('native MFA', () => {
     expect(ok.statusCode, ok.body).toBe(200);
   });
 
+  it('fails closed at /token when MFA applies but initiate did not take it into account', async () => {
+    await start(null);
+    const init = (await initiate()).json() as Json;
+    const ch = (
+      await post('challenge', {
+        client_id: MFA_APP,
+        continuation_token: init.continuation_token as string,
+      })
+    ).json() as Json;
+    // The user flow now requires MFA (as if it was switched on after `initiate`).
+    const flow = ctx.config.directory!.userFlows[0]! as { mfa?: unknown };
+    flow.mfa = { required: true, methods: ['email'] };
+    const res = await post('token', {
+      client_id: MFA_APP,
+      continuation_token: ch.continuation_token as string,
+      grant_type: 'password',
+      password: MFA_PASSWORD,
+      scope: SCOPE,
+    });
+    expect(res.statusCode).toBe(400);
+    const body = res.json() as Json;
+    expect(body).toMatchObject({ error: 'invalid_grant', error_codes: [50076] });
+    expect(body.access_token).toBeUndefined();
+    expect(body.suberror).toBeUndefined();
+  });
+
+  it('answers mfa_required at /token when the capability was advertised and MFA is switched on later', async () => {
+    await start(null);
+    const init = (await initiate({ capabilities: 'mfa_required' })).json() as Json;
+    const ch = (
+      await post('challenge', {
+        client_id: MFA_APP,
+        continuation_token: init.continuation_token as string,
+      })
+    ).json() as Json;
+    (ctx.config.directory!.userFlows[0]! as { mfa?: unknown }).mfa = {
+      required: true,
+      methods: ['email'],
+    };
+    const res = await post('token', {
+      client_id: MFA_APP,
+      continuation_token: ch.continuation_token as string,
+      grant_type: 'password',
+      password: MFA_PASSWORD,
+      scope: SCOPE,
+    });
+    expect(res.json()).toMatchObject({ error: 'invalid_grant', suberror: 'mfa_required' });
+  });
+
+  it('refuses a step mfa or mfa_oob token at the password and oob grants', async () => {
+    await start();
+    const mfaT = await mfaToken();
+    const challenged = (
+      await post('challenge', { client_id: MFA_APP, continuation_token: mfaT })
+    ).json() as Json;
+    const code = ctx.app.codeDelivery.outbox({ to: MFA_USER })[0]!.code;
+    for (const [token, grant, fields] of [
+      [mfaT, 'password', { password: MFA_PASSWORD }],
+      [challenged.continuation_token as string, 'password', { password: MFA_PASSWORD }],
+      [mfaT, 'oob', { oob: code }],
+      [challenged.continuation_token as string, 'oob', { oob: code }],
+    ] as const) {
+      const res = await post('token', {
+        client_id: MFA_APP,
+        continuation_token: token,
+        grant_type: grant,
+        scope: SCOPE,
+        ...fields,
+      });
+      expect(res.statusCode).toBe(400);
+      expect((res.json() as Json).access_token).toBeUndefined();
+    }
+  });
+
   it('a first-factor token cannot be redeemed with mfa_oob', async () => {
     await start();
     const init = (await initiate({ capabilities: 'mfa_required' })).json() as Json;

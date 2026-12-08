@@ -16,6 +16,7 @@ import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import { hashNativeCode, inSteps, type SignInState } from './continuationToken.js';
 import {
   mfaRequired,
+  mfaWebFallback,
   unknownMfaMethod,
   unsupportedCapability,
   userGone,
@@ -68,14 +69,20 @@ export function mfaRedirectReason(
   return capabilities.includes('mfa_required') ? null : 'Client is missing mfa_required capability';
 }
 
-/** The `mfa_required` error for a password that was right, or `null` when MFA does not apply. */
+/**
+ * What stands between a right password and the tokens when MFA applies, or `null` when it does not.
+ * Fails closed: a token whose sign-in did not advertise `mfa_required` (or whose user has no method)
+ * never gets tokens from the password alone; `initiate` normally sends such a client to the web
+ * fallback first, this is the same answer at `/token`.
+ */
 export function mfaRequiredAfterPassword(
   ctx: NativeAuthContext,
   user: User,
   state: SignInState,
 ): NativeErrorPreset | null {
+  const reason = mfaRedirectReason(ctx, user, state.clientId, state.capabilities ?? []);
+  if (reason !== null) return mfaWebFallback(reason);
   if (!mfaPolicyFor(ctx.config, state.clientId)) return null;
-  if (!(state.capabilities ?? []).includes('mfa_required')) return null;
   return mfaRequired(ctx.tokens.issue({ ...state, step: 'mfa', userId: user.id }));
 }
 
