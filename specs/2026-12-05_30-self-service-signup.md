@@ -47,6 +47,12 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 - Password reset (separate feature: #31, placeholder number).
 - Admin-API/portal changes; sign-up for the device-code approval page.
 
+> **Superseded by.** Of the items above, custom attributes and user flows are now covered by
+> [#33](2026-12-05_33-ciam-directory.md) and [hosted sign-up through user flows](2026-12-08_external-id-hosted-signup-user-flows.md),
+> social identity providers by [simulated federation](2026-12-08_external-id-federation.md), and callouts around the
+> attribute step by [attribute collection callouts](2026-12-08_external-id-attribute-collection-callouts.md). The list
+> above states the scope of this feature when it was written.
+
 ## Contract
 
 ### Config
