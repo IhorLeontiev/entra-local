@@ -39,7 +39,9 @@ const PAT = { id: 'aaaaaaaa-2222-0000-0000-000000000001', upn: 'pat@contoso.test
 const PAT_PASSWORD = 'Pat-Passw0rd!';
 const OTTO = { id: 'aaaaaaaa-2222-0000-0000-000000000002', upn: 'otto@contoso.test' };
 const FRED = { id: 'aaaaaaaa-2222-0000-0000-000000000003', upn: 'fred@gmail.test' };
-const NEW_USER = 'nia@contoso.test';
+/** A fresh address per call, so no test depends on what another one signed up or left in the outbox. */
+const newUserEmail = (prefix: string): string =>
+  `${prefix}-${randomUUID().slice(0, 8)}@contoso.test`;
 const NEW_USER_PASSWORD = 'Nia-Sign-Up-Pw1';
 
 let server: RunningServer;
@@ -198,6 +200,12 @@ async function classify(result) {
         out.error = String((e && (e.errorData ? JSON.stringify(e.errorData) : e.message)) || 'unknown');
         out.redirect = !!(e && typeof e.isRedirectRequired === 'function' && e.isRedirectRequired());
         out.redirectReason = e && e.errorData ? e.errorData.redirectReason : undefined;
+        // The SDK's own classification of a rejected code (sign-in/up/reset: isInvalidCode, MFA: isIncorrectChallenge).
+        out.invalidCode = !!(e && (
+          (typeof e.isInvalidCode === 'function' && e.isInvalidCode()) ||
+          (typeof e.isIncorrectChallenge === 'function' && e.isIncorrectChallenge())));
+        out.errorCode = e && e.errorData ? e.errorData.error : undefined;
+        out.subError = e && e.errorData ? e.errorData.subError : undefined;
       }
       if (kind === 'attributesRequired') out.requiredAttributes = result.state.getRequiredAttributes();
       if (kind === 'mfaRequired') out.authMethods = result.state.getAuthMethods();
@@ -225,6 +233,10 @@ window.init = async ({ clientId, capabilities }) => {
 };
 window.start = async (op, inputs) => classify(await app[op](inputs.scopes === 'default' ? { ...inputs, scopes } : inputs));
 window.step = async (method, arg) => classify(await state[method](arg));
+// Keep the current state so a step can be repeated on it later (a replay with the SDK's own state).
+let kept;
+window.keepState = () => { kept = state; return true; };
+window.stepOnKept = async (method, arg) => classify(await kept[method](arg));
 // Browser fallback: not awaited, the page navigates away to the hosted sign-in.
 window.startRedirect = (loginHint) => { app.loginRedirect({ scopes, loginHint }); return true; };
 window.finishRedirect = async () => {
@@ -311,6 +323,9 @@ interface StepResult {
   error?: string;
   redirect?: boolean;
   redirectReason?: string;
+  invalidCode?: boolean;
+  errorCode?: string;
+  subError?: string;
   requiredAttributes?: { name: string; required?: boolean }[];
   authMethods?: { id: string; challenge_type?: string; challenge_channel?: string }[];
   sentTo?: string;
@@ -324,6 +339,8 @@ type PageApi = {
   init(options: { clientId: string; capabilities?: string[] }): Promise<unknown>;
   start(op: string, inputs: unknown): Promise<unknown>;
   step(method: string, arg: unknown): Promise<unknown>;
+  keepState(): boolean;
+  stepOnKept(method: string, arg: unknown): Promise<unknown>;
   startRedirect(loginHint: string): boolean;
   finishRedirect(): Promise<unknown>;
 };
@@ -347,6 +364,26 @@ async function step(method: string, arg: unknown): Promise<StepResult> {
     method,
     arg,
   ] as const) as Promise<StepResult>;
+}
+
+/** Repeat a step on the state saved by `keepState` (the SDK object of an earlier step). */
+async function stepOnKept(method: string, arg: unknown): Promise<StepResult> {
+  return page.evaluate(([m, a]) => (globalThis as unknown as PageApi).stepOnKept(m, a), [
+    method,
+    arg,
+  ] as const) as Promise<StepResult>;
+}
+
+async function keepState(): Promise<void> {
+  await page.evaluate(() => (globalThis as unknown as PageApi).keepState());
+}
+
+/** The SDK recognises the failure as a rejected code, and the emulator answers `invalid_oob_value`. */
+function expectInvalidCode(result: StepResult): void {
+  expect(result.kind, JSON.stringify(result)).toBe('failed');
+  expect(result.invalidCode, JSON.stringify(result)).toBe(true);
+  expect(result.errorCode, JSON.stringify(result)).toBe('invalid_grant');
+  expect(result.subError, JSON.stringify(result)).toBe('invalid_oob_value');
 }
 
 /** Password, then the SDK's MFA step with the e-mail code from the outbox. */
@@ -381,9 +418,44 @@ describe('native authentication flows with @azure/msal-browser v4 custom-auth', 
 
   it('rejects a wrong e-mail code', async () => {
     await initApp(APP_OTP);
-    await start('signIn', { username: OTTO.upn, scopes: 'default' });
-    const bad = await step('submitCode', '00000000');
-    expect(bad.kind, JSON.stringify(bad)).toBe('failed');
+    const first = await start('signIn', { username: OTTO.upn, scopes: 'default' });
+    expect(first.kind, JSON.stringify(first)).toBe('codeRequired');
+    expectInvalidCode(await step('submitCode', '00000000'));
+  });
+
+  it('refuses an e-mail code that was already accepted when it is submitted again', async () => {
+    await initApp(APP_OTP);
+    const first = await start('signIn', { username: OTTO.upn, scopes: 'default' });
+    expect(first.kind, JSON.stringify(first)).toBe('codeRequired');
+    await keepState();
+    const code = await lastCode(OTTO.upn);
+    const done = await step('submitCode', code);
+    expect(done.kind, JSON.stringify(done)).toBe('completed');
+    // The SDK object of the code step still holds its continuation token; the code is spent.
+    expectInvalidCode(await stepOnKept('submitCode', code));
+  });
+
+  it('signs up without a password in an emailOtp app and signs in with a code', async () => {
+    const email = newUserEmail('omar');
+    await initApp(APP_OTP);
+    const first = await start('signUp', { username: email });
+    expect(first.kind, JSON.stringify(first)).toBe('codeRequired');
+    const attrs = await step('submitCode', await lastCode(email));
+    expect(attrs.kind, JSON.stringify(attrs)).toBe('attributesRequired');
+    const created = await step('submitAttributes', { givenName: 'Omar', surname: 'Otp' });
+    expect(created.kind, JSON.stringify(created)).toBe('completed');
+    const user = server.app.store.users.getByUpn(email);
+    expect(user?.givenName).toBe('Omar');
+    expect(user?.hasPassword).toBe(false);
+
+    await page.evaluate('sessionStorage.clear(); localStorage.clear()');
+    await initApp(APP_OTP);
+    const signIn = await start('signIn', { username: email, scopes: 'default' });
+    expect(signIn.kind, JSON.stringify(signIn)).toBe('codeRequired');
+    const done = await step('submitCode', await lastCode(email));
+    expect(done.kind, JSON.stringify(done)).toBe('completed');
+    expect(done.username).toBe(email);
+    expect(decodeJwt(done.idToken!).oid).toBe(user?.id);
   });
 
   it('completes MFA with an e-mail code and the tokens carry amr mfa', async () => {
@@ -400,16 +472,18 @@ describe('native authentication flows with @azure/msal-browser v4 custom-auth', 
     await initApp(APP_MFA, ['mfa_required']);
     await start('signIn', { username: PAT.upn, scopes: 'default' });
     const mfa = await step('submitPassword', PAT_PASSWORD);
-    await step('requestChallenge', mfa.authMethods![0]!.id);
-    const bad = await step('submitChallenge', '00000000');
-    expect(bad.kind, JSON.stringify(bad)).toBe('failed');
+    expect(mfa.kind, JSON.stringify(mfa)).toBe('mfaRequired');
+    const challenge = await step('requestChallenge', mfa.authMethods![0]!.id);
+    expect(challenge.kind, JSON.stringify(challenge)).toBe('mfaVerificationRequired');
+    expectInvalidCode(await step('submitChallenge', '00000000'));
   });
 
   it('answers the attributes step of sign-up with an extension attribute and puts it in the ID token', async () => {
+    const email = newUserEmail('nia');
     await initApp(APP_SIGNUP);
-    const first = await start('signUp', { username: NEW_USER, password: NEW_USER_PASSWORD });
+    const first = await start('signUp', { username: email, password: NEW_USER_PASSWORD });
     expect(first.kind, JSON.stringify(first)).toBe('codeRequired');
-    const attrs = await step('submitCode', await lastCode(NEW_USER));
+    const attrs = await step('submitCode', await lastCode(email));
     expect(attrs.kind, JSON.stringify(attrs)).toBe('attributesRequired');
     expect(attrs.requiredAttributes?.map((a) => a.name).sort()).toEqual(
       ['givenName', 'surname', COMPANY_CLAIM].sort(),
@@ -421,13 +495,13 @@ describe('native authentication flows with @azure/msal-browser v4 custom-auth', 
     });
     expect(created.kind, JSON.stringify(created)).toBe('completed');
 
-    const signIn = await start('signIn', { username: NEW_USER, scopes: 'default' });
+    const signIn = await start('signIn', { username: email, scopes: 'default' });
     expect(signIn.kind, JSON.stringify(signIn)).toBe('passwordRequired');
     const done = await step('submitPassword', NEW_USER_PASSWORD);
     expect(done.kind, JSON.stringify(done)).toBe('completed');
     const id = decodeJwt(done.idToken!);
     expect(id[COMPANY_CLAIM]).toBe('Contoso Ltd');
-    const user = server.app.store.users.getByUpn(NEW_USER);
+    const user = server.app.store.users.getByUpn(email);
     expect(user?.displayName).toBe('Nia Newcomer');
     expect(user?.givenName).toBe('Nia');
     expect(id.oid).toBe(user?.id);
