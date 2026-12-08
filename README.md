@@ -54,11 +54,28 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🧩 **OnTokenIssuanceStart callout (opt-in, dev only)** — `TOKEN_ISSUANCE_CALLOUT_URL` asks your REST endpoint
   for extra claims before delegated tokens are issued, like Entra's custom claims provider; see
   [docs/token-issuance-callout.md](docs/token-issuance-callout.md).
+- 🧾 **Attribute collection callouts (opt-in, dev only)** — `ATTRIBUTE_COLLECTION_START_URL` /
+  `ATTRIBUTE_COLLECTION_SUBMIT_URL` call your REST endpoint during sign-up (prefill, modify, validation errors,
+  block page) on the hosted pages and in native auth; see
+  [docs/attribute-collection-callout.md](docs/attribute-collection-callout.md).
+- 🌐 **Simulated social sign-in (directory file)** — declare Google, Facebook, Apple or custom OIDC
+  `identityProviders`, list them on a user flow, and the sign-in page offers "Continue with …" buttons that
+  open an offline simulated provider page; users are created just in time and tokens carry `idp`; see
+  [docs/federation.md](docs/federation.md).
+- 🔐 **Multifactor authentication (directory file)** — `userFlows[].mfa` requires an e-mail one-time passcode
+  as a second factor on hosted sign-in and in native auth (`mfa_required`, `/introspect`, `mfa_oob`); tokens
+  carry `amr`; see [docs/mfa.md](docs/mfa.md).
+- ✉️ **Sign-in session parity and e-mail OTP sign-in** — SSO honours `max_age`/`login_hint`, `prompt=none`
+  answers `login_required`, `auth_time` is emitted with `max_age`, and `signInMethod: emailOtp` user flows sign
+  in passwordless; see [docs/sign-in-behaviour.md](docs/sign-in-behaviour.md).
 - ✏️ **Graph user writes (opt-in, dev only)** — `GRAPH_WRITES=true` adds `POST`/`PATCH`/`DELETE` on users,
   `revokeSignInSessions`, permanent delete from the deleted items and JSON batching (`$batch`), so a service
   that provisions External ID users with the Graph SDK runs locally; see [docs/graph.md](docs/graph.md).
   `GET /users` supports a `$filter` subset (identity lookup, property equality, `startswith`, custom
   attributes); an unsupported filter answers 400 instead of being ignored.
+  Read-only directory objects (`/applications`, `/servicePrincipals`, `extensionProperties`,
+  `/identity/authenticationEventsFlows`, `/identity/identityProviders`, `/identity/customAuthenticationExtensions`,
+  `/organization`) follow the permissions Graph documents.
 - 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
   can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
   password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
@@ -464,6 +481,12 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | `TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS` | `tokenIssuanceCallout.timeoutMs` | `2000` | Per-attempt timeout of the callout, 200-2000. |
 | `TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES` | `tokenIssuanceCallout.maxRetries` | `1` | Retries after a timeout, connection error or 5xx, 0-1. |
 | `TOKEN_ISSUANCE_CALLOUT_APP_IDS` | `tokenIssuanceCallout.appIds` | all apps | Comma-separated client app ids the callout runs for. |
+| `ATTRIBUTE_COLLECTION_START_URL` | `attributeCollectionCallout.startUrl` | unset (off) | **Dev only.** OnAttributeCollectionStart endpoint, called before the sign-up attribute page (prefill, block). See [Attribute collection callouts](docs/attribute-collection-callout.md). |
+| `ATTRIBUTE_COLLECTION_SUBMIT_URL` | `attributeCollectionCallout.submitUrl` | unset (off) | **Dev only.** OnAttributeCollectionSubmit endpoint, called before the user is created (modify, validation error, block). |
+| `ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE` | `attributeCollectionCallout.resource` | unset | App id (GUID) or app id URI of the receiver's app registration; required with either URL. |
+| `ATTRIBUTE_COLLECTION_CALLOUT_TIMEOUT_MS` | `attributeCollectionCallout.timeoutMs` | `2000` | Per-attempt timeout, 200-2000. |
+| `ATTRIBUTE_COLLECTION_CALLOUT_MAX_RETRIES` | `attributeCollectionCallout.maxRetries` | `1` | Retries after a timeout, connection error or 5xx, 0-1. |
+| `ATTRIBUTE_COLLECTION_CALLOUT_APP_IDS` | `attributeCollectionCallout.appIds` | all apps | Comma-separated client app ids the callouts run for. |
 | `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication API: sign-in (`/initiate`, `/challenge`), sign-up and password reset (under `/signup/v1.0` and `/resetpassword/v1.0`; they also need `SELF_SERVICE_SIGNUP`, and `PASSWORD_RESET` with `REQUIRE_PASSWORD`), and the `password`, `oob` and `continuation_token` grants on `/token`; codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),

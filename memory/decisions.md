@@ -621,3 +621,87 @@
 - **Decision**: The protected set is the JWT restricted claim set from Microsoft Learn (Claims customization), plus the `xms_` and `extn.` prefixes, compared case-insensitively. `name`, `given_name` and `family_name` are not restricted.
 - **Rationale**: Entra refuses these as claim types for claims customization.
 - **Alternatives**: Keep the short list.
+
+### Directory-object Graph reads check per-endpoint permissions
+- **Date**: 2026-12-08
+- **Context**: `/applications`, `/servicePrincipals`, `/identity/*` and `/organization` are called by provisioning scripts and External ID apps; Learn lists a least-privileged permission for each.
+- **Decision**: These reads are always on and check the Learn permission: an app-only token (no oid) passes, a delegated token needs one listed scope in `scp` (403 Authorization_RequestDenied otherwise). `/organization` with only `User.Read` returns the limited object. `/me`, `/users`, `/groups` keep checking no permission.
+- **Rationale**: App-only tokens carry no roles in the emulator; scope checks stop the default sign-in tokens from reading tenant configuration. Matches the existing write rule in `src/graph/auth.ts`.
+- **Alternatives**: Token validity only (as `/users`); rejected because these objects expose tenant configuration. Role checks on app-only tokens; rejected because the emulator issues no roles.
+
+### Application and service principal object ids are derived from appId
+- **Date**: 2026-12-08
+- **Context**: The store keys apps by appId and has no object id, but Graph exposes `id` (object id) and `appId` separately.
+- **Decision**: `id` is `deterministicGuid(<tenantId>:application:<appId>)` (service principal: `:servicePrincipal:`). `/applications/{id}` takes the object id only; `(appId='…')` takes the appId. A synthetic `b2c-extensions-app` is listed when the directory declares `extensionAppId` that no app uses.
+- **Rationale**: Stable across restarts, no schema change, same technique as callout ids.
+- **Alternatives**: Add an object_id column to app_registrations (migration, touches every stream); use appId as id (breaks scripts that distinguish them).
+
+### External ID tenant addressing and discovery extras
+- **Date**: 2026-12-08
+- **Context**: MSAL builds `https://<sub>.ciamlogin.com/<sub>.onmicrosoft.com/` authorities for External ID tenants. The tenant segment only allowed the GUID and common/organizations/consumers. Real CIAM discovery documents carry extra cloud fields.
+- **Decision**: With a directory `tenant.domain`, the `{tenant}` segment also accepts that domain and `<label>.onmicrosoft.com` (case-insensitive). Issuer stays GUID-form. In External ID mode discovery adds the CIAM cloud fields (values provisional). Default mode is unchanged.
+- **Rationale**: Clients configured the way real External ID documents them work unchanged. Opt-in through the directory file or the CIAM issuer.
+- **Alternatives**: Deriving aliases from the `ciamlogin.com` issuer host; accepting any `*.onmicrosoft.com`. Both were rejected as too loose or unverified.
+
+### Native auth SDK test uses the msal-browser v4 alias
+- **Date**: 2026-12-08
+- **Context**: The official native-auth JS SDK (custom-auth) ships only in `@azure/msal-browser` 4.x, while the repo's other tests use v3.
+- **Decision**: Add `@azure/msal-browser-v4` as a dev-dependency alias and run its UMD custom-auth bundle in headless Chromium in `test/e2e/native-auth-sdk.e2e.ts`.
+- **Rationale**: Exercises the real SDK without touching the v3 tests.
+- **Alternatives**: Upgrading the main msal-browser to v4 (risks the other e2e suites); hand-written HTTP calls (not the SDK).
+
+### SSO session semantics for /authorize
+- **Date**: 2026-12-08
+- **Context**: MSAL silent flows (`ssoSilent`, `acquireTokenSilent` iframe) rely on a session cookie, `prompt=none`, `max_age` and `login_hint` behaving like Entra.
+- **Decision**: The existing `el_session` cookie is the SSO session. It is reused only if it is within `max_age` and matches `login_hint`. `prompt=none` without a usable session returns `login_required` with AADSTS50058. `auth_time` is the session creation time, stored on the auth code (migration 1006). The ID token carries `auth_time` when `max_age` was sent.
+- **Rationale**: Matches the OIDC Core and Entra semantics MSAL expects, and needs no new cookie.
+- **Alternatives**: A separate signed cookie (not needed, the session row already exists). Forcing `auth_time` into every ID token (changes the default).
+
+### Email one-time passcode sign-in method
+- **Date**: 2026-12-08
+- **Context**: External ID user flows can sign in with "Email with one-time passcode".
+- **Decision**: `userFlows[].signInMethod` is `emailPassword` (default) or `emailOtp`. Hosted sign-in becomes email -> code -> signed in, through the shared code-delivery seam with `requestType: signIn`. Native challenge returns `oob` for these flows. The name is provisional.
+- **Rationale**: Reuses the OTP delivery and callout seam. Inert by default.
+- **Alternatives**: A per-app flag (rejected, flows already group apps). A new route (rejected, `/authorize` already hosts the self-service state machines).
+
+### Federated IdPs are simulated offline from the directory file
+- **Date**: 2026-12-08
+- **Context**: External ID user flows offer Google, Facebook, Apple and custom OIDC sign-in; the emulator must stay offline and deterministic.
+- **Decision**: Providers are declared in the directory file (`identityProviders`, listed per flow in `userFlows[].identityProviders`). Sign-in goes through an emulator-served simulated provider page at `/{tenant}/federation/{id}/simulate`; users are provisioned just in time with a `federated` identity (issuer = idp claim value, issuerAssignedId = provider sub).
+- **Rationale**: No network or real credentials; reuses the signed authorize state and the normal sign-in completion.
+- **Alternatives**: A real OIDC relying-party client (needs network and secrets); a mock provider as a separate process.
+
+### The idp claim is stored on grants, not derived
+- **Date**: 2026-12-08
+- **Context**: Tokens must carry `idp` only for sessions that signed in through a federated provider, including after refresh.
+- **Decision**: Migration 1004 adds nullable `idp` to `authorization_codes` and `refresh_tokens`; rotation copies it forward and `buildTokenResponse` emits it on ID and access tokens when set. Values (`google.com`, `facebook.com`, `appleid.apple.com`, oidc issuer) are provisional.
+- **Rationale**: Deriving from the user's identities would mark a later local sign-in of the same user as federated.
+- **Alternatives**: Derive from identities and absence of a password; record it on the SSO session.
+
+### Attribute collection callouts share one caller and one config block
+- **Date**: 2026-12-08
+- **Context**: External ID sign-up supports OnAttributeCollectionStart and OnAttributeCollectionSubmit custom authentication extensions.
+- **Decision**: Both events use customExtension.ts (token, POST, timeout, retries, 1003xxx). Config: per-event URL (ATTRIBUTE_COLLECTION_START_URL / _SUBMIT_URL), shared RESOURCE, TIMEOUT_MS, MAX_RETRIES and APP_IDS. One decoration `app.attributeCollection` serves the hosted self-service step and native sign-up. Event logic lives in src/identity/attributeCollectionCallout.ts; selfService.ts and signUp.ts only call it.
+- **Rationale**: Matches the OTP and token-issuance callouts; keeps edits in the hot files small; a receiver is usually one app per extension pair.
+- **Alternatives**: Per-event resource/timeout/retries settings (more config for little use); a separate decoration per surface.
+
+### Native Submit callout fires in the final sign-up step
+- **Date**: 2026-12-08
+- **Context**: Native attributes can arrive at /start, with the attributes grant, or be completed across the oob/password grants.
+- **Decision**: OnAttributeCollectionSubmit is called in signUp.ts advance(), when all attributes are present and just before the user is created; Start when attributes_required is first answered. A validation error answers attribute_validation_failed with a continuation token (step attributes_required) to resubmit; a block answers access_denied; a failed callout answers server_error 1100001. All provisional.
+- **Rationale**: One hook covers every path with no extra token state; Learn does not document the native mapping.
+- **Alternatives**: Calling Submit at /start and in the attributes grant (needs a "submitted" flag in the continuation token and double-fires when attributes are split).
+
+### MFA is configured per user flow
+- **Date**: 2026-12-08
+- **Context**: External ID enforces MFA per app through Conditional Access, which the emulator does not model.
+- **Decision**: `userFlows[].mfa { required, methods }` in the directory file turns on an e-mail one-time-passcode second factor for the flow's apps. SMS and strong-method registration are not emulated. The strong method is the user's delivery address.
+- **Rationale**: The flow-to-app mapping already exists and is validated in the directory file, so no new policy object, table or config flag is needed. It is inert without the setting.
+- **Alternatives**: An app-level `mfaRequired` flag (needs an app schema change); a global flag (not per app); a table of per-user methods with a phone column (not needed for e-mail only).
+
+### `amr` is emitted only for MFA sign-ins, persisted on the authorization code
+- **Date**: 2026-12-08
+- **Context**: The emulator emitted no `amr`. Hosted MFA happens in `/authorize` while the tokens are minted later at `/token`.
+- **Decision**: Migration 1005 adds a nullable `authorization_codes.amr`. `buildTokenResponse` takes an optional `amr` and sets the claim on the ID and access tokens only when it is non-empty. Native `mfa_oob` passes `['pwd','mfa']` directly. Other sign-ins and refresh-token redemptions get no `amr`.
+- **Rationale**: Adding `amr` to non-MFA tokens would change every token the emulator issues. A nullable column is the minimal change.
+- **Alternatives**: An in-memory set of MFA auth codes consulted by the token endpoint (not durable, hidden coupling); emitting `amr` for all sign-ins (changes existing output).

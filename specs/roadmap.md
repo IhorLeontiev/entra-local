@@ -139,6 +139,12 @@ Feature numbers in this iteration are placeholders until upstream issues exist.
 | 41 | Graph `$filter` on `/users` | Strict subset (`identities/any`, property `eq`, `startswith`, `extension_*`, `and`/`or`); unsupported filters answer 400 instead of being ignored. | – | 10, 33 | ✅ |
 | 42 | Hosted sign-up through user flows | `prompt=create` sign-up renders the app's user-flow attributes and creates users with the same helper as native sign-up (`emailAddress` identity, custom attributes). | ✓ | 30, 33 | ✅ |
 | 43 | OnTokenIssuanceStart callout | `TOKEN_ISSUANCE_CALLOUT_URL`: custom claims provider for delegated authorization code, device code and native tokens (not refresh); shared custom-extension caller with OnOtpSend. | – | 37 | ✅ |
+| 44 | Graph directory objects (read) | `/applications`, `/servicePrincipals` (incl. `(appId='…')`), application `extensionProperties`, `/identity/authenticationEventsFlows`, `/identity/identityProviders`, `/identity/customAuthenticationExtensions`, `/organization`; per-endpoint permissions as Graph documents. | – | 10, 33 | ✅ |
+| 45 | External ID authority and discovery | Tenant domain and `<label>.onmicrosoft.com` accepted as the tenant segment; ciamlogin.com cloud fields in External ID discovery (values provisional); official native-auth SDK (`@azure/msal-browser` 4.x custom-auth) e2e. | – | 33, 36 | ✅ |
+| 46 | Sign-in session parity and e-mail OTP sign-in | SSO session honours `max_age` and `login_hint`; `prompt=none` → `login_required` (AADSTS50058); `auth_time` (migration 1006); `userFlows[].signInMethod: emailOtp` passwordless sign-in, hosted and native. | ✓ | 16, 33 | ✅ |
+| 47 | Simulated federation | Directory-file `identityProviders` (Google, Facebook, Apple, custom OIDC) offered per user flow; offline simulated provider page; JIT users with a `federated` identity; `domain_hint`; `idp` claim stored on grants (migration 1004); native `redirect` for federated-only users. | ✓ | 33 | ✅ |
+| 48 | Attribute collection callouts | OnAttributeCollectionStart / Submit custom authentication extensions for hosted and native sign-up (prefill, modify, validation error, block page). | – | 37, 42 | ✅ |
+| 49 | Multifactor authentication | `userFlows[].mfa`: e-mail one-time passcode second factor on hosted sign-in and native auth (`capabilities=mfa_required`, `/introspect`, `mfa_oob`); `amr` claim (migration 1005). SMS and method registration not emulated. | ✓ | 33, 36 | ✅ |
 
 ## Deferred
 | Feature | Rationale |
