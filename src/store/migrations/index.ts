@@ -65,7 +65,11 @@ function tableExists(db: Database, table: string): boolean {
   );
 }
 
-function mismatchError(version: number, recorded: string | null, expected: string | undefined) {
+function mismatchError(
+  version: number,
+  recorded: string | null,
+  expected: string | undefined,
+): Error {
   const found = recorded === null ? 'no recorded name' : `"${recorded}"`;
   const want =
     expected === undefined ? 'no such migration in this build' : `"${expected}" in this build`;
