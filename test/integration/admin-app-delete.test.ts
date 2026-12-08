@@ -94,21 +94,42 @@ describe('DELETE /admin/api/apps/:id with issued grants', () => {
     const userCode = (device.json() as { user_code: string }).user_code;
     expect(ctx.app.store.deviceCodes.approve(userCode, userId)).toBeDefined();
 
-    // A grant on a different app that must survive.
-    const otherDevice = await ctx.inject({
+    // Grants of the same user on a different app must survive: a refresh token (from a redeemed
+    // device code, which the redemption consumes) and an approved, not yet redeemed device code.
+    const otherDeviceCodeFor = async (): Promise<{ user_code: string; device_code: string }> => {
+      const res = await ctx.inject({
+        method: 'POST',
+        url: `/${T}/oauth2/v2.0/devicecode`,
+        headers: FORM_HEADERS,
+        payload: form({ client_id: OTHER, scope: 'openid offline_access' }),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const codes = res.json() as { user_code: string; device_code: string };
+      expect(ctx.app.store.deviceCodes.approve(codes.user_code, userId)).toBeDefined();
+      return codes;
+    };
+    const redeemedOther = await otherDeviceCodeFor();
+    const otherToken = await ctx.inject({
       method: 'POST',
-      url: `/${T}/oauth2/v2.0/devicecode`,
+      url: TOKEN_PATH,
       headers: FORM_HEADERS,
-      payload: form({ client_id: OTHER, scope: 'openid' }),
+      payload: form({
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        client_id: OTHER,
+        device_code: redeemedOther.device_code,
+      }),
     });
-    expect(otherDevice.statusCode, otherDevice.body).toBe(200);
-    const otherUserCode = (otherDevice.json() as { user_code: string }).user_code;
+    expect(otherToken.statusCode, otherToken.body).toBe(200);
+    const otherRefreshToken = (otherToken.json() as { refresh_token: string }).refresh_token;
+    expect(otherRefreshToken).toBeTruthy();
+    const otherUserCode = (await otherDeviceCodeFor()).user_code;
 
     expect(ctx.app.store.authCodes.getByCode(redeemedCode)).toBeDefined();
     expect(ctx.app.store.authCodes.getByCode(pendingCode)).toBeDefined();
     expect(ctx.app.store.refreshTokens.getByHash(sha256(refreshToken))).toBeDefined();
     expect(ctx.app.store.deviceCodes.getByUserCode(userCode)).toBeDefined();
     expect(ctx.app.store.deviceCodes.getByUserCode(otherUserCode)).toBeDefined();
+    expect(ctx.app.store.refreshTokens.getByHash(sha256(otherRefreshToken))).toBeDefined();
 
     const del = await ctx.inject({ method: 'DELETE', url: `/admin/api/apps/${SPA}` });
     expect(del.statusCode, del.body).toBe(204);
@@ -121,9 +142,10 @@ describe('DELETE /admin/api/apps/:id with issued grants', () => {
     expect(ctx.app.store.refreshTokens.getByHash(sha256(refreshToken))).toBeUndefined();
     expect(ctx.app.store.deviceCodes.getByUserCode(userCode)).toBeUndefined();
 
-    // The user and the other app's grants are untouched.
+    // The user and the user's grants on the other app are untouched.
     expect(ctx.app.store.users.getById(userId)).toBeDefined();
     expect(ctx.app.store.apps.getByAppId(OTHER)).toBeDefined();
     expect(ctx.app.store.deviceCodes.getByUserCode(otherUserCode)).toBeDefined();
+    expect(ctx.app.store.refreshTokens.getByHash(sha256(otherRefreshToken))).toBeDefined();
   });
 });
