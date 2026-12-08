@@ -84,6 +84,31 @@ const zUserFlow = z
     applications: z.array(zGuid).default([]),
     attributes: z.array(z.string().min(1)).default([]),
     signInMethod: z.enum(['emailPassword', 'emailOtp']).default('emailPassword'),
+    identityProviders: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
+
+/** Simulated federated identity providers (see docs/federation.md). */
+export const IDENTITY_PROVIDER_TYPES = ['google', 'facebook', 'apple', 'oidc'] as const;
+export type IdentityProviderType = (typeof IDENTITY_PROVIDER_TYPES)[number];
+
+const zIdpProfile = z
+  .object({
+    sub: z.string().min(1),
+    email: z.string().email(),
+    name: z.string().min(1).optional(),
+    givenName: z.string().optional(),
+    surname: z.string().optional(),
+  })
+  .strict();
+
+const zIdentityProvider = z
+  .object({
+    id: z.string().min(1),
+    type: z.enum(IDENTITY_PROVIDER_TYPES),
+    displayName: z.string().min(1).optional(),
+    issuer: z.string().min(1).optional(),
+    profiles: z.array(zIdpProfile).default([]),
   })
   .strict();
 
@@ -202,6 +227,7 @@ export const DirectoryFileSchema = z
     extensionAppId: zGuid.optional(),
     customAttributes: z.array(zCustomAttributeDecl).default([]),
     userFlows: z.array(zUserFlow).default([]),
+    identityProviders: z.array(zIdentityProvider).default([]),
     users: z.array(zUser).default([]),
     groups: z.array(zGroup).default([]),
     apps: z.array(zApp).default([]),
@@ -209,6 +235,20 @@ export const DirectoryFileSchema = z
   .strict();
 
 export type DirectoryFile = z.infer<typeof DirectoryFileSchema>;
+
+/** `idp` claim values of the built-in provider types. */
+export const IDP_ISSUERS: Record<Exclude<IdentityProviderType, 'oidc'>, string> = {
+  google: 'google.com',
+  facebook: 'facebook.com',
+  apple: 'appleid.apple.com',
+};
+
+const IDP_DEFAULT_DISPLAY_NAMES: Record<IdentityProviderType, string> = {
+  google: 'Google',
+  facebook: 'Facebook',
+  apple: 'Apple',
+  oidc: 'Custom OIDC',
+};
 
 // --- resolved (normalized) shape -----------------------------------------------------------------
 
@@ -293,6 +333,26 @@ export interface ResolvedUserFlow {
   applications: string[];
   /** All required; the e-mail address is implicit and not listed. */
   attributes: ResolvedFlowAttribute[];
+  /** Ids of the declared identity providers the flow offers next to the local account. */
+  identityProviders: string[];
+}
+
+/** A fake profile a simulated identity provider offers. */
+export interface ResolvedIdpProfile {
+  sub: string;
+  email: string;
+  name: string;
+  givenName: string | null;
+  surname: string | null;
+}
+
+export interface ResolvedIdentityProvider {
+  id: string;
+  type: IdentityProviderType;
+  displayName: string;
+  /** The `idp` claim value and the `issuer` of the federated identities it creates. */
+  issuer: string;
+  profiles: ResolvedIdpProfile[];
 }
 
 export interface ResolvedCustomAttribute {
@@ -309,6 +369,7 @@ export interface ResolvedDirectory {
   extensionAppId: string | null;
   customAttributes: ResolvedCustomAttribute[];
   userFlows: ResolvedUserFlow[];
+  identityProviders: ResolvedIdentityProvider[];
   users: ResolvedUser[];
   groups: ResolvedGroup[];
   apps: ResolvedApp[];
@@ -418,6 +479,12 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     upns.add(upn);
 
     u.identities.forEach((ident, j) => {
+      if (ident.signInType === 'federated' && ident.issuer === undefined) {
+        add(
+          `users[${i}].identities[${j}].issuer`,
+          'is required for a federated identity (the idp)',
+        );
+      }
       const key = `${(ident.issuer ?? defaultIssuer).toLowerCase()}\u0000${ident.issuerAssignedId.toLowerCase()}`;
       if (identityKeys.has(key)) {
         add(
@@ -611,6 +678,43 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     };
   });
 
+  // Identity providers (referenced by user flows)
+  const idpIds = new Set<string>();
+  const identityProviders: ResolvedIdentityProvider[] = file.identityProviders.map((d, i) => {
+    const base = `identityProviders[${i}]`;
+    if (idpIds.has(d.id.toLowerCase()))
+      add(`${base}.id`, `duplicate identity provider id '${d.id}'`);
+    idpIds.add(d.id.toLowerCase());
+    if (d.type === 'oidc' && d.issuer === undefined) {
+      add(
+        `${base}.issuer`,
+        'is required for a custom oidc identity provider (it is the idp claim)',
+      );
+    }
+    if (d.type !== 'oidc' && d.issuer !== undefined) {
+      add(`${base}.issuer`, `is fixed for type '${d.type}' and may only be set for oidc`);
+    }
+    const subs = new Set<string>();
+    const profiles = d.profiles.map((p, j) => {
+      if (subs.has(p.sub)) add(`${base}.profiles[${j}].sub`, `duplicate sub '${p.sub}'`);
+      subs.add(p.sub);
+      return {
+        sub: p.sub,
+        email: p.email.toLowerCase(),
+        name: p.name ?? ([p.givenName, p.surname].filter(Boolean).join(' ') || p.email),
+        givenName: p.givenName ?? null,
+        surname: p.surname ?? null,
+      };
+    });
+    return {
+      id: d.id,
+      type: d.type,
+      displayName: d.displayName ?? IDP_DEFAULT_DISPLAY_NAMES[d.type],
+      issuer: d.type === 'oidc' ? (d.issuer ?? '') : IDP_ISSUERS[d.type],
+      profiles,
+    };
+  });
+
   // User flows (reference apps, so after them)
   const flowIds = new Set<string>();
   const appFlow = new Map<string, string>();
@@ -650,12 +754,23 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       );
       return [];
     });
+    const flowIdps = f.identityProviders.map((raw, j) => {
+      const known = identityProviders.find((d) => d.id.toLowerCase() === raw.toLowerCase());
+      if (!known) {
+        add(
+          `${base}.identityProviders[${j}]`,
+          `unknown identity provider '${raw}' (not declared in identityProviders)`,
+        );
+      }
+      return known?.id ?? raw;
+    });
     return {
       id,
       displayName: f.displayName,
       applications,
       attributes,
       signInMethod: f.signInMethod,
+      identityProviders: flowIdps,
     };
   });
 
@@ -672,6 +787,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
     extensionAppId,
     customAttributes,
     userFlows,
+    identityProviders,
     users,
     groups,
     apps,

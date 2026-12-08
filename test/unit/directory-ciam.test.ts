@@ -97,6 +97,7 @@ describe('directory file - CIAM fields', () => {
       applications: [A1],
       attributes: [{ name: 'givenName', dataType: 'string', custom: false }],
       signInMethod: 'emailPassword',
+      identityProviders: [],
     });
   });
 
@@ -238,7 +239,7 @@ describe('directory file - CIAM fields', () => {
 
   it('rejects unknown keys and a bad signInType in identities', () => {
     const d = doc();
-    d.users[0].identities = [{ signInType: 'federated', issuerAssignedId: 'a' }];
+    d.users[0].identities = [{ signInType: 'bogus', issuerAssignedId: 'a' }];
     expect(issues(d).length).toBeGreaterThan(0);
     const e = doc();
     e.users[0].identities = [{ signInType: 'userName', issuerAssignedId: 'a', nope: 1 }];
@@ -568,7 +569,7 @@ describe('users repository: identities, attributes, deletion', () => {
       const a = mk('a@e.dev');
       expect(() =>
         ctx.store.users.replaceIdentities(a.id, [
-          { signInType: 'federated' as never, issuer: 'i', issuerAssignedId: 'x' },
+          { signInType: 'bogus' as never, issuer: 'i', issuerAssignedId: 'x' },
         ]),
       ).toThrow(/Unsupported sign-in type/);
       ctx.store.users.replaceIdentities(a.id, [

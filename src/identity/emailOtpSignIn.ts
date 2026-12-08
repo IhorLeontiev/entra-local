@@ -78,11 +78,17 @@ function restart(base: SelfServiceBase, message: string): SelfServiceOutcome {
 }
 
 /** The first page: ask for the e-mail address (prefilled from `login_hint`). */
-export function renderEmailOtpEntry(base: SelfServiceBase, hint: string, error?: string): string {
+export function renderEmailOtpEntry(
+  base: SelfServiceBase,
+  hint: string,
+  error?: string,
+  federationHtml?: string,
+): string {
   return renderSelfServiceEmail({
     ...base,
     flow: EMAIL_OTP_FLOW,
     email: hint,
+    ...(federationHtml ? { federationHtml } : {}),
     ...(error !== undefined ? { error } : {}),
   });
 }

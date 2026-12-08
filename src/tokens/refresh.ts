@@ -14,6 +14,7 @@ export interface IssueRefreshTokenParams {
   userId: string;
   scopes: readonly string[];
   resource?: string | null;
+  idp?: string | null;
   rotatedFrom?: string | null;
 }
 
@@ -30,6 +31,7 @@ export type RedeemRefreshTokenResult =
       userId: string;
       scopes: string[];
       resource: string | null;
+      idp: string | null;
       newRefreshToken: string;
     }
   | {
@@ -63,6 +65,7 @@ export function createRefreshTokenService(
         userId: params.userId,
         scopes: params.scopes.join(' '),
         resource: params.resource ?? null,
+        idp: params.idp ?? null,
         expiresAt: clock() + lifetimeSeconds,
         rotatedFrom: params.rotatedFrom ?? null,
       });
@@ -123,6 +126,7 @@ export function createRefreshTokenService(
         userId: row.userId,
         scopes: scopes.join(' '),
         resource: row.resource,
+        idp: row.idp,
         expiresAt: clock() + lifetimeSeconds,
       });
       if (!rotated) return invalidGrant('refresh token already used');
@@ -132,6 +136,7 @@ export function createRefreshTokenService(
         userId: row.userId,
         scopes,
         resource: row.resource,
+        idp: row.idp,
         newRefreshToken: newToken,
       };
     },

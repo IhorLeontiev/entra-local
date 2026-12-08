@@ -57,6 +57,14 @@
       },
       "description": "Sign-up user flows: which attributes an app collects. An app is in at most one flow."
     },
+    "identityProviders": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/definitions/identityProvider"
+      },
+      "description": "Simulated federated identity providers (Google, Facebook, Apple, custom OIDC). No network call is made."
+    },
     "users": {
       "type": "array",
       "default": [],
@@ -427,6 +435,47 @@
             "minLength": 1
           },
           "description": "givenName, surname, displayName or a declared custom attribute name. All are required; the e-mail address is implicit."
+        },
+        "identityProviders": {
+          "type": "array",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Ids of declared identityProviders offered next to the local account."
+        }
+      }
+    },
+    "identityProvider": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["google", "facebook", "apple", "oidc"] },
+        "displayName": { "type": "string", "minLength": 1 },
+        "issuer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "oidc only: the idp claim value. Built-in types use google.com, facebook.com or appleid.apple.com."
+        },
+        "profiles": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sub", "email"],
+            "properties": {
+              "sub": { "type": "string", "minLength": 1 },
+              "email": { "type": "string", "format": "email" },
+              "name": { "type": "string", "minLength": 1 },
+              "givenName": { "type": "string" },
+              "surname": { "type": "string" }
+            }
+          }
         }
       }
     },
@@ -436,7 +485,7 @@
       "required": ["signInType", "issuerAssignedId"],
       "properties": {
         "signInType": {
-          "enum": ["emailAddress", "userName"]
+          "enum": ["emailAddress", "userName", "federated"]
         },
         "issuer": {
           "type": "string",

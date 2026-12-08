@@ -122,6 +122,12 @@ it issues a delegated token (authorization code, device code, native authenticat
 receiver returns to the ID token and the access token. The token the receiver gets is validated like the one
 above. See [Token issuance callout](token-issuance-callout.md).
 
+## 6a. Social sign-in (Google, Facebook, Apple, custom OIDC)
+
+Declare `identityProviders` and list them in a user flow; the hosted sign-in page then shows "Continue with
+<provider>" buttons that lead to a simulated provider page (no network call), and `domain_hint=google.com`
+skips the picker. ID and access tokens carry the `idp` claim. See [Federation](federation.md).
+
 ## 7. Mobile on a LAN
 
 A phone cannot reach `localhost` on the development machine.

@@ -29,6 +29,8 @@ export interface IssueAuthCodeParams {
   authTime?: number | null;
   /** Make the ID token carry `auth_time` (the request had `max_age`). */
   authTimeClaim?: boolean;
+  /** `idp` claim value of the federated sign-in that produced the code. */
+  idp?: string | null;
 }
 
 export interface RedeemAuthCodeParams {
@@ -47,6 +49,7 @@ export type RedeemAuthCodeResult =
       nonce: string | null;
       authTime: number | null;
       authTimeClaim: boolean;
+      idp: string | null;
     }
   | { ok: false; error: 'invalid_grant'; detail: string };
 
@@ -101,6 +104,7 @@ export function createAuthCodeService(
         nonce: params.nonce ?? null,
         authTime: params.authTime ?? null,
         authTimeClaim: params.authTimeClaim ?? false,
+        idp: params.idp ?? null,
         expiresAt: clock() + lifetimeSeconds,
       });
       return code;
@@ -139,6 +143,7 @@ export function createAuthCodeService(
         nonce: row.nonce,
         authTime: row.authTime,
         authTimeClaim: row.authTimeClaim,
+        idp: row.idp,
       };
     },
   };

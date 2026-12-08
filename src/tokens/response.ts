@@ -65,6 +65,8 @@ export interface BuildTokenResponseParams {
   audience?: string;
   /** Echoed into the ID token when present. */
   nonce?: string | null;
+  /** `idp` claim (ID and access token) for a federated sign-in; omitted for local accounts. */
+  idp?: string | null;
   grant: GrantType;
   /** App-only granted app roles (client credentials). */
   roles?: readonly string[];
@@ -198,6 +200,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
             lifetimeSeconds: accessLifetime,
           });
       Object.assign(accessPayload, accessClaims);
+      if (delegated && params.idp) accessPayload.idp = params.idp;
       applyProvided(accessPayload, 'access token');
 
       const accessToken = await mintAccessToken(signing, tenantId, accessPayload);
@@ -237,6 +240,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
         if (params.includeAuthTimeClaim && params.authTime !== undefined) {
           idPayload.auth_time = params.authTime;
         }
+        if (params.idp) idPayload.idp = params.idp;
         applyProvided(idPayload, 'ID token');
         response.id_token = await mintIdToken(signing, tenantId, idPayload);
       }
@@ -249,6 +253,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           userId: user.id,
           scopes: params.scopes,
           resource: params.resource ?? null,
+          idp: params.idp ?? null,
         });
       }
 
