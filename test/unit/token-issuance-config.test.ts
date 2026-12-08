@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../../src/config/defaults.js';
-import type { ConfigError} from '../../src/config/loadConfig.js';
+import type { ConfigError } from '../../src/config/loadConfig.js';
 import { loadConfig } from '../../src/config/loadConfig.js';
 import { TMP_DIR } from '../helpers/constants.js';
 
