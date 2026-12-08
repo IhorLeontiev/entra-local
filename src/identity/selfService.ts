@@ -526,6 +526,8 @@ export async function runSelfServiceStep(
       const user = createUserFromFlow(store, config, flow ?? DEFAULT_USER_FLOW, {
         email: state.email,
         attributes,
+        // The e-mail step's rule (isPlausibleEmail) is authoritative for the hosted path.
+        allowDotlessEmail: true,
         ...(config.requirePassword ? { password } : {}),
       });
       const displayName = raw[SS_FIELDS.displayName];
@@ -535,7 +537,9 @@ export async function runSelfServiceStep(
       return { kind: 'signedIn', user };
     } catch (err) {
       if (err instanceof UserAlreadyExistsError) return exists();
-      if (err instanceof InvalidEmailError) return failed(UNVERIFIED);
+      if (err instanceof InvalidEmailError) {
+        return failed('That email address is not valid. Please restart sign-up.');
+      }
       if (err instanceof UserFlowAttributesError) {
         return rerender('Check the values you entered and try again.');
       }

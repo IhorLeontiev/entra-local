@@ -149,6 +149,7 @@ export class InvalidEmailError extends Error {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LENIENT_EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
 
 /** Whether `email` (already trimmed) is an address {@link createUserFromFlow} accepts. */
 export function isValidEmail(email: string): boolean {
@@ -181,6 +182,11 @@ export interface CreateUserFromFlowInput {
   password?: string | null;
   /** Pre-computed `hashPassword` output (stored as is); wins over `password`. */
   passwordHash?: string | null;
+  /**
+   * Accept a dotless domain (`alice@localhost`): the caller has already validated the address with
+   * its own, looser rule (the hosted sign-up's e-mail step). Native sign-up and Graph leave it off.
+   */
+  allowDotlessEmail?: boolean;
 }
 
 /**
@@ -199,7 +205,8 @@ export function createUserFromFlow(
   input: CreateUserFromFlowInput,
 ): User {
   const email = input.email.trim().toLowerCase();
-  if (!isValidEmail(email)) throw new InvalidEmailError(input.email);
+  const emailOk = input.allowDotlessEmail ? LENIENT_EMAIL_RE.test(email) : isValidEmail(email);
+  if (!emailOk) throw new InvalidEmailError(input.email);
   const result = validateAttributes(flow, input.attributes);
   if (result.invalid.length > 0 || result.missing.length > 0) {
     throw new UserFlowAttributesError(result);

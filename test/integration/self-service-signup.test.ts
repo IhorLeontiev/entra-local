@@ -493,6 +493,18 @@ describe('duplicates', () => {
   });
 });
 
+describe('dotless e-mail addresses (parity with the e-mail step rule)', () => {
+  it('signs up alice@localhost end to end with default config', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    const { flow } = await reachProfile('alice@localhost');
+    const res = await submitProfile(flow);
+    expect(res.statusCode, res.body).toBe(302);
+    const user = ctx.app.store.users.getByUpn('alice@localhost');
+    expect(user).toBeDefined();
+    expect(user!.mail).toBe('alice@localhost');
+  });
+});
+
 describe('expiry', () => {
   it('rejects an expired code (10 min) but keeps the flow alive, then the whole state (15 min)', async () => {
     ctx = await buildTestApp({ selfServiceSignUp: true });

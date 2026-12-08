@@ -247,6 +247,20 @@ describe('app in a user flow', () => {
   });
 });
 
+describe('dotless e-mail addresses', () => {
+  it('signs up dev@contoso through a user flow', async () => {
+    await start();
+    const { flow } = await reachProfile(FLOW_APP, FLOW_REDIRECT, 'dev@contoso');
+    const res = await submitProfile(flow, FULL);
+    expect(res.statusCode, res.body).toBe(302);
+    const user = ctx.app.store.users.getByUpn('dev@contoso')!;
+    expect(user.mail).toBe('dev@contoso');
+    expect(ctx.app.store.users.listIdentities(user.id)).toEqual([
+      { signInType: 'emailAddress', issuer: DOMAIN, issuerAssignedId: 'dev@contoso' },
+    ]);
+  });
+});
+
 describe('app in no flow', () => {
   it('keeps the given name / surname / display name form', async () => {
     await start();
