@@ -3,6 +3,7 @@ import type { Store } from '../../store/store.js';
 import type { AppRegistration } from '../../store/types.js';
 import type { TokenService } from '../../tokens/service.js';
 import { field, type Body } from '../clientAuth.js';
+import type { AttributeCollectionCallout } from '../attributeCollectionCallout.js';
 import type { CodeDelivery } from '../codeDelivery.js';
 import type { ContinuationTokens } from './continuationToken.js';
 import type { LatestCodes } from './latestCode.js';
@@ -19,6 +20,8 @@ export interface NativeAuthContext {
   config: Config;
   tokenService: TokenService;
   codeDelivery: CodeDelivery;
+  /** The attribute collection callouts of the sign-up; `undefined` unless configured. */
+  attributeCollection?: AttributeCollectionCallout | undefined;
   tokens: ContinuationTokens;
   /** The newest one-time code of each flow (a resend replaces the earlier one). */
   latestCodes: LatestCodes;

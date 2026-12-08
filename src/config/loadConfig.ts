@@ -63,6 +63,12 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
     tokenIssuanceCalloutTimeoutMs: env.TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS,
     tokenIssuanceCalloutMaxRetries: env.TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES,
     tokenIssuanceCalloutAppIds: env.TOKEN_ISSUANCE_CALLOUT_APP_IDS,
+    attributeCollectionStartUrl: env.ATTRIBUTE_COLLECTION_START_URL,
+    attributeCollectionSubmitUrl: env.ATTRIBUTE_COLLECTION_SUBMIT_URL,
+    attributeCollectionCalloutResource: env.ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE,
+    attributeCollectionCalloutTimeoutMs: env.ATTRIBUTE_COLLECTION_CALLOUT_TIMEOUT_MS,
+    attributeCollectionCalloutMaxRetries: env.ATTRIBUTE_COLLECTION_CALLOUT_MAX_RETRIES,
+    attributeCollectionCalloutAppIds: env.ATTRIBUTE_COLLECTION_CALLOUT_APP_IDS,
     tokenLifetimeAuthCode: env.TOKEN_LIFETIME_AUTH_CODE_SECONDS,
     tokenLifetimeId: env.TOKEN_LIFETIME_ID_SECONDS,
     tokenLifetimeAccess: env.TOKEN_LIFETIME_ACCESS_SECONDS,
@@ -118,6 +124,17 @@ const ConfigFileSchema = z
     seedFile: z.unknown(),
     otpSendCallout: zCalloutFile.partial().optional(),
     tokenIssuanceCallout: zCalloutFile.extend({ appIds: z.unknown() }).partial().optional(),
+    attributeCollectionCallout: z
+      .object({
+        startUrl: z.unknown(),
+        submitUrl: z.unknown(),
+        resource: z.unknown(),
+        timeoutMs: z.unknown(),
+        maxRetries: z.unknown(),
+        appIds: z.unknown(),
+      })
+      .partial()
+      .optional(),
     tokenLifetimes: z
       .object({
         authCode: z.unknown(),
@@ -154,6 +171,7 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
   const lifetimes = file.tokenLifetimes ?? {};
   const otp = file.otpSendCallout ?? {};
   const tic = file.tokenIssuanceCallout ?? {};
+  const acc = file.attributeCollectionCallout ?? {};
   return defined({
     host: file.host,
     port: file.port,
@@ -188,6 +206,12 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
     tokenIssuanceCalloutTimeoutMs: tic.timeoutMs,
     tokenIssuanceCalloutMaxRetries: tic.maxRetries,
     tokenIssuanceCalloutAppIds: tic.appIds,
+    attributeCollectionStartUrl: acc.startUrl,
+    attributeCollectionSubmitUrl: acc.submitUrl,
+    attributeCollectionCalloutResource: acc.resource,
+    attributeCollectionCalloutTimeoutMs: acc.timeoutMs,
+    attributeCollectionCalloutMaxRetries: acc.maxRetries,
+    attributeCollectionCalloutAppIds: acc.appIds,
     tokenLifetimeAuthCode: lifetimes.authCode,
     tokenLifetimeId: lifetimes.idToken,
     tokenLifetimeAccess: lifetimes.accessToken,
@@ -235,6 +259,12 @@ const FLAT_TO_ENV: Record<string, string> = {
   tokenIssuanceCalloutTimeoutMs: 'TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS',
   tokenIssuanceCalloutMaxRetries: 'TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES',
   tokenIssuanceCalloutAppIds: 'TOKEN_ISSUANCE_CALLOUT_APP_IDS',
+  attributeCollectionStartUrl: 'ATTRIBUTE_COLLECTION_START_URL',
+  attributeCollectionSubmitUrl: 'ATTRIBUTE_COLLECTION_SUBMIT_URL',
+  attributeCollectionCalloutResource: 'ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE',
+  attributeCollectionCalloutTimeoutMs: 'ATTRIBUTE_COLLECTION_CALLOUT_TIMEOUT_MS',
+  attributeCollectionCalloutMaxRetries: 'ATTRIBUTE_COLLECTION_CALLOUT_MAX_RETRIES',
+  attributeCollectionCalloutAppIds: 'ATTRIBUTE_COLLECTION_CALLOUT_APP_IDS',
   tokenLifetimeAuthCode: 'TOKEN_LIFETIME_AUTH_CODE_SECONDS',
   tokenLifetimeId: 'TOKEN_LIFETIME_ID_SECONDS',
   tokenLifetimeAccess: 'TOKEN_LIFETIME_ACCESS_SECONDS',
@@ -272,6 +302,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     'otpSendCalloutResource',
     'tokenIssuanceCalloutUrl',
     'tokenIssuanceCalloutResource',
+    'attributeCollectionStartUrl',
+    'attributeCollectionSubmitUrl',
+    'attributeCollectionCalloutResource',
   ]) {
     const value = merged[key];
     if (typeof value === 'string' && value.trim() === '') delete merged[key];

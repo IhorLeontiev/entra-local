@@ -1,11 +1,16 @@
 import { createHash, randomInt } from 'node:crypto';
 import type { CustomAttributeDataType } from '../config/customAttributes.js';
-import type { ResolvedUserFlow } from '../config/directoryFile.js';
+import type { ResolvedFlowAttribute, ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import type { CustomAttributeValue, User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
+import type {
+  AttributeCollectionCallout,
+  AttributeCollectionContext,
+} from './attributeCollectionCallout.js';
 import type { CodeDelivery } from './codeDelivery.js';
+import { customExtensionErrorDescription } from './customExtension.js';
 import {
   checkPasswordPolicy,
   PASSWORD_MAX_LENGTH,
@@ -261,6 +266,7 @@ function profileProblem(
 function profileFields(
   flow: ResolvedUserFlow | undefined,
   raw: Record<string, string>,
+  errors: Record<string, string> = {},
 ): ProfileField[] {
   if (flow === undefined) {
     return [
@@ -271,6 +277,7 @@ function profileFields(
         required: true,
         value: raw[SS_FIELDS.given] ?? '',
         autocomplete: 'given-name',
+        ...(errors.givenName ? { error: errors.givenName } : {}),
       },
       {
         inputName: SS_FIELDS.surname,
@@ -279,6 +286,7 @@ function profileFields(
         required: true,
         value: raw[SS_FIELDS.surname] ?? '',
         autocomplete: 'family-name',
+        ...(errors.surname ? { error: errors.surname } : {}),
       },
       {
         inputName: SS_FIELDS.displayName,
@@ -288,6 +296,7 @@ function profileFields(
         value: raw[SS_FIELDS.displayName] ?? '',
         autocomplete: 'name',
         placeholder: 'Given name Surname',
+        ...(errors.displayName ? { error: errors.displayName } : {}),
       },
     ];
   }
@@ -303,6 +312,7 @@ function profileFields(
       value,
       checked: isChecked(value),
       ...(builtIn ? { autocomplete: builtIn.autocomplete } : {}),
+      ...(errors[attr.name] ? { error: errors[attr.name] } : {}),
     };
   });
 }
@@ -331,6 +341,8 @@ export interface SelfServiceDeps {
   now: () => number;
   /** Code delivery seam (logs the simulated e-mail and records it in the outbox). */
   deliver: CodeDelivery['deliverCode'];
+  /** The OnAttributeCollectionStart / Submit callouts, when configured. */
+  attributeCollection?: AttributeCollectionCallout | undefined;
 }
 
 /** Everything about the page chrome that is the same for every step. */
@@ -487,12 +499,15 @@ export async function runSelfServiceStep(
         renderNewPassword({ ...page({ ss: signer.sign(verified) }), email: state.email }),
       );
     }
+    const profileFlow = flowForApp(config, base.clientId);
+    const start = await collectionStart(deps, base, state.email, profileFlow);
+    if ('stop' in start) return start.stop;
     return html(
       200,
       renderSignUpProfile({
         ...page({ ss: signer.sign(verified) }),
         email: state.email,
-        fields: profileFields(flowForApp(config, base.clientId), {}),
+        fields: profileFields(profileFlow, start.raw),
         askPassword: config.requirePassword,
       }),
     );
@@ -525,14 +540,14 @@ export async function runSelfServiceStep(
     const flow = flowForApp(config, base.clientId);
     const password = field(body, SS_FIELDS.password);
     const confirm = field(body, SS_FIELDS.confirm);
-    const { raw, attributes } = readProfile(flow, body);
-    const rerender = (error: string): SelfServiceOutcome =>
+    let { raw, attributes } = readProfile(flow, body);
+    const rerender = (error: string, errors?: Record<string, string>): SelfServiceOutcome =>
       html(
         200,
         renderSignUpProfile({
           ...page({ error, ss: token }),
           email: state.email,
-          fields: profileFields(flow, raw),
+          fields: profileFields(flow, raw, errors),
           askPassword: config.requirePassword,
         }),
       );
@@ -542,6 +557,11 @@ export async function runSelfServiceStep(
       const problem = validatePassword(password, confirm);
       if (problem) return rerender(problem);
     }
+    // OnAttributeCollectionSubmit: after the local validation, before the user is created.
+    const submitted = await collectionSubmit(deps, base, state.email, flow, { raw, attributes });
+    if (submitted.kind === 'stop') return submitted.outcome;
+    if (submitted.kind === 'invalid') return rerender(submitted.message, submitted.errors);
+    ({ raw, attributes } = submitted.profile);
     // Re-check duplicates: another sign-up may have claimed the address since the first step.
     const exists = (): SelfServiceOutcome =>
       html(200, renderSignUpExists({ ...page(), email: state.email }));
@@ -612,4 +632,149 @@ async function issueCode(
       code,
     }),
   );
+}
+
+// ---- OnAttributeCollectionStart / OnAttributeCollectionSubmit ------------------------------------
+
+/** The attributes the profile step collects without a user flow (see {@link readProfile}). */
+const LEGACY_ATTRIBUTES: readonly ResolvedFlowAttribute[] = [
+  { name: 'givenName', dataType: 'string', custom: false },
+  { name: 'surname', dataType: 'string', custom: false },
+  { name: 'displayName', dataType: 'string', custom: false },
+];
+
+function profileAttributes(flow: ResolvedUserFlow | undefined): readonly ResolvedFlowAttribute[] {
+  return flow?.attributes ?? LEGACY_ATTRIBUTES;
+}
+
+/** The callout when it is configured for `event` and applies to the app, else `undefined`. */
+function calloutFor(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  event: 'start' | 'submit',
+):
+  | {
+      callout: AttributeCollectionCallout;
+      client: NonNullable<ReturnType<Store['apps']['getByAppId']>>;
+    }
+  | undefined {
+  const callout = deps.attributeCollection;
+  if (!callout || !(event === 'start' ? callout.hasStart : callout.hasSubmit)) return undefined;
+  if (!callout.appliesTo(base.clientId)) return undefined;
+  const client = deps.store.apps.getByAppId(base.clientId);
+  return client ? { callout, client } : undefined;
+}
+
+function calloutContext(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  client: AttributeCollectionContext['client'],
+  email: string,
+  flow: ResolvedUserFlow | undefined,
+  values: AttributeCollectionContext['values'],
+): AttributeCollectionContext {
+  return {
+    tenantId: deps.config.tenantId,
+    config: deps.config,
+    client,
+    email,
+    attributes: profileAttributes(flow),
+    values,
+    clientIp: base.clientIp,
+    locale: base.locale,
+    correlationId: base.correlationId,
+  };
+}
+
+/** The page of a callout that blocks the sign-up or failed (the sign-up cannot go on). */
+function calloutStop(
+  base: SelfServiceBase,
+  outcome:
+    | { kind: 'block'; title: string; message: string }
+    | { kind: 'failed'; errorCode: number },
+): SelfServiceOutcome {
+  const block = outcome.kind === 'block';
+  // provisional: Learn does not show the block page's HTTP status or the page for a failed callout
+  return html(
+    block ? 403 : 500,
+    renderErrorPage({
+      title: block ? outcome.title : 'Sign-up unavailable',
+      message: block ? outcome.message : customExtensionErrorDescription(outcome.errorCode),
+      tenantId: base.tenantId,
+      issuer: base.issuer,
+    }),
+  );
+}
+
+/**
+ * OnAttributeCollectionStart, before the profile page renders: the form's initial values (the
+ * receiver's prefill, by form field name), or the page to show instead.
+ */
+async function collectionStart(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  email: string,
+  flow: ResolvedUserFlow | undefined,
+): Promise<{ raw: Record<string, string> } | { stop: SelfServiceOutcome }> {
+  const found = calloutFor(deps, base, 'start');
+  if (!found) return { raw: {} };
+  const outcome = await found.callout.start(
+    calloutContext(deps, base, found.client, email, flow, {}),
+  );
+  if (outcome.kind === 'block' || outcome.kind === 'failed') {
+    return { stop: calloutStop(base, outcome) };
+  }
+  const raw: Record<string, string> = {};
+  if (outcome.kind === 'prefill') {
+    for (const attr of profileAttributes(flow)) {
+      const value = outcome.values[attr.name];
+      if (value !== undefined) raw[attributeInputName(attr)] = String(value);
+    }
+  }
+  return { raw };
+}
+
+/**
+ * OnAttributeCollectionSubmit, after the local validation and before the user is created: the
+ * profile to create the user from (the receiver may have overwritten values), a validation error
+ * to show on the form, or the page to show instead.
+ */
+async function collectionSubmit(
+  deps: SelfServiceDeps,
+  base: SelfServiceBase,
+  email: string,
+  flow: ResolvedUserFlow | undefined,
+  profile: ProfileInput,
+): Promise<
+  | { kind: 'ok'; profile: ProfileInput }
+  | { kind: 'invalid'; message: string; errors: Record<string, string> }
+  | { kind: 'stop'; outcome: SelfServiceOutcome }
+> {
+  const found = calloutFor(deps, base, 'submit');
+  if (!found) return { kind: 'ok', profile };
+  const values: AttributeCollectionContext['values'] = { ...profile.attributes };
+  if (flow === undefined) values.displayName = profile.raw[SS_FIELDS.displayName] ?? '';
+  const outcome = await found.callout.submit(
+    calloutContext(deps, base, found.client, email, flow, values),
+  );
+  switch (outcome.kind) {
+    case 'block':
+    case 'failed':
+      return { kind: 'stop', outcome: calloutStop(base, outcome) };
+    case 'validationError':
+      return { kind: 'invalid', message: outcome.message, errors: outcome.attributeErrors };
+    case 'continue':
+      return { kind: 'ok', profile };
+    case 'modify': {
+      const raw = { ...profile.raw };
+      const attributes = { ...profile.attributes, ...outcome.values };
+      for (const attr of profileAttributes(flow)) {
+        const value = outcome.values[attr.name];
+        if (value !== undefined) raw[attributeInputName(attr)] = String(value);
+      }
+      // Without a flow the display name is not an attribute of the user (it is set after creation).
+      if (flow === undefined) delete attributes.displayName;
+      return { kind: 'ok', profile: { raw, attributes } };
+    }
+  }
 }

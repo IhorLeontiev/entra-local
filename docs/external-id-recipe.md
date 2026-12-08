@@ -128,6 +128,13 @@ Declare `identityProviders` and list them in a user flow; the hosted sign-in pag
 <provider>" buttons that lead to a simulated provider page (no network call), and `domain_hint=google.com`
 skips the picker. ID and access tokens carry the `idp` claim. See [Federation](federation.md).
 
+### Attribute collection (OnAttributeCollectionStart and OnAttributeCollectionSubmit)
+
+With `ATTRIBUTE_COLLECTION_START_URL` and/or `ATTRIBUTE_COLLECTION_SUBMIT_URL` (plus
+`ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE`) set, the sign-up calls a receiver before the attribute page renders
+(prefill values, block) and after the attributes are submitted (modify values, validation errors, block), on
+the hosted pages and in native authentication. See [Attribute collection callout](attribute-collection-callout.md).
+
 ## 7. Mobile on a LAN
 
 A phone cannot reach `localhost` on the development machine.

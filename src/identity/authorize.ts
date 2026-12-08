@@ -813,6 +813,7 @@ async function handleSelfService(
       signer: ctx.ssSigner,
       now: Date.now,
       deliver: request.server.codeDelivery.deliverCode,
+      attributeCollection: request.server.attributeCollection,
     },
     base,
     body,
