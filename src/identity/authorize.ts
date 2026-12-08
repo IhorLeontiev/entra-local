@@ -557,6 +557,7 @@ function selfServiceBase(
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
     clientId: v.app.appId,
+    selfServiceSignUp: ctx.config.selfServiceSignUp,
     locale: primaryLanguageTag(request.headers['accept-language']),
     clientIp: request.ip,
     correlationId: correlationId(request),

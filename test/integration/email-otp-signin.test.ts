@@ -62,13 +62,17 @@ const recordingSender: CodeSender = {
   },
 };
 
-async function boot(method: 'emailOtp' | 'emailPassword' = 'emailOtp') {
+async function boot(
+  method: 'emailOtp' | 'emailPassword' = 'emailOtp',
+  overrides: Parameters<typeof buildTestApp>[0] = {},
+) {
   sent.length = 0;
   ctx = await buildTestApp(
     {
       nativeAuth: true,
       seedFile: 'otp.json',
       directory: parseDirectory(doc(method), 'otp.json'),
+      ...overrides,
     },
     { codeSender: recordingSender },
   );
@@ -233,6 +237,98 @@ describe('hosted email one-time passcode sign-in', () => {
     });
     expect(sent).toHaveLength(0);
     expect(res.body).not.toContain('el-simulated-code');
+  });
+});
+
+describe('sign-up from the hosted e-mail OTP page', () => {
+  const NEW_USER = 'new.user@example.dev';
+
+  /** Redeem a redirect's auth code (plain PKCE) for tokens. */
+  async function redeem(location: string) {
+    return ctx.inject({
+      method: 'POST',
+      url: TOKEN_PATH,
+      headers: FORM_HEADERS,
+      payload: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: new URL(location).searchParams.get('code')!,
+        redirect_uri: REDIRECT,
+        client_id: OTP_APP,
+        code_verifier: 'x'.repeat(43),
+      }).toString(),
+    });
+  }
+
+  it('offers a create-account link when self-service sign-up is on, and not when it is off', async () => {
+    await boot('emailOtp', { selfServiceSignUp: true });
+    const on = await ctx.inject({ method: 'GET', url: authorizeUrl() });
+    expect(on.body).toContain('data-testid="el-create-account"');
+    expect(on.body).toContain('name="__el_flow" value="signup"');
+    // The e-mail step's error re-render keeps the link.
+    const typo = await post({
+      __el_state: hidden(on.body, '__el_state'),
+      __el_flow: 'otp',
+      __el_ss_step: 'email',
+      __el_ss_email: 'nobody@example.dev',
+    });
+    expect(typo.body).toContain('data-testid="el-create-account"');
+    await ctx.close();
+
+    await boot('emailOtp', { selfServiceSignUp: false });
+    const off = await ctx.inject({ method: 'GET', url: authorizeUrl() });
+    expect(off.statusCode).toBe(200);
+    expect(off.body).not.toContain('el-create-account');
+    expect(off.body).not.toContain('name="__el_flow" value="signup"');
+  });
+
+  it('signs up without a password (REQUIRE_PASSWORD on), then signs in', async () => {
+    await boot('emailOtp', { selfServiceSignUp: true, requirePassword: true });
+    const entry = await ctx.inject({ method: 'GET', url: authorizeUrl() });
+    const state = hidden(entry.body, '__el_state');
+
+    // The link resumes the same authorize state in the sign-up flow.
+    const emailPage = await post({ __el_state: state, __el_flow: 'signup' });
+    expect(emailPage.statusCode).toBe(200);
+    const verify = await post({
+      __el_state: state,
+      __el_flow: 'signup',
+      __el_ss_step: 'email',
+      __el_ss_email: NEW_USER,
+    });
+    expect(verify.statusCode).toBe(200);
+    expect(sent.at(-1)).toMatchObject({ requestType: 'signUp', to: NEW_USER });
+    const profile = await post({
+      __el_state: state,
+      __el_flow: 'signup',
+      __el_ss: hidden(verify.body, '__el_ss'),
+      __el_ss_step: 'code',
+      __el_code: sent.at(-1)!.code,
+    });
+    expect(profile.statusCode).toBe(200);
+    expect(profile.body).not.toContain('__el_password');
+
+    const done = await post({
+      __el_state: state,
+      __el_flow: 'signup',
+      __el_ss: hidden(profile.body, '__el_ss'),
+      __el_ss_step: 'profile',
+      __el_given: 'New',
+      __el_surname: 'User',
+    });
+    expect(done.statusCode, done.body).toBe(302);
+    expect((await redeem(String(done.headers.location))).statusCode).toBe(200);
+    expect(ctx.app.store.users.findByEmail(NEW_USER)!.hasPassword).toBe(false);
+
+    // The new account then signs in through the e-mail code.
+    const { state: s2, verify: v2 } = await requestCode(NEW_USER);
+    const signedIn = await post({
+      __el_state: s2,
+      __el_flow: 'otp',
+      __el_ss: hidden(v2.body, '__el_ss'),
+      __el_ss_step: 'code',
+      __el_code: sent.at(-1)!.code,
+    });
+    expect(signedIn.statusCode).toBe(302);
   });
 });
 

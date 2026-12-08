@@ -256,3 +256,14 @@ export function createUserFromFlow(
 export function usesEmailOtp(config: Pick<Config, 'directory'>, appId: string): boolean {
   return flowForApp(config, appId)?.signInMethod === 'emailOtp';
 }
+
+/**
+ * Whether a sign-up for `appId` asks for a password: `REQUIRE_PASSWORD` is on and the app's user
+ * flow does not sign in by e-mail one-time passcode (such an account never uses a password).
+ */
+export function signUpCollectsPassword(
+  config: Pick<Config, 'directory' | 'requirePassword'>,
+  appId: string,
+): boolean {
+  return config.requirePassword && !usesEmailOtp(config, appId);
+}

@@ -810,6 +810,42 @@ describe('sign-up: flows and password mode', () => {
   });
 });
 
+describe('sign-up: an app on an emailOtp flow never collects a password', () => {
+  async function startOtpApp(): Promise<void> {
+    const doc = directoryDoc() as { userFlows: { signInMethod?: string }[] };
+    doc.userFlows[0]!.signInMethod = 'emailOtp';
+    await startApp({ directory: parseDirectory(doc, 'test-directory.json') });
+  }
+
+  it('does not ask for a password with REQUIRE_PASSWORD on, and the account has none', async () => {
+    await startOtpApp();
+    const { token, code } = await startToOob(NEW_EMAIL);
+    const body = expectError(await suOob(token, code), 'attributes_required', [55106], {
+      extraKeys: NEXT_TOKEN_AND_ATTRIBUTES,
+    });
+    const done = await suAttributes(body.continuation_token as string, FULL_ATTRIBUTES);
+    expect(done.statusCode).toBe(200);
+    expect(ctx.app.store.users.findByEmail(NEW_EMAIL)!.hasPassword).toBe(false);
+    await expectTokens(await tokenContinuation(tokenOf(done)), NEW_EMAIL);
+  });
+
+  it('accepts a client that offers only oob, and ignores a password sent at start', async () => {
+    await startOtpApp();
+    const started = await suStart(NEW_EMAIL, { password: PASSWORD }, SPA, 'oob redirect');
+    expect(started.statusCode).toBe(200);
+    const challenged = await suChallenge(tokenOf(started), SPA, 'oob redirect');
+    expect(jsonOf(challenged).challenge_type).toBe('oob');
+    const body = expectError(
+      await suOob(tokenOf(challenged), await lastCode(NEW_EMAIL)),
+      'attributes_required',
+      [55106],
+      { extraKeys: NEXT_TOKEN_AND_ATTRIBUTES },
+    );
+    await suAttributes(body.continuation_token as string, FULL_ATTRIBUTES);
+    expect(ctx.app.store.users.findByEmail(NEW_EMAIL)!.hasPassword).toBe(false);
+  });
+});
+
 describe('sign-up: gating', () => {
   it('answers redirect from start when SELF_SERVICE_SIGNUP is off', async () => {
     await startApp({ selfServiceSignUp: false });
