@@ -31,6 +31,8 @@ export interface IssueAuthCodeParams {
   authTimeClaim?: boolean;
   /** `idp` claim value of the federated sign-in that produced the code. */
   idp?: string | null;
+  /** `amr` values to emit in the tokens of this sign-in (for example `['pwd', 'mfa']`). */
+  amr?: readonly string[] | null;
 }
 
 export interface RedeemAuthCodeParams {
@@ -50,6 +52,7 @@ export type RedeemAuthCodeResult =
       authTime: number | null;
       authTimeClaim: boolean;
       idp: string | null;
+      amr: string[];
     }
   | { ok: false; error: 'invalid_grant'; detail: string };
 
@@ -105,6 +108,7 @@ export function createAuthCodeService(
         authTime: params.authTime ?? null,
         authTimeClaim: params.authTimeClaim ?? false,
         idp: params.idp ?? null,
+        amr: params.amr && params.amr.length > 0 ? params.amr.join(' ') : null,
         expiresAt: clock() + lifetimeSeconds,
       });
       return code;
@@ -144,6 +148,7 @@ export function createAuthCodeService(
         authTime: row.authTime,
         authTimeClaim: row.authTimeClaim,
         idp: row.idp,
+        amr: row.amr ? row.amr.split(' ') : [],
       };
     },
   };

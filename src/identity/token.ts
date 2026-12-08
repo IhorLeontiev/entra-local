@@ -123,6 +123,7 @@ async function handleAuthorizationCode(
     ipAddress: request.ip,
     ...(redeem.authTime !== null ? { authTime: redeem.authTime } : {}),
     ...(redeem.authTimeClaim ? { includeAuthTimeClaim: true } : {}),
+    ...(redeem.amr.length > 0 ? { amr: redeem.amr } : {}),
   });
 
   // Entra parity: the token-response `scope` envelope echoes the granted scopes as requested

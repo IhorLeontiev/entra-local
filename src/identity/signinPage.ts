@@ -179,7 +179,7 @@ const SHARED_STYLE = `
  * Persistent security callout shown above every "Sign in" heading: tells end users this is a test
  * authentication system and that they must never enter a real password or secret.
  */
-function securityCallout(): string {
+export function securityCallout(): string {
   return `<div class="callout" role="note">
     <span class="ico" aria-hidden="true">⚠️</span>
     <p><strong>This is a test authentication system.</strong> Accounts here are fake and traffic is
@@ -219,7 +219,7 @@ export function page(
 }
 
 /** Standard footer disclaimer shared by every sign-in variant. */
-function footer(tenantId: string, issuer: string): string {
+export function footer(tenantId: string, issuer: string): string {
   return `<div class="foot">
     <p><span class="warn">Not for production use.</span>
        Entra Local is a local emulator of Microsoft Entra ID for development and testing.
@@ -370,7 +370,7 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
 }
 
 /** Extra styles for the self-service links and pages; only emitted when the feature is on. */
-const SS_STYLE = `
+export const SS_STYLE = `
   .linkbtn{background:none;border:none;padding:0;margin:0;font:inherit;font-size:14px;
         color:var(--primary-50);cursor:pointer;text-decoration:underline;}
   .linkbtn:hover{color:var(--primary-40);}

@@ -6,8 +6,9 @@ import { MIGRATION_002_TOKEN_CONFIG } from './migration-002-token-config.js';
 import { MIGRATION_1001_DIRECTORY_APPLIED } from './migration-1001-directory-applied.js';
 import { MIGRATION_1002_CIAM_DIRECTORY } from './migration-1002-ciam-directory.js';
 import { MIGRATION_1003_APP_ACCESS_TOKEN_VERSION } from './migration-1003-app-access-token-version.js';
-import { MIGRATION_1006_AUTH_CODE_AUTH_TIME } from './migration-1006-auth-code-auth-time.js';
 import { MIGRATION_1004_FEDERATED_IDP } from './migration-1004-federated-idp.js';
+import { MIGRATION_1005_AUTH_CODE_AMR } from './migration-1005-auth-code-amr.js';
+import { MIGRATION_1006_AUTH_CODE_AUTH_TIME } from './migration-1006-auth-code-auth-time.js';
 
 /** A forward-only migration: a version number and the SQL that brings the schema to it. */
 export interface Migration {
@@ -30,6 +31,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 1002, name: 'ciam-directory', sql: MIGRATION_1002_CIAM_DIRECTORY },
   { version: 1003, name: 'app-access-token-version', sql: MIGRATION_1003_APP_ACCESS_TOKEN_VERSION },
   { version: 1004, name: 'federated-idp', sql: MIGRATION_1004_FEDERATED_IDP },
+  { version: 1005, name: 'auth-code-amr', sql: MIGRATION_1005_AUTH_CODE_AMR },
   { version: 1006, name: 'auth-code-auth-time', sql: MIGRATION_1006_AUTH_CODE_AUTH_TIME },
 ];
 

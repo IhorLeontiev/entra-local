@@ -309,6 +309,8 @@ export interface AuthCode {
   authTimeClaim: boolean;
   /** `idp` claim value when the code was issued after a federated sign-in. */
   idp: string | null;
+  /** Space-separated `amr` values recorded at sign-in (for example `pwd mfa`), else `null`. */
+  amr: string | null;
   expiresAt: number;
   consumed: boolean;
   createdAt: number;
@@ -327,6 +329,7 @@ export interface NewAuthCode {
   authTime?: number | null;
   authTimeClaim?: boolean;
   idp?: string | null;
+  amr?: string | null;
   expiresAt: number;
 }
 

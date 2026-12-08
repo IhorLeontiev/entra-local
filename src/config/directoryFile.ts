@@ -85,6 +85,16 @@ const zUserFlow = z
     attributes: z.array(z.string().min(1)).default([]),
     signInMethod: z.enum(['emailPassword', 'emailOtp']).default('emailPassword'),
     identityProviders: z.array(z.string().min(1)).default([]),
+    mfa: z
+      .object({
+        required: z.boolean().default(true),
+        methods: z
+          .array(z.enum(['email']))
+          .min(1)
+          .default(['email']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -335,6 +345,8 @@ export interface ResolvedUserFlow {
   attributes: ResolvedFlowAttribute[];
   /** Ids of the declared identity providers the flow offers next to the local account. */
   identityProviders: string[];
+  /** Multifactor authentication for the flow's apps; absent when the flow does not set it. */
+  mfa?: { required: boolean; methods: 'email'[] };
 }
 
 /** A fake profile a simulated identity provider offers. */
@@ -771,6 +783,9 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       attributes,
       signInMethod: f.signInMethod,
       identityProviders: flowIdps,
+      ...(f.mfa !== undefined
+        ? { mfa: { required: f.mfa.required, methods: [...new Set(f.mfa.methods)] } }
+        : {}),
     };
   });
 

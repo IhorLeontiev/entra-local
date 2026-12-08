@@ -78,6 +78,8 @@ export interface BuildTokenResponseParams {
   authTime?: number;
   /** Emit `auth_time` in the ID token regardless of optional-claim config (authorize `max_age`). */
   includeAuthTimeClaim?: boolean;
+  /** Authentication methods to emit as the `amr` claim (an MFA sign-in); no claim when absent or empty. */
+  amr?: readonly string[];
   /** Override the build clock (seconds) for deterministic responses; defaults to the service clock. */
   now?: number;
 }
@@ -201,6 +203,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           });
       Object.assign(accessPayload, accessClaims);
       if (delegated && params.idp) accessPayload.idp = params.idp;
+      if (delegated && params.amr && params.amr.length > 0) accessPayload.amr = [...params.amr];
       applyProvided(accessPayload, 'access token');
 
       const accessToken = await mintAccessToken(signing, tenantId, accessPayload);
@@ -241,6 +244,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           idPayload.auth_time = params.authTime;
         }
         if (params.idp) idPayload.idp = params.idp;
+        if (params.amr && params.amr.length > 0) idPayload.amr = [...params.amr];
         applyProvided(idPayload, 'ID token');
         response.id_token = await mintIdToken(signing, tenantId, idPayload);
       }

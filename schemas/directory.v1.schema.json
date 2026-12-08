@@ -445,6 +445,27 @@
             "minLength": 1
           },
           "description": "Ids of declared identityProviders offered next to the local account."
+        },
+        "mfa": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Multifactor authentication for the apps of this flow (External ID enforces it per app through Conditional Access).",
+          "properties": {
+            "required": {
+              "type": "boolean",
+              "default": true
+            },
+            "methods": {
+              "type": "array",
+              "default": ["email"],
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": ["email"]
+              },
+              "description": "Second-factor methods: email one-time passcode. SMS is not emulated."
+            }
+          }
         }
       }
     },

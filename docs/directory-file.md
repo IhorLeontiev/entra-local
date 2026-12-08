@@ -129,6 +129,7 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
       "displayName": "Sign up and sign in",
       "applications": ["<app id>"], // an app is in at most one flow
       "attributes": ["givenName", "surname", "Company", "AcceptedTerms"],
+      "mfa": { "required": true, "methods": ["email"] }, // optional, see docs/mfa.md
     },
   ],
   "users": [
@@ -167,6 +168,9 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
   [Federation](federation.md). An `oidc` provider needs an `issuer` (its `idp` claim); the other types have a
   fixed one. A user may carry a `federated` identity (`issuer` required: the provider's `idp` value;
   `issuerAssignedId`: the provider subject) to be recognised on the first federated sign-in.
+- **`userFlows[].mfa`** (optional) turns on [multifactor authentication](mfa.md) for the flow's apps:
+  `required` (default `true`) and `methods` (default and only value `["email"]`; SMS is not emulated). A
+  flow without `mfa` (and an app in no flow) never challenges.
 - **`users[].identities`** are sign-in identities (`emailAddress`, `userName` or `federated`). `(issuer, issuerAssignedId)` is
   unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password forms (sign-in
   and device-code approval) accept the user principal name (case-insensitive; the exact-case match wins) **or**

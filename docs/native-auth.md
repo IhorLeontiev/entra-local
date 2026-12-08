@@ -125,6 +125,29 @@ Endpoints: `POST <authority>/resetpassword/v1.0/start`, `/challenge`, `/continue
 Codes sent by sign-up and reset appear in the log and the outbox with `requestType` `signUp` /
 `passwordReset` and `surface: "native"`.
 
+## Multifactor authentication
+
+When the calling app's [user flow](directory-file.md) sets `mfa.required`, a password sign-in needs a
+second factor: an e-mail one-time passcode. See [multifactor authentication](mfa.md) for the model. Send
+`capabilities=mfa_required` (a space-separated list; `registration_required` is accepted and ignored) to
+`initiate`, then:
+
+1. `token` with `grant_type=password` and the right password answers `400` `invalid_grant`, `suberror:
+   mfa_required`, `error_codes: [50076]`, with a `continuation_token`.
+2. `POST <authority>/oauth2/v2.0/introspect` with `client_id` and that token answers `{ "continuation_token",
+   "methods": [ { "id", "challenge_type": "oob", "challenge_channel": "email", "login_hint" } ] }`
+   (`login_hint` is the masked address).
+3. `challenge` with the token and optionally `id` (the only method is the default when it is missing; an unknown
+   `id` is `invalid_request`) sends an 8-digit code and answers the oob body with `binding_method: "prompt"`
+   and `challenge_channel: "email"`. Calling it again resends and invalidates the earlier code.
+4. `token` with `grant_type=mfa_oob`, `oob`, the token and `scope` issues the tokens, which carry `amr`
+   `["pwd","mfa"]`. A wrong code is `invalid_grant` / `invalid_oob_value`.
+
+A client that does not send `mfa_required` gets `{ "challenge_type": "redirect", "redirect_reason": "Client is
+missing mfa_required capability" }` from `initiate` (web fallback), as does a user with no e-mail address to
+send the code to. MFA applies after the password only; a user who signs in with an e-mail code is not asked.
+An unknown `capabilities` value is `invalid_request` (90100).
+
 ## Reading codes
 
 - **Log:** `[simulated e-mail] verification code for <address>: <code> (signIn, client <clientId>)` (the
@@ -174,6 +197,9 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 | Grant not supported by `continue` | `invalid_grant` | 70003 | |
 | Account without a password (reset `start`) | `invalid_request` | 500222 | |
 | Reset not enabled (reset `start`) | `invalid_request` | 90100 | |
+| MFA required (password step) | `invalid_grant` | 50076 | `suberror: mfa_required`, carries `continuation_token` (provisional code and text) |
+| Unsupported `capabilities` value | `invalid_request` | 90100 | provisional |
+| Unknown MFA method `id` | `invalid_request` | 90100 | provisional |
 | Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend |
 | Disabled account | `invalid_grant` | 50057 | checked after the credential |
 | Invalid scope | `invalid_scope` | 70011 | |
@@ -215,8 +241,8 @@ CustomAuthPublicClientApplication.create({
 
 ## Not emulated
 
-- `capabilities` on `initiate`, the `/introspect` endpoint, `mfa_oob` and `registration_required`.
-- `redirect_reason` on a `redirect` answer.
+- Registering a strong authentication method (`registration_required`, `/register/v1.0/*`) and SMS as a second factor. `capabilities`, `/introspect` and `mfa_oob` are emulated only for e-mail MFA (see [multifactor authentication](mfa.md)).
+- `redirect_reason` on a `redirect` answer, except for the MFA cases above.
 - Password-reset-required at sign-in (50142).
 - Native Authentication API V2; only V1 is emulated.
 - The per-application "native authentication disabled" setting: with `NATIVE_AUTH=false` the routes do not

@@ -19,6 +19,7 @@ function mapAuthCode(row: Row): AuthCode {
       row.auth_time === null || row.auth_time === undefined ? null : reqNum(row, 'auth_time'),
     authTimeClaim: Number(row.auth_time_claim ?? 0) === 1,
     idp: optStr(row, 'idp'),
+    amr: optStr(row, 'amr'),
     expiresAt: reqNum(row, 'expires_at'),
     consumed: asBool(row, 'consumed'),
     createdAt: reqNum(row, 'created_at'),
@@ -40,8 +41,8 @@ export function createAuthCodesRepository(db: Database, clock: () => number): Au
   const insertStmt = db.prepare(
     `INSERT INTO authorization_codes
        (code, app_id, user_id, redirect_uri, scopes, resource, code_challenge,
-        code_challenge_method, nonce, expires_at, consumed, created_at, auth_time, auth_time_claim, idp)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        code_challenge_method, nonce, expires_at, consumed, created_at, auth_time, auth_time_claim, idp, amr)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
   );
   const selectByCode = db.prepare('SELECT * FROM authorization_codes WHERE code = ?');
   const consumeStmt = db.prepare(
@@ -66,6 +67,7 @@ export function createAuthCodesRepository(db: Database, clock: () => number): Au
         input.authTime ?? null,
         input.authTimeClaim ? 1 : 0,
         input.idp ?? null,
+        input.amr ?? null,
       );
       return repo.getByCode(input.code) as AuthCode;
     },
