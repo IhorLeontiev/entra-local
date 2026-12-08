@@ -31,6 +31,11 @@ authority.
   `entra-local hosts --apply` once (or target the loopback compat origin) before pointing a client at
   the subdomains.
 
+**External ID authority forms.** With a directory file `tenant.domain` (see
+[External ID recipe](external-id-recipe.md)), `<origin>/<tenant.domain>` and `<origin>/<subdomain>.onmicrosoft.com`
+are accepted as the tenant segment too (the GUID issuer is unchanged). In External ID mode the discovery document
+adds the `ciamlogin.com` fields (`cloud_instance_name`, `msgraph_host`, ...).
+
 ## Configuration matrix
 
 | Platform | Authority | Key settings | Cert trust |

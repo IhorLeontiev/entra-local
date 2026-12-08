@@ -183,6 +183,36 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 Some codes and texts are provisional guesses at Entra's behaviour (the password codes, the 90100 uses, the
 500222 text, the masking rule and `interval`); see the [spec](../specs/2026-12-05_36-native-auth.md).
 
+## Official SDK
+
+The emulator is tested with the Microsoft native authentication SDK for JavaScript:
+`@azure/msal-browser` 4.x, entry point `@azure/msal-browser/custom-auth` (`CustomAuthPublicClientApplication`;
+the repository installs it as the `@azure/msal-browser-v4` dev dependency, next to v3 used by the other tests).
+`test/e2e/native-auth-sdk.e2e.ts` runs password sign-in, sign-up (code from the outbox, attributes) and password
+reset in headless Chromium. The minimal configuration that works:
+
+```js
+CustomAuthPublicClientApplication.create({
+  auth: {
+    clientId: '<public client id>',
+    authority: 'https://localhost:<port>/<tenantId>',
+    knownAuthorities: ['localhost:<port>'],
+  },
+  customAuth: {
+    challengeTypes: ['password', 'oob', 'redirect'],
+    authApiProxyUrl: 'https://localhost:<port>/<tenantId>', // required; same as the authority here
+  },
+});
+```
+
+- `authApiProxyUrl` is required by the SDK (against Entra it is a same-origin proxy for CORS). The emulator
+  answers cross-origin calls, so it can be the authority itself.
+- The SDK refuses to start a flow while an account is cached (`user_already_signed_in`): sign out first.
+- The default sign-up flow collects `givenName` and `surname`; pass them as `attributes` or answer the
+  attributes step.
+- With a directory domain, an authority `https://<subdomain>.ciamlogin.com/` resolves (through hosts and trust)
+  to `<subdomain>.onmicrosoft.com`, which the emulator accepts as the tenant segment.
+
 ## Not emulated
 
 - `capabilities` on `initiate`, the `/introspect` endpoint, `mfa_oob` and `registration_required`.
