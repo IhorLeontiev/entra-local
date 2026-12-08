@@ -495,6 +495,7 @@ async function attributeCollectionSubmit(
         // The client resubmits the attributes with this token.
         reissue(ctx, state, { step: 'attributes_required' }),
         Object.fromEntries(names.map((n) => [wire(n), outcome.attributeErrors[n] ?? ''])),
+        outcome.message,
       ),
     };
   }

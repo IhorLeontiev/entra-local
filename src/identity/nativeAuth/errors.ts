@@ -226,17 +226,24 @@ export function attributeValidationFailed(
   continuationToken?: string,
   /** Per-attribute texts (OnAttributeCollectionSubmit `attributeErrors`), by name. */
   messages: Readonly<Record<string, string>> = {},
+  /** The receiver's page-level message. */
+  pageMessage?: string,
 ): NativeErrorPreset {
+  // `invalid_attributes` entries are `{ name }`; the receiver's texts travel in the description.
+  const texts = [
+    ...(pageMessage ? [pageMessage] : []),
+    ...Object.entries(messages)
+      .filter(([, message]) => message !== '')
+      .map(([name, message]) => `${name}: ${message}`),
+  ];
   return {
     error: 'invalid_grant',
     errorCodes: [55107],
     suberror: 'attribute_validation_failed',
-    description: 'AADSTS55107: User attribute validation failed.',
+    description: ['AADSTS55107: User attribute validation failed.', ...texts].join(' '),
     extra: {
       ...(continuationToken !== undefined ? { continuation_token: continuationToken } : {}),
-      invalid_attributes: names.map((name) =>
-        messages[name] !== undefined ? { name, message: messages[name] } : { name },
-      ),
+      invalid_attributes: names.map((name) => ({ name })),
     },
   };
 }

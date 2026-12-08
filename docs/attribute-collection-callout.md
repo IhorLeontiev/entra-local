@@ -98,7 +98,7 @@ app (the documented example does); no separate resource is known during sign-up.
 | Start  | `...showBlockPage` with `title`, `message`                              | Hosted: a block page (HTTP 403). Native: error `access_denied` with the message as `error_description`.                                                                                                                                                 |
 | Submit | `microsoft.graph.attributeCollectionSubmit.continueWithDefaultBehavior` | Create the user.                                                                                                                                                                                                                                         |
 | Submit | `...modifyAttributeValues` with `attributes`                            | The user is created from the returned values (the rest of what the user entered is kept). Keys the flow does not collect are ignored.                                                                                                                    |
-| Submit | `...showValidationError` with `message`, `attributeErrors`              | Hosted: the form is shown again with the user's input, the page-level message and each attribute's error under its field. Native: `invalid_grant` / `attribute_validation_failed` with `invalid_attributes` (`name` and `message` per attribute, by wire name) and a `continuation_token` to resubmit the attributes with. |
+| Submit | `...showValidationError` with `message`, `attributeErrors`              | Hosted: the form is shown again with the user's input, the page-level message and each attribute's error under its field. Native: `invalid_grant` / `attribute_validation_failed` with `invalid_attributes` (`{ "name" }` per attribute, by wire name), the page-level `message` and each `<name>: <message>` appended to `error_description`, and a `continuation_token` to resubmit the attributes with. |
 | Submit | `...showBlockPage` with `title`, `message`                              | Hosted: block page (HTTP 403), no user. Native: error `access_denied`, no user.                                                                                                                                                                          |
 
 Value types must match the request: a string for string attributes, a JSON integer (or integer string) for
@@ -120,7 +120,7 @@ Marked in the code, to be replaced from golden fixtures captured against a real 
 - Values of attributes in the request that are not set yet: `null` (`false` for booleans).
 - The default block title (`Sign-up blocked`) and default validation message when the action carries none.
 - The HTTP status and look of the hosted block page and of a failed callout page.
-- Native: the `access_denied` error for a block, the `message` field in `invalid_attributes` entries, the
+- Native: the `access_denied` error for a block, the texts in `error_description` (Learn documents only `{ name }` entries in `invalid_attributes`), the
   `continuation_token` on a validation error.
 - Native Submit fires in the final step rather than when attributes arrive; with attributes sent up front the
   callout therefore runs after the code (and password) are verified.

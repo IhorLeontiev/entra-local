@@ -373,7 +373,9 @@ describe('native sign-up', () => {
     const body = json(res);
     expect(body.error).toBe('invalid_grant');
     expect(body.suberror).toBe('attribute_validation_failed');
-    expect(body.invalid_attributes).toEqual([{ name: COMPANY, message: 'Unknown company' }]);
+    expect(body.invalid_attributes).toEqual([{ name: COMPANY }]);
+    expect(body.error_description).toContain('Fix these.');
+    expect(body.error_description).toContain(`${COMPANY}: Unknown company`);
     expect(typeof body.continuation_token).toBe('string');
     expect(userByMail(NEW_EMAIL)).toBeUndefined();
 
@@ -381,6 +383,18 @@ describe('native sign-up', () => {
     receiver.submit = { body: submitAnswer('continueWithDefaultBehavior') };
     expect((await submitAttributes(body.continuation_token as string, FULL)).statusCode).toBe(200);
     expect(userByMail(NEW_EMAIL)).toBeDefined();
+  });
+
+  it('a page-level message without attributeErrors reaches the client in error_description', async () => {
+    await startNative();
+    receiver.submit = {
+      body: submitAnswer('showValidationError', { message: 'Registration is closed today.' }),
+    };
+    const { token } = await nativeToAttributes();
+    const body = json(await submitAttributes(token, FULL));
+    expect(body.suberror).toBe('attribute_validation_failed');
+    expect(body.invalid_attributes).toEqual([]);
+    expect(body.error_description).toContain('Registration is closed today.');
   });
 
   it('showBlockPage at Start ends the sign-up with the message', async () => {
@@ -527,6 +541,28 @@ describe('hosted sign-up', () => {
     expect(res.statusCode).toBe(403);
     expect(res.body).toContain('Pending approval.');
     expect(userByMail('nora.new@example.test')).toBeUndefined();
+  });
+
+  it('escapes the receiver messages in the validation and block pages', async () => {
+    const evil = '<img src=x onerror=alert(1)>';
+    await startHosted();
+    receiver.submit = {
+      body: submitAnswer('showValidationError', {
+        message: evil,
+        attributeErrors: { surname: evil },
+      }),
+    };
+    const { hidden } = await hostedToProfile('nora.new@example.test');
+    const res = await hostedSubmit(hidden, { __el_given: 'Nora', __el_surname: 'N' });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toContain(evil);
+    expect(res.body).toContain('&lt;img src=x onerror=alert(1)&gt;');
+
+    receiver.submit = { body: submitAnswer('showBlockPage', { title: evil, message: evil }) };
+    const blocked = await hostedSubmit(hidden, { __el_given: 'Nora', __el_surname: 'New' });
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.body).not.toContain(evil);
+    expect(blocked.body).toContain('&lt;img src=x onerror=alert(1)&gt;');
   });
 
   it('local validation failures do not reach the Submit callout', async () => {
