@@ -228,3 +228,8 @@ clear error when a recorded name differs from the code's (reset the data directo
 restores its data). A database migrated by an earlier build of this fork (versions 3 and 4) is renumbered
 to 1001 and 1002 automatically. Sign-in types are validated in code (`SIGN_IN_TYPES`), not by a CHECK
 constraint; a database created before this change keeps its old CHECK.
+
+Downgrading is not supported: after this build has run, an older build (such as the integration branch
+before the CIAM work) fails at start-up with `table directory_applied already exists`, because it does not
+know the renumbered migrations. Reset the data directory (delete the database file) when going back; the
+directory file restores its data.

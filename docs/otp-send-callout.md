@@ -203,7 +203,9 @@ Microsoft documents only `requestType: "signUp"`. These are guesses to be confir
   receiver (`microsoft/authentication-events-function`, `Functions/OnOtpSend/CustomEmailSendGrid.cs`) reads
   `jsonPayload["data"]["otpContext"]["onetimecode"]` and its sample request (`HttpRequests/OnEmailOtpSend.json`)
   sends `onetimecode` (that sample also writes `requestType` as `SignIn`). The emulator sends `onetimecode`,
-  the form the working sample code needs.
+  the form the working sample code needs. **Breaking for receivers written against this fork's earlier
+  output, which sent `oneTimeCode`:** read `onetimecode` instead (provisional, to be confirmed against a real
+  tenant).
 
 - `requestType` `signIn` and `passwordReset` for the other flows.
 - The native failure answer: `server_error` / `1100001` with the text above and HTTP 400 (the shape was seen

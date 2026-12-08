@@ -32,8 +32,12 @@ third argument to use another section name.
 
 Notes for the API app in the emulator:
 
-- Request client-credentials tokens for `<api-app-guid>/.default` or `<app-id-uri>/.default`. Both give
-  `aud=<api-app-guid>`: the emulator maps a registered app id URI to the app's GUID, as Entra v2.0 does.
+- Request client-credentials tokens for `<api-app-guid>/.default` or `<app-id-uri>/.default`. The `aud` follows the
+  API app's access token version: `<api-app-guid>` when the app has `requestedAccessTokenVersion: 2` or the emulator
+  runs in External ID mode (`ISSUER` host `.ciamlogin.com`, or a directory file with `userFlows`); otherwise `aud`
+  is the requested resource (for example `api://...`), as for an Entra v1 access token. See
+  `docs/token-configuration.md` in the emulator repository, "Access-token version and `aud`". The API's
+  `ValidAudience` must match.
 - The API app needs an enabled Application app role, otherwise Microsoft.Identity.Web answers IDW10201 (no `scp`
   or `roles`).
 
@@ -80,6 +84,9 @@ is `0.1.3-dvigunity.1`; keep that tag or a later one.
 - `WithEntraLocalEnvironment` gained three optional parameters (`issuerVar`, `discoveryEndpointVar`,
   `graphBaseUrlVar`). Source compatible; binary incompatible for libraries compiled against 0.1.x (recompile them).
 - The new helpers need image `0.1.3-dvigunity.1` or later.
+- Provisional: the OTP send callout now sends the code as `otpContext.onetimecode` (all lower case, as in
+  Microsoft's sample receiver), not `otpContext.oneTimeCode`. A receiver written against the earlier output of this
+  fork must read the new name. To be confirmed against a real tenant.
 
 Tenant id: single source. `WithSeedFile` reads the file when the AppHost builds; a `tenant.id` in it becomes the
 resource's `TenantId` and is what consumers receive. Passing a different `tenantId` to `AddEntraLocal` as well

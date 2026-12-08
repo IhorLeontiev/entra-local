@@ -600,3 +600,24 @@
 - **Decision**: The callout runs for delegated authorization code, device code and native authentication responses, not for refresh or client credentials. Returned claims go into both the ID and access tokens unless protected. A failed call fails the token request with `server_error` / `1100001` (HTTP 400, provisional). It is off unless `TOKEN_ISSUANCE_CALLOUT_URL` is set.
 - **Rationale**: It is the safest behaviour that matches the documented contract and keeps the feature inert by default.
 - **Alternatives**: Also call on refresh. Model a claims mapping policy per app.
+
+### Downgrading to an older build requires resetting the data directory
+- **Date**: 2026-12-08
+- **Context**: This build renumbers the fork's migrations (1001+) and records their names. An older build run against such a database fails at start-up with "table directory_applied already exists".
+- **Decision**: Downgrade is unsupported; documented in `docs/directory-file.md`. Going back means deleting the database file (the directory file restores its data).
+- **Rationale**: A local emulator's data is disposable and the directory file is the source of truth; backward-compatible migrations would cost more than they protect.
+- **Alternatives**: Keep the old migration numbers and add a compatibility shim in old builds.
+
+### Hosted sign-up keeps the e-mail step's address rule
+- **Date**: 2026-12-08
+- **Context**: Hosted sign-up validates the address at the e-mail step with a loose rule (one `@`, no whitespace), so `alice@localhost` signed up before `createUserFromFlow` required a dotted domain.
+- **Decision**: `createUserFromFlow` takes `allowDotlessEmail`, which hosted sign-up sets. Native sign-up and Graph keep the dotted-domain rule.
+- **Rationale**: Preserves earlier hosted behaviour without loosening the other two entry points.
+- **Alternatives**: Loosen `isValidEmail` for everyone. Validate only in the caller and skip the check in `createUserFromFlow`.
+
+### Token issuance callout protects Entra's JWT restricted claim set
+- **Date**: 2026-12-08
+- **Context**: The first protected list was short, so a receiver could overwrite `groups`, `email`, `preferred_username` and similar claims.
+- **Decision**: The protected set is the JWT restricted claim set from Microsoft Learn (Claims customization), plus the `xms_` and `extn.` prefixes, compared case-insensitively. `name`, `given_name` and `family_name` are not restricted.
+- **Rationale**: Entra refuses these as claim types for claims customization.
+- **Alternatives**: Keep the short list.
