@@ -509,7 +509,7 @@ describe('native authentication: the other grants call the receiver too', () => 
     expect(resend.statusCode).toBe(200);
     const sent = ctx.app.codeDelivery.outbox({ to: upn });
     expect(sent).toHaveLength(2);
-    const fresh = sent[1]!.code;
+    const fresh = sent[0]!.code; // the outbox lists the newest first
     const ok = await post(TOKEN_PATH, {
       client_id: SPA,
       continuation_token: (resend.json() as { continuation_token: string }).continuation_token,
