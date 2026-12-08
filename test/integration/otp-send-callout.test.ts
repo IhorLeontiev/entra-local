@@ -71,7 +71,7 @@ interface Received {
     source: string;
     data: {
       '@odata.type': string;
-      otpContext: { identifier: string; oneTimeCode: string };
+      otpContext: { identifier: string; onetimecode: string };
       tenantId: string;
       authenticationEventListenerId: string;
       customAuthenticationExtensionId: string;
@@ -301,7 +301,7 @@ describe('native flows post the documented payload', () => {
     expect(req.body.type).toBe('microsoft.graph.authenticationEvent.emailOtpSend');
     expect(req.body.source).toBe(`/tenants/${T}/applications/${NATIVE_SPA}`);
     expect(d['@odata.type']).toBe('microsoft.graph.onOtpSendCalloutData');
-    expect(d.otpContext).toEqual({ identifier: NEW_EMAIL, oneTimeCode: sent.code });
+    expect(d.otpContext).toEqual({ identifier: NEW_EMAIL, onetimecode: sent.code });
     expect(d.tenantId).toBe(T);
     expect(d.authenticationEventListenerId).toMatch(GUID);
     expect(d.customAuthenticationExtensionId).toMatch(GUID);
@@ -373,7 +373,7 @@ describe('native flows post the documented payload', () => {
     expect(res.statusCode).toBe(200);
     expect(receiver.requests).toHaveLength(1);
     expect(receiver.requests[0]!.body.data.authenticationContext.requestType).toBe('signIn');
-    expect(receiver.requests[0]!.body.data.otpContext.oneTimeCode).toBe(
+    expect(receiver.requests[0]!.body.data.otpContext.onetimecode).toBe(
       (await outbox(OTP_USER))[0]!.code,
     );
   });
@@ -424,7 +424,7 @@ describe('hosted flows post the payload', () => {
     expect(d.authenticationContext.correlationId).toMatch(GUID);
     expect(d.otpContext).toEqual({
       identifier: 'nora.newuser@example.test',
-      oneTimeCode: simulatedCode(res.body),
+      onetimecode: simulatedCode(res.body),
     });
     const auth = receiver.requests[0]!.headers.authorization ?? '';
     const { payload } = await jwtVerify(auth.slice('Bearer '.length), await jwks(), {
@@ -440,7 +440,7 @@ describe('hosted flows post the payload', () => {
     expect(res.statusCode).toBe(200);
     expect(receiver.requests).toHaveLength(1);
     expect(receiver.requests[0]!.body.data.authenticationContext.requestType).toBe('passwordReset');
-    expect(receiver.requests[0]!.body.data.otpContext.oneTimeCode).toBe(simulatedCode(res.body));
+    expect(receiver.requests[0]!.body.data.otpContext.onetimecode).toBe(simulatedCode(res.body));
   });
 });
 

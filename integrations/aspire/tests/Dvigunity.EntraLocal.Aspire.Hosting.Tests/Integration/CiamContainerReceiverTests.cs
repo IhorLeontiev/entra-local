@@ -105,7 +105,7 @@ public class CiamContainerReceiverTests(CiamContainerReceiverFixture fixture) : 
         Assert.Equal("signUp", data.GetProperty("authenticationContext").GetProperty("requestType").GetString());
         var otp = data.GetProperty("otpContext");
         Assert.Equal(UserName, otp.GetProperty("identifier").GetString());
-        Assert.Matches(new Regex("^[0-9]{8}$"), otp.GetProperty("oneTimeCode").GetString()!);
+        Assert.Matches(new Regex("^[0-9]{8}$"), otp.GetProperty("onetimecode").GetString()!);
 
         Assert.True(authorization?.StartsWith("Bearer ", StringComparison.Ordinal) == true, $"Authorization header: '{authorization}', body: {body}");
         var jwt = authorization!["Bearer ".Length..];

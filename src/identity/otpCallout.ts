@@ -43,7 +43,7 @@ export interface OtpSendCalloutRequest {
   source: string;
   data: {
     '@odata.type': typeof OTP_SEND_DATA_TYPE;
-    otpContext: { identifier: string; oneTimeCode: string };
+    otpContext: { identifier: string; onetimecode: string };
     tenantId: string;
     authenticationEventListenerId: string;
     customAuthenticationExtensionId: string;
@@ -119,7 +119,7 @@ export function buildOtpSendPayload(
     source: `/tenants/${tenantId}/applications/${req.clientId}`,
     data: {
       '@odata.type': OTP_SEND_DATA_TYPE,
-      otpContext: { identifier: req.to, oneTimeCode: req.code },
+      otpContext: { identifier: req.to, onetimecode: req.code },
       tenantId,
       authenticationEventListenerId: deterministicGuid(`${tenantId}:onOtpSend:listener`),
       customAuthenticationExtensionId: deterministicGuid(`${tenantId}:onOtpSend:extension`),

@@ -61,7 +61,7 @@ An `https` receiver with a development certificate that Node does not trust fail
   "source": "/tenants/{tenantId}/applications/{clientId}",
   "data": {
     "@odata.type": "microsoft.graph.onOtpSendCalloutData",
-    "otpContext": { "identifier": "user@example.test", "oneTimeCode": "12345678" },
+    "otpContext": { "identifier": "user@example.test", "onetimecode": "12345678" },
     "tenantId": "{tenantId}",
     "authenticationEventListenerId": "{guid}",
     "customAuthenticationExtensionId": "{guid}",
@@ -81,7 +81,7 @@ An `https` receiver with a development certificate that Node does not trust fail
 |---|---|
 | `type`, `data.@odata.type`, `protocol` | Constants from Microsoft's OnOtpSend event reference. |
 | `source` | The configured tenant id and the client (application) id of the request. |
-| `otpContext.identifier` / `oneTimeCode` | The address the code goes to, and the code (8 digits native, 6 digits hosted). |
+| `otpContext.identifier` / `onetimecode` | The address the code goes to, and the code (8 digits native, 6 digits hosted). The code field is all lower case, as Microsoft's sample receiver and sample request read it (see below). |
 | `tenantId` | The configured `TENANT_ID`. |
 | `authenticationEventListenerId`, `customAuthenticationExtensionId` | Stable GUIDs derived from the tenant id (the emulator has no listeners or extensions). |
 | `correlationId` | The request's `client-request-id` when it is a GUID, otherwise a new GUID. |
@@ -194,6 +194,12 @@ Codes, as today, appear in the simulated e-mail log line and the outbox only whe
 ## Provisional values
 
 Microsoft documents only `requestType: "signUp"`. These are guesses to be confirmed against a real tenant:
+
+- The code field name. Microsoft's reference page writes `otpContext.oneTimeCode`, but Microsoft's sample
+  receiver (`microsoft/authentication-events-function`, `Functions/OnOtpSend/CustomEmailSendGrid.cs`) reads
+  `jsonPayload["data"]["otpContext"]["onetimecode"]` and its sample request (`HttpRequests/OnEmailOtpSend.json`)
+  sends `onetimecode` (that sample also writes `requestType` as `SignIn`). The emulator sends `onetimecode`,
+  the form the working sample code needs.
 
 - `requestType` `signIn` and `passwordReset` for the other flows.
 - The native failure answer: `server_error` / `1100001` with the text above and HTTP 400 (the shape was seen

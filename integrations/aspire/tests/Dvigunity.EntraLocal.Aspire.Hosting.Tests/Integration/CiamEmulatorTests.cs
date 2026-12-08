@@ -160,7 +160,7 @@ public class CiamEmulatorTests(CiamFixture fixture) : IClassFixture<CiamFixture>
         Assert.Equal("signUp", data.GetProperty("authenticationContext").GetProperty("requestType").GetString());
         var otp = data.GetProperty("otpContext");
         Assert.Equal(UserName, otp.GetProperty("identifier").GetString());
-        Assert.Matches(new Regex("^[0-9]{8}$"), otp.GetProperty("oneTimeCode").GetString()!);
+        Assert.Matches(new Regex("^[0-9]{8}$"), otp.GetProperty("onetimecode").GetString()!);
 
         // The bearer validates against the emulator's own discovery document, as the receiver would validate it.
         Assert.StartsWith("Bearer ", authorization);

@@ -40,7 +40,7 @@ const callouts: {
   authorization: string;
   body: {
     data: {
-      otpContext: { oneTimeCode: string; identifier: string };
+      otpContext: { onetimecode: string; identifier: string };
       authenticationContext: { requestType: string };
     };
   };
@@ -244,7 +244,7 @@ describe('real-MSAL self-service sign-up e2e (prompt=create)', () => {
     const callout = callouts[0]!;
     expect(callout.body.data.authenticationContext.requestType).toBe('signUp');
     expect(callout.body.data.otpContext.identifier).toBe(EMAIL.toLowerCase());
-    const code = callout.body.data.otpContext.oneTimeCode;
+    const code = callout.body.data.otpContext.onetimecode;
     expect(code).toMatch(/^[0-9]{6}$/);
     // The simulated panel still shows the same code.
     expect((await page.textContent('[data-testid="el-simulated-code"]'))?.trim()).toBe(code);
