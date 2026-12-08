@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Store } from '../store/store.js';
 import type { SignedStateSigner } from './authState.js';
+import type { MfaCodeLedger } from './mfaHosted.js';
 import {
   CODE_TTL_MS,
   findEnabledUserByEmail,
@@ -33,6 +34,8 @@ export const EMAIL_OTP_FLOW = 'otp';
 /** Signed `__el_ss` payload of the e-mail OTP sign-in. */
 export interface EmailOtpState {
   flow: typeof EMAIL_OTP_FLOW;
+  /** Id of the attempt: the key of its single-use code in the ledger (a resend keeps it). */
+  fid: string;
   email: string;
   userId: string;
   /** Epoch ms after which the whole attempt is rejected. */
@@ -46,6 +49,8 @@ export interface EmailOtpState {
 export interface EmailOtpDeps {
   store: Store;
   signer: SignedStateSigner<EmailOtpState>;
+  /** The one code each live attempt accepts; a code is consumed when it signs in. */
+  codes: MfaCodeLedger;
   now: () => number;
   deliver: SelfServiceDeps['deliver'];
 }
@@ -98,11 +103,13 @@ async function issueCode(
   base: SelfServiceBase,
   email: string,
   userId: string,
-  exp: number,
+  flow: { fid: string; exp: number },
 ): Promise<SelfServiceOutcome> {
+  const { fid, exp } = flow;
   const code = generateCode();
   const state: EmailOtpState = {
     flow: EMAIL_OTP_FLOW,
+    fid,
     email,
     userId,
     exp,
@@ -123,6 +130,7 @@ async function issueCode(
   if (!delivery.delivered) {
     return restart(base, 'We could not send the verification code. Please try again.');
   }
+  deps.codes.remember(fid, state.codeHash, state.codeExp);
   return html(
     200,
     renderVerifyCode({
@@ -158,18 +166,25 @@ export async function runEmailOtpStep(
         renderEmailOtpEntry(base, typed, "We couldn't find an account with that email address."),
       );
     }
-    return issueCode(deps, base, email, user.id, now + STATE_TTL_MS);
+    return issueCode(deps, base, email, user.id, { fid: randomUUID(), exp: now + STATE_TTL_MS });
   }
   if (step === '') return html(200, renderEmailOtpEntry(base, loginHint));
 
   const token = field(body, SS_FIELDS.ss);
   const state = token ? deps.signer.verify(token) : undefined;
-  if (!state || state.flow !== EMAIL_OTP_FLOW || typeof state.exp !== 'number') {
+  if (
+    !state ||
+    state.flow !== EMAIL_OTP_FLOW ||
+    typeof state.exp !== 'number' ||
+    typeof state.fid !== 'string'
+  ) {
     return restart(base, 'The request could not be verified. Please restart sign-in.');
   }
   if (now > state.exp) return restart(base, 'This session has expired. Please restart sign-in.');
 
-  if (step === 'resend') return issueCode(deps, base, state.email, state.userId, state.exp);
+  if (step === 'resend') {
+    return issueCode(deps, base, state.email, state.userId, { fid: state.fid, exp: state.exp });
+  }
 
   if (step === 'code') {
     const page = (error: string): SelfServiceOutcome =>
@@ -178,9 +193,14 @@ export async function runEmailOtpStep(
         renderVerifyCode({ ...base, flow: EMAIL_OTP_FLOW, ss: token, email: state.email, error }),
       );
     if (now > state.codeExp) return page('This verification code has expired. Request a new one.');
-    if (hashOtp(state.email, field(body, SS_FIELDS.code).trim()) !== state.codeHash) {
+    // A code that already signed in, or one a resend replaced, is as wrong as a mistyped one.
+    if (
+      hashOtp(state.email, field(body, SS_FIELDS.code).trim()) !== state.codeHash ||
+      !deps.codes.accepts(state.fid, state.codeHash)
+    ) {
       return page('That code is incorrect. Please try again.');
     }
+    deps.codes.consume(state.fid);
     const user = deps.store.users.getById(state.userId);
     if (!user || !user.accountEnabled) {
       return restart(base, 'The account is not available. Please restart sign-in.');

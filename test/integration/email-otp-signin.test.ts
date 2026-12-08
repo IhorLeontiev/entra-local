@@ -1,3 +1,4 @@
+import { decodeJwt } from 'jose';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseDirectory } from '../../src/config/directoryFile.js';
 import type { CodeDeliveryRequest, CodeSender } from '../../src/identity/codeDelivery.js';
@@ -164,6 +165,53 @@ describe('hosted email one-time passcode sign-in', () => {
       }).toString(),
     });
     expect(tok.statusCode).toBe(200);
+  });
+
+  it('a code is single-use: replaying it re-renders the page with the wrong-code error', async () => {
+    await boot();
+    const { state, verify } = await requestCode();
+    const fields = {
+      __el_state: state,
+      __el_flow: 'otp',
+      __el_ss: hidden(verify.body, '__el_ss'),
+      __el_ss_step: 'code',
+      __el_code: sent[0]!.code,
+    };
+    expect((await post(fields)).statusCode).toBe(302);
+    const replay = await post(fields);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body).toContain('That code is incorrect');
+    expect(replay.headers.location).toBeUndefined();
+  });
+
+  it('a resend invalidates the code before it', async () => {
+    await boot();
+    const { state, verify } = await requestCode();
+    const firstCode = sent[0]!.code;
+    const resent = await post({
+      __el_state: state,
+      __el_flow: 'otp',
+      __el_ss: hidden(verify.body, '__el_ss'),
+      __el_ss_step: 'resend',
+    });
+    expect(sent).toHaveLength(2);
+    const stale = await post({
+      __el_state: state,
+      __el_flow: 'otp',
+      __el_ss: hidden(verify.body, '__el_ss'),
+      __el_ss_step: 'code',
+      __el_code: firstCode,
+    });
+    expect(stale.statusCode).toBe(200);
+    expect(stale.body).toContain('That code is incorrect');
+    const ok = await post({
+      __el_state: state,
+      __el_flow: 'otp',
+      __el_ss: hidden(resent.body, '__el_ss'),
+      __el_ss_step: 'code',
+      __el_code: sent[1]!.code,
+    });
+    expect(ok.statusCode).toBe(302);
   });
 
   it('shows the simulated code on the page', async () => {
@@ -356,6 +404,44 @@ describe('native authentication on an emailOtp flow', () => {
     });
     expect(ch.json()).toMatchObject({ challenge_type: 'oob' });
     expect(sent[0]).toMatchObject({ requestType: 'signIn', surface: 'native' });
+  });
+
+  it('the oob grant issues tokens without amr; the code is single-use', async () => {
+    await boot();
+    const types = 'password oob redirect';
+    const init = await nativePost(INITIATE_PATH, {
+      client_id: OTP_APP,
+      username: USER,
+      challenge_type: types,
+    });
+    const ch = await nativePost(CHALLENGE_PATH, {
+      client_id: OTP_APP,
+      continuation_token: (init.json() as { continuation_token: string }).continuation_token,
+      challenge_type: types,
+    });
+    const token = (ch.json() as { continuation_token: string }).continuation_token;
+    const redeem = () =>
+      nativePost(TOKEN_PATH, {
+        client_id: OTP_APP,
+        continuation_token: token,
+        grant_type: 'oob',
+        oob: sent[0]!.code,
+        scope: SCOPE,
+      });
+    const ok = await redeem();
+    expect(ok.statusCode, ok.body).toBe(200);
+    const body = ok.json() as { id_token: string; access_token: string };
+    expect(decodeJwt(body.id_token).preferred_username).toBe(USER);
+    expect(decodeJwt(body.id_token)).not.toHaveProperty('amr');
+    expect(decodeJwt(body.access_token)).not.toHaveProperty('amr');
+
+    const replay = await redeem();
+    expect(replay.statusCode).toBe(400);
+    expect(replay.json()).toMatchObject({
+      error: 'invalid_grant',
+      error_codes: [50181],
+      suberror: 'invalid_oob_value',
+    });
   });
 
   it('still chooses password for an app outside the flow', async () => {

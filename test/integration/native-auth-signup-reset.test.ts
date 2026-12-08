@@ -472,6 +472,28 @@ describe('sign-up: SU-A happy path (the order a native web client follows)', () 
   });
 });
 
+describe('sign-up and reset: a code that was accepted is not accepted again', () => {
+  it('a replayed sign-up code is invalid_oob_value', async () => {
+    await startApp();
+    const { token, code } = await startToOob(NEW_EMAIL);
+    expectError(await suOob(token, code), 'credential_required', [55103], {
+      extraKeys: NEXT_TOKEN,
+    });
+    expectError(await suOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+  });
+
+  it('a replayed reset code is invalid_oob_value', async () => {
+    await startApp();
+    const { token, code } = await resetToOob(ADA, ADA);
+    expect((await rpOob(token, code)).statusCode).toBe(200);
+    expectError(await rpOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+  });
+});
+
 describe('sign-up: resend, retries and the other step order', () => {
   it('SU-B: a resend sends a new code, and only the newest token and code work together', async () => {
     await startApp();
@@ -720,7 +742,7 @@ describe('sign-up: existing users, invalid addresses, replay', () => {
     expect(sent!.code).toMatch(/^\d{8}$/);
   });
 
-  it('answers user_already_exists on a replayed final step and creates no second user', async () => {
+  it('refuses a replayed final step (the code is spent) and creates no second user', async () => {
     await startApp();
     const { token, code } = await startToOob(NEW_EMAIL, {
       password: PASSWORD,
@@ -728,7 +750,9 @@ describe('sign-up: existing users, invalid addresses, replay', () => {
     });
     expect((await suOob(token, code)).statusCode).toBe(200);
     const before = ctx.app.store.users.count();
-    expectError(await suOob(token, code), 'user_already_exists', [1003037]);
+    expectError(await suOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
     expect(ctx.app.store.users.count()).toBe(before);
   });
 
@@ -1277,10 +1301,12 @@ describe('password reset: resend and retries', () => {
     await expectTokens(await tokenContinuation(completed), ADA);
     await expectTokens(await tokenContinuation(completed), ADA);
 
-    // The code step replays too (stateless).
+    // The code step does not replay: the code is spent once it was accepted.
     const { token, code } = await resetToOob(ADA, ADA);
     expect((await rpOob(token, code)).statusCode).toBe(200);
-    expect((await rpOob(token, code)).statusCode).toBe(200);
+    expectError(await rpOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
   });
 });
 

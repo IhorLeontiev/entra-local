@@ -129,6 +129,30 @@ describe('native MFA', () => {
     expect(decodeJwt(body.access_token).amr).toEqual(['pwd', 'mfa']);
   });
 
+  it('an mfa_oob code is single-use: replaying it is invalid_oob_value', async () => {
+    await start();
+    const ch = (
+      await post('challenge', { client_id: MFA_APP, continuation_token: await mfaToken() })
+    ).json() as Json;
+    const code = ctx.app.codeDelivery.outbox({ to: MFA_USER })[0]!.code;
+    const redeem = () =>
+      post('token', {
+        client_id: MFA_APP,
+        continuation_token: ch.continuation_token as string,
+        grant_type: 'mfa_oob',
+        oob: code,
+        scope: SCOPE,
+      });
+    expect((await redeem()).statusCode).toBe(200);
+    const replay = await redeem();
+    expect(replay.statusCode).toBe(400);
+    expect(replay.json()).toMatchObject({
+      error: 'invalid_grant',
+      error_codes: [50181],
+      suberror: 'invalid_oob_value',
+    });
+  });
+
   it('challenge without id uses the default method', async () => {
     await start();
     const ch = await post('challenge', {

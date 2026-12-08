@@ -308,6 +308,8 @@ export async function handleSignUpContinue(
       const oob = field(body, 'oob');
       if (!oob) return fail(request, reply, missingParam('oob'));
       if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
+      // The code is single-use: the steps after it carry fresh tokens that hold no code.
+      ctx.latestCodes.consume(state.flowId);
       return advance(ctx, request, reply, flow, state);
     }
     case 'password': {

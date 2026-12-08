@@ -169,6 +169,7 @@ export async function handleResetContinue(
   const oob = field(body, 'oob');
   if (!oob) return fail(request, reply, missingParam('oob'));
   if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
+  ctx.latestCodes.consume(state.flowId);
 
   sendJson(reply, {
     continuation_token: resetToken(ctx, state, 'verified', {
