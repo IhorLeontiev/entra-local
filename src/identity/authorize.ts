@@ -17,6 +17,13 @@ import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
 import { correlationId } from './token.js';
 import {
+  EMAIL_OTP_FLOW,
+  renderEmailOtpEntry,
+  runEmailOtpStep,
+  type EmailOtpState,
+} from './emailOtpSignIn.js';
+import { usesEmailOtp } from './userFlows.js';
+import {
   isPasswordResetEnabled,
   runSelfServiceStep,
   type SelfServiceBase,
@@ -360,6 +367,8 @@ interface AuthorizeContext {
   signer: AuthStateSigner;
   /** Signer for the self-service flow's second state (`__el_ss`). */
   ssSigner: SignedStateSigner<SelfServiceState>;
+  /** Signer for the e-mail one-time-passcode sign-in's state (`__el_ss`). */
+  otpSigner: SignedStateSigner<EmailOtpState>;
   issuer: string;
 }
 
@@ -450,6 +459,14 @@ function renderSignIn(
 ): void {
   const actionPath = `/${tenant}/${TENANT_ENDPOINTS.authorize}`;
   const signedState = ctx.signer.sign(validatedToState(v));
+  if (usesEmailOtp(ctx.config, v.app.appId)) {
+    sendHtml(
+      reply,
+      200,
+      renderEmailOtpEntry(selfServiceBase(request, ctx, tenant, v, signedState), v.loginHint ?? ''),
+    );
+    return;
+  }
   const shared = {
     actionPath,
     signedState,
@@ -483,6 +500,28 @@ function renderSignIn(
       error: opts.error ?? null,
     }),
   );
+}
+
+/** The page chrome shared by the self-service style pages (sign-up, reset, e-mail OTP). */
+function selfServiceBase(
+  request: FastifyRequest,
+  ctx: AuthorizeContext,
+  tenant: string,
+  v: ValidatedAuthorize,
+  signedState: string,
+): SelfServiceBase {
+  return {
+    actionPath: `/${tenant}/${TENANT_ENDPOINTS.authorize}`,
+    signedState,
+    appName: v.app.displayName,
+    continueTo: v.redirectUri,
+    tenantId: ctx.config.tenantId,
+    issuer: ctx.issuer,
+    clientId: v.app.appId,
+    locale: primaryLanguageTag(request.headers['accept-language']),
+    clientIp: request.ip,
+    correlationId: correlationId(request),
+  };
 }
 
 /** Enabled users for the configured tenant, ordered for a stable picker. */
@@ -614,6 +653,22 @@ async function handleSignInSubmit(
   // and sign-in is simply re-rendered (no state change). Device-code approval pages never offer
   // these flows (they do not pass the link options to the renderers).
   const flow = getParam(body, SS_FIELDS.flow);
+  if (flow === EMAIL_OTP_FLOW && usesEmailOtp(ctx.config, app.appId)) {
+    const outcome = await runEmailOtpStep(
+      {
+        store: ctx.store,
+        signer: ctx.otpSigner,
+        now: Date.now,
+        deliver: request.server.codeDelivery.deliverCode,
+      },
+      selfServiceBase(request, ctx, tenant, v, signed as string),
+      body,
+      '',
+    );
+    if (outcome.kind === 'html') sendHtml(reply, outcome.status, outcome.html);
+    else if (outcome.kind === 'signedIn') completeSignIn(request, reply, ctx, v, outcome.user);
+    return;
+  }
   if (flow !== undefined) {
     await handleSelfService(request, reply, ctx, tenant, v, signed as string, body);
     return;
@@ -765,6 +820,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     tokenService: app.tokenService,
     signer: createAuthStateSigner(),
     ssSigner: createSignedStateSigner<SelfServiceState>(),
+    otpSigner: createSignedStateSigner<EmailOtpState>(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };

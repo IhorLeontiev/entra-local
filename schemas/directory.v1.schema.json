@@ -412,6 +412,12 @@
           },
           "description": "App ids declared in this file."
         },
+        "signInMethod": {
+          "type": "string",
+          "enum": ["emailPassword", "emailOtp"],
+          "default": "emailPassword",
+          "description": "emailOtp: hosted and native sign-in use an e-mail one-time passcode instead of a password (External ID \"Email with one-time passcode\")."
+        },
         "attributes": {
           "type": "array",
           "default": [],

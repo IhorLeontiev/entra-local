@@ -15,7 +15,8 @@ function mapAuthCode(row: Row): AuthCode {
     codeChallenge: optStr(row, 'code_challenge'),
     codeChallengeMethod: optStr(row, 'code_challenge_method'),
     nonce: optStr(row, 'nonce'),
-    authTime: row.auth_time === null || row.auth_time === undefined ? null : reqNum(row, 'auth_time'),
+    authTime:
+      row.auth_time === null || row.auth_time === undefined ? null : reqNum(row, 'auth_time'),
     authTimeClaim: Number(row.auth_time_claim ?? 0) === 1,
     expiresAt: reqNum(row, 'expires_at'),
     consumed: asBool(row, 'consumed'),

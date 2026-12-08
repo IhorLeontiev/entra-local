@@ -64,6 +64,14 @@ with the flag on a URI registered by **any** app in the tenant is accepted when 
 when a client is identified (`client_id`, or `id_token_hint` `aud`/`azp`) only its own URIs match. With
 the flag off, only the identified-client rule applies (and only for the return link).
 
+## SSO session and silent requests
+
+The emulator keeps an SSO cookie (`el_session`) after an interactive sign-in, so `ssoSilent` and
+`acquireTokenSilent` fall back to `prompt=none` successfully and a second `acquireTokenPopup` /
+`loginRedirect` signs in without a page. With no session, `prompt=none` returns `login_required`
+(`AADSTS50058`), which MSAL surfaces as `InteractionRequiredAuthError`. `max_age`, `prompt=login` and
+`login_hint` behave as described in [sign-in-behaviour.md](sign-in-behaviour.md).
+
 ## Worked examples
 
 The runnable references live in:

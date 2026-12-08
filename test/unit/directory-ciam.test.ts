@@ -96,6 +96,7 @@ describe('directory file - CIAM fields', () => {
       displayName: 'Flow',
       applications: [A1],
       attributes: [{ name: 'givenName', dataType: 'string', custom: false }],
+      signInMethod: 'emailPassword',
     });
   });
 

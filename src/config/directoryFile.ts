@@ -83,6 +83,7 @@ const zUserFlow = z
     displayName: z.string().min(1),
     applications: z.array(zGuid).default([]),
     attributes: z.array(z.string().min(1)).default([]),
+    signInMethod: z.enum(['emailPassword', 'emailOtp']).default('emailPassword'),
   })
   .strict();
 
@@ -281,8 +282,12 @@ export interface ResolvedFlowAttribute {
   custom: boolean;
 }
 
+/** How the flow's apps sign users in: e-mail + password, or an e-mail one-time passcode. */
+export type UserFlowSignInMethod = 'emailPassword' | 'emailOtp';
+
 export interface ResolvedUserFlow {
   id: string;
+  signInMethod: UserFlowSignInMethod;
   displayName: string;
   /** Lower-cased app ids (each app is in at most one flow). */
   applications: string[];
@@ -645,7 +650,13 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       );
       return [];
     });
-    return { id, displayName: f.displayName, applications, attributes };
+    return {
+      id,
+      displayName: f.displayName,
+      applications,
+      attributes,
+      signInMethod: f.signInMethod,
+    };
   });
 
   if (issues.length > 0) throw new DirectoryFileError(issues);

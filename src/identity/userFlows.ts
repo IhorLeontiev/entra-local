@@ -33,6 +33,7 @@ export function flowForApp(
  */
 export const DEFAULT_USER_FLOW: ResolvedUserFlow = Object.freeze<ResolvedUserFlow>({
   id: 'default',
+  signInMethod: 'emailPassword',
   displayName: 'Default sign-up',
   applications: [],
   attributes: [
@@ -248,4 +249,9 @@ export function createUserFromFlow(
     if (isUniqueViolation(err)) throw new UserAlreadyExistsError(email);
     throw err;
   }
+}
+
+/** Whether `appId` belongs to a user flow whose sign-in method is the e-mail one-time passcode. */
+export function usesEmailOtp(config: Pick<Config, 'directory'>, appId: string): boolean {
+  return flowForApp(config, appId)?.signInMethod === 'emailOtp';
 }
