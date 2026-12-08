@@ -273,6 +273,8 @@ export interface TokenIssuanceContext {
   client: AppRegistration;
   /** The resource app (the access token audience): its registration, or only its identifier. */
   resource: { appId: string; registration?: AppRegistration | undefined };
+  /** The configured Graph resource id: a resource equal to it is described as Microsoft Graph. */
+  graphResourceId?: string | undefined;
   user: User;
   clientIp?: string | undefined;
   locale?: string | undefined;
@@ -315,12 +317,24 @@ function userObject(user: User): Record<string, string> {
   );
 }
 
+/** Microsoft Graph's application id, which Entra sends for a Graph audience. */
+export const GRAPH_APP_ID = '00000003-0000-0000-c000-000000000000';
+
 export function buildTokenIssuancePayload(ctx: TokenIssuanceContext): TokenIssuanceCalloutRequest {
   const { tenantId } = ctx;
+  const isGraph =
+    ctx.graphResourceId !== undefined &&
+    ctx.resource.appId.toLowerCase() === ctx.graphResourceId.toLowerCase();
+  const resourceAppId = isGraph ? GRAPH_APP_ID : ctx.resource.appId;
+  const resourceSp = servicePrincipal(tenantId, resourceAppId, ctx.resource.registration);
+  if (isGraph) {
+    resourceSp.appDisplayName = 'Microsoft Graph';
+    resourceSp.displayName = 'Microsoft Graph';
+  }
   const locale = ctx.locale?.toLowerCase() ?? DEFAULT_LOCALE;
   return {
     type: TOKEN_ISSUANCE_EVENT_TYPE,
-    source: `/tenants/${tenantId}/applications/${ctx.resource.appId}`,
+    source: `/tenants/${tenantId}/applications/${resourceAppId}`,
     data: {
       '@odata.type': TOKEN_ISSUANCE_DATA_TYPE,
       tenantId,
@@ -333,11 +347,7 @@ export function buildTokenIssuancePayload(ctx: TokenIssuanceContext): TokenIssua
         client: { ip: ctx.clientIp ?? DEFAULT_CLIENT_IP, locale, market: locale },
         protocol: 'OAUTH2.0',
         clientServicePrincipal: servicePrincipal(tenantId, ctx.client.appId, ctx.client),
-        resourceServicePrincipal: servicePrincipal(
-          tenantId,
-          ctx.resource.appId,
-          ctx.resource.registration,
-        ),
+        resourceServicePrincipal: resourceSp,
         user: userObject(ctx.user),
       },
     },

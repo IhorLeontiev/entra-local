@@ -142,6 +142,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           tenantId,
           client: params.app,
           resource: { appId: audience, registration: store.apps.getByAppId(audience) },
+          graphResourceId: config.graphResourceId,
           user,
           clientIp: params.ipAddress,
         });

@@ -98,6 +98,29 @@ describe('buildTokenIssuancePayload', () => {
   });
 });
 
+describe('buildTokenIssuancePayload for the Graph resource', () => {
+  it("sends Microsoft Graph's real appId and name instead of the configured resource id", () => {
+    const ts = buildTestStore();
+    ts.store.seed();
+    const client = ts.store.apps.getByAppId(SEED.appSpaId)!;
+    const user = ts.store.users.getById(SEED.userAliceId)!;
+    const p = buildTokenIssuancePayload({
+      tenantId: TEST_TENANT_ID,
+      client,
+      resource: { appId: 'https://graph.microsoft.com' },
+      graphResourceId: 'https://graph.microsoft.com',
+      user,
+    });
+    const graph = '00000003-0000-0000-c000-000000000000';
+    expect(p.source).toBe(`/tenants/${TEST_TENANT_ID}/applications/${graph}`);
+    expect(p.data.authenticationContext.resourceServicePrincipal).toMatchObject({
+      appId: graph,
+      appDisplayName: 'Microsoft Graph',
+      displayName: 'Microsoft Graph',
+    });
+  });
+});
+
 describe('interpretTokenIssuanceResponse', () => {
   const claimsOf = (body: string) => {
     const r = interpretTokenIssuanceResponse(200, JSON_TYPE, body);

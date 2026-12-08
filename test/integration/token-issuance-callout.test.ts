@@ -150,13 +150,13 @@ interface TokenBody {
 }
 
 /** Sign Alice in interactively (PKCE) and redeem the code at the token endpoint. */
-async function authCodeGrant(): Promise<Awaited<ReturnType<typeof post>>> {
+async function authCodeGrant(scope: string = SCOPE): Promise<Awaited<ReturnType<typeof post>>> {
   const verifier = randomBytes(32).toString('base64url');
   const params = new URLSearchParams({
     client_id: SPA,
     response_type: 'code',
     redirect_uri: REDIRECT,
-    scope: SCOPE,
+    scope,
     nonce: 'n-1',
     code_challenge: s256(verifier),
     code_challenge_method: 'S256',
@@ -234,6 +234,20 @@ describe('authorization code grant', () => {
       url: `/${T}/v2.0/.well-known/openid-configuration`,
     });
     expect(payload.iss).toBe((discovery.json() as { issuer: string }).issuer);
+  });
+
+  it('describes an OIDC-only (Graph audience) token request with the Graph appId', async () => {
+    ctx = await buildTestApp(callout());
+    const res = await authCodeGrant('openid profile');
+    expect(res.statusCode, res.body).toBe(200);
+    expect(receiver.requests).toHaveLength(1);
+    const sent = receiver.requests[0]!.body;
+    const graph = '00000003-0000-0000-c000-000000000000';
+    expect(sent.source).toBe(`/tenants/${T}/applications/${graph}`);
+    expect(sent.data.authenticationContext.resourceServicePrincipal).toMatchObject({
+      appId: graph,
+      displayName: 'Microsoft Graph',
+    });
   });
 
   it('never overwrites a protected claim', async () => {

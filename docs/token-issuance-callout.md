@@ -97,7 +97,7 @@ registered application (every token request then fails with `1003016` until it d
 | Field | Source |
 |---|---|
 | `type`, `data.@odata.type`, `protocol` | Constants from Microsoft's reference. |
-| `source`, `resourceServicePrincipal.appId` | The access token's audience as an app id (an app id URI is resolved; for Microsoft Graph, which has no registration, the Graph resource id). The reference repeats the client app here. |
+| `source`, `resourceServicePrincipal.appId` | The access token's audience as an app id (an app id URI is resolved). For Microsoft Graph, which has no registration, `source` and `resourceServicePrincipal.appId` carry Graph's application id `00000003-0000-0000-c000-000000000000` and the name is `Microsoft Graph`, as Entra sends. The reference repeats the client app here. |
 | `tenantId` | The configured `TENANT_ID`. |
 | `authenticationEventListenerId`, `customAuthenticationExtensionId` | Stable GUIDs derived from the tenant id (the emulator has no listeners or extensions). |
 | `correlationId` | A new GUID per call. |
