@@ -446,9 +446,13 @@ describe('disabled or deleted user', () => {
 
     // refresh_tokens.user_id is a foreign key, so a user that still owns tokens cannot be deleted
     // with enforcement on; lift it to reproduce an orphaned token row.
+    // Delete only the users row (raw SQL): users.delete may also cascade to the user's grants.
     ctx.app.store.db.exec('PRAGMA foreign_keys = OFF;');
-    ctx.app.store.users.delete(SEED.userAliceId);
-    ctx.app.store.db.exec('PRAGMA foreign_keys = ON;');
+    try {
+      ctx.app.store.db.prepare('DELETE FROM users WHERE id = ?').run(SEED.userAliceId);
+    } finally {
+      ctx.app.store.db.exec('PRAGMA foreign_keys = ON;');
+    }
     const res = await redeem(ctx, { refresh_token: token, client_id: SPA });
     expect(res.statusCode).toBe(400);
     const body = res.json() as RefreshBody & { error_description?: string; error_codes?: number[] };
