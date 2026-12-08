@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { registerGraphAdminReads } from '../graph/admin/routes.js';
 import { createGraphHandlers } from '../graph/handlers.js';
 import { createGraphWritesPlugin } from '../graph/writes.js';
 import { createUserInfoHandler } from '../identity/userinfo.js';
@@ -64,6 +65,9 @@ export async function registerGraphRoutes(app: FastifyInstance): Promise<void> {
       graph.get('/v1.0/groups', graphApi.listGroups);
       graph.get('/v1.0/groups/:id', graphApi.getGroup);
       graph.get('/v1.0/groups/:id/members', graphApi.listGroupMembers);
+
+      // Directory-object reads: applications, service principals, /identity/*, /organization.
+      registerGraphAdminReads(graph, app);
 
       // Opt-in user writes (`GRAPH_WRITES`): a child context with its own Graph error handler.
       if (app.config.graphWrites) graph.register(createGraphWritesPlugin(app));
