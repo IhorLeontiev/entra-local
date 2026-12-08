@@ -303,6 +303,8 @@ export interface AuthCode {
   codeChallenge: string | null;
   codeChallengeMethod: string | null;
   nonce: string | null;
+  /** Space-separated `amr` values recorded at sign-in (for example `pwd mfa`), else `null`. */
+  amr: string | null;
   expiresAt: number;
   consumed: boolean;
   createdAt: number;
@@ -318,6 +320,7 @@ export interface NewAuthCode {
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
   nonce?: string | null;
+  amr?: string | null;
   expiresAt: number;
 }
 

@@ -83,6 +83,16 @@ const zUserFlow = z
     displayName: z.string().min(1),
     applications: z.array(zGuid).default([]),
     attributes: z.array(z.string().min(1)).default([]),
+    mfa: z
+      .object({
+        required: z.boolean().default(true),
+        methods: z
+          .array(z.enum(['email']))
+          .min(1)
+          .default(['email']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -288,6 +298,8 @@ export interface ResolvedUserFlow {
   applications: string[];
   /** All required; the e-mail address is implicit and not listed. */
   attributes: ResolvedFlowAttribute[];
+  /** Multifactor authentication for the flow's apps; absent when the flow does not set it. */
+  mfa?: { required: boolean; methods: 'email'[] };
 }
 
 export interface ResolvedCustomAttribute {
@@ -645,7 +657,15 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       );
       return [];
     });
-    return { id, displayName: f.displayName, applications, attributes };
+    return {
+      id,
+      displayName: f.displayName,
+      applications,
+      attributes,
+      ...(f.mfa !== undefined
+        ? { mfa: { required: f.mfa.required, methods: [...new Set(f.mfa.methods)] } }
+        : {}),
+    };
   });
 
   if (issues.length > 0) throw new DirectoryFileError(issues);

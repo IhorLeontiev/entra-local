@@ -129,6 +129,7 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
       "displayName": "Sign up and sign in",
       "applications": ["<app id>"], // an app is in at most one flow
       "attributes": ["givenName", "surname", "Company", "AcceptedTerms"],
+      "mfa": { "required": true, "methods": ["email"] }, // optional, see docs/mfa.md
     },
   ],
   "users": [
@@ -162,6 +163,9 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
   [sign-up](native-auth.md#sign-up) and the shared create-user-from-flow helper
   (`src/identity/userFlows.ts`). Native sign-up names custom attributes by their wire name, and an app that
   is in no flow collects `givenName` and `surname`.
+- **`userFlows[].mfa`** (optional) turns on [multifactor authentication](mfa.md) for the flow's apps:
+  `required` (default `true`) and `methods` (default and only value `["email"]`; SMS is not emulated). A
+  flow without `mfa` (and an app in no flow) never challenges.
 - **`users[].identities`** are sign-in identities (`emailAddress` or `userName`). `(issuer, issuerAssignedId)` is
   unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password forms (sign-in
   and device-code approval) accept the user principal name (case-insensitive; the exact-case match wins) **or**

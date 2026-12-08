@@ -26,7 +26,7 @@ export function isChallengeType(value: unknown): value is ChallengeType {
   return (CHALLENGE_TYPES as readonly unknown[]).includes(value);
 }
 
-export const SIGN_IN_STEPS = ['initiated', 'password', 'oob'] as const;
+export const SIGN_IN_STEPS = ['initiated', 'password', 'oob', 'mfa', 'mfa_oob'] as const;
 export const SIGN_UP_STEPS = [
   'started',
   'oob',
@@ -61,6 +61,8 @@ export interface SignInState extends StateBase {
   userId: string;
   /** The `challenge_type` list the client sent at `/initiate`; `/challenge` falls back to it. */
   challengeTypes: ChallengeType[];
+  /** The `capabilities` the client sent at `/initiate` (`mfa_required`, `registration_required`). */
+  capabilities?: string[];
 }
 
 export interface SignUpState extends StateBase {
@@ -122,7 +124,9 @@ function isValidState(state: ContinuationState): boolean {
         (SIGN_IN_STEPS as readonly string[]).includes(state.step) &&
         isString(state.userId) &&
         Array.isArray(state.challengeTypes) &&
-        (state.challengeTypes as unknown[]).every(isChallengeType)
+        (state.challengeTypes as unknown[]).every(isChallengeType) &&
+        (state.capabilities === undefined ||
+          (Array.isArray(state.capabilities) && (state.capabilities as unknown[]).every(isString)))
       );
     case 'reset':
       return (RESET_STEPS as readonly string[]).includes(state.step) && isString(state.userId);

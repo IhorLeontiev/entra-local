@@ -74,6 +74,8 @@ export interface BuildTokenResponseParams {
   ipAddress?: string;
   /** Authentication/session time (epoch seconds), sourced into the `auth_time` optional claim. */
   authTime?: number;
+  /** Authentication methods to emit as the `amr` claim (an MFA sign-in); no claim when absent or empty. */
+  amr?: readonly string[];
   /** Override the build clock (seconds) for deterministic responses; defaults to the service clock. */
   now?: number;
 }
@@ -196,6 +198,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
             lifetimeSeconds: accessLifetime,
           });
       Object.assign(accessPayload, accessClaims);
+      if (delegated && params.amr && params.amr.length > 0) accessPayload.amr = [...params.amr];
       applyProvided(accessPayload, 'access token');
 
       const accessToken = await mintAccessToken(signing, tenantId, accessPayload);
@@ -232,6 +235,7 @@ export function createTokenResponseBuilder(deps: TokenResponseBuilderDeps): Toke
           lifetimeSeconds: idLifetime,
         });
         Object.assign(idPayload, idResolved.claims);
+        if (params.amr && params.amr.length > 0) idPayload.amr = [...params.amr];
         applyProvided(idPayload, 'ID token');
         response.id_token = await mintIdToken(signing, tenantId, idPayload);
       }

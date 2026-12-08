@@ -127,8 +127,11 @@ export function sendJson(reply: FastifyReply, body: unknown): void {
 }
 
 /** The answer that sends the client to the browser-based flow. */
-export function sendRedirect(reply: FastifyReply): void {
-  sendJson(reply, { challenge_type: 'redirect' });
+export function sendRedirect(reply: FastifyReply, reason?: string): void {
+  sendJson(reply, {
+    challenge_type: 'redirect',
+    ...(reason !== undefined ? { redirect_reason: reason } : {}),
+  });
 }
 
 export function bodyOf(request: FastifyRequest): Body {

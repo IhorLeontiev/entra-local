@@ -10,6 +10,7 @@ import {
   continuationTokenGrant,
   handleChallenge,
   handleInitiate,
+  mfaOobGrant,
   oobGrant,
   passwordGrant,
 } from './signIn.js';
@@ -20,6 +21,7 @@ import {
   handleResetStart,
   handleResetSubmit,
 } from './resetPassword.js';
+import { handleIntrospect } from './mfa.js';
 import { handleSignUpChallenge, handleSignUpContinue, handleSignUpStart } from './signUp.js';
 
 type NativeHandler = (
@@ -40,6 +42,7 @@ const ROUTES: readonly (readonly [path: string, handler: NativeHandler])[] = [
   [NATIVE_AUTH_ENDPOINTS.resetContinue, handleResetContinue],
   [NATIVE_AUTH_ENDPOINTS.resetSubmit, handleResetSubmit],
   [NATIVE_AUTH_ENDPOINTS.resetPoll, handleResetPoll],
+  [NATIVE_AUTH_ENDPOINTS.introspect, handleIntrospect],
 ];
 
 /**
@@ -72,6 +75,7 @@ export function registerNativeAuth(app: FastifyInstance): Record<string, GrantHa
   return {
     password: passwordGrant(ctx),
     oob: oobGrant(ctx),
+    mfa_oob: mfaOobGrant(ctx),
     continuation_token: continuationTokenGrant(ctx),
   };
 }

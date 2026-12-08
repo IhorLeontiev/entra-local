@@ -18,6 +18,13 @@ import {
   sendOobCode,
   sendRedirect,
 } from './common.js';
+import { AMR_PASSWORD_MFA } from '../mfa.js';
+import {
+  handleMfaChallenge,
+  mfaRedirectReason,
+  mfaRequiredAfterPassword,
+  readCapabilities,
+} from './mfa.js';
 import { resolveNativeClient, type NativeAuthContext } from './context.js';
 import {
   hashNativeCode,
@@ -74,15 +81,20 @@ export async function handleInitiate(
 
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
+  const capabilities = readCapabilities(request, reply, body);
+  if (!capabilities) return;
 
   // A disabled account is let through here and rejected at `/token`.
   const user = findUserByName(ctx, username.trim());
   if (!user) return fail(request, reply, userNotFound());
 
   const address = deliveryAddress(user, ctx.store.users.listIdentities(user.id));
-  if (chooseSignInMethod(user, address, offered) === 'redirect') {
-    return sendRedirect(reply);
-  }
+  const method = chooseSignInMethod(user, address, offered);
+  if (method === 'redirect') return sendRedirect(reply);
+  // MFA follows the password only; a client that cannot do it inline falls back to the browser.
+  const mfaReason =
+    method === 'password' ? mfaRedirectReason(ctx, user, client.app.appId, capabilities) : null;
+  if (mfaReason !== null) return sendRedirect(reply, mfaReason);
   sendJson(reply, {
     continuation_token: ctx.tokens.issue({
       flow: 'signin',
@@ -91,6 +103,7 @@ export async function handleInitiate(
       userId: user.id,
       challengeTypes: [...offered],
       flowId: newFlowId(),
+      ...(capabilities.length > 0 ? { capabilities } : {}),
     }),
   });
 }
@@ -115,6 +128,9 @@ export async function handleChallenge(
   const state = openToken(ctx, request, reply, body, clientId, 'invalid_grant');
   if (!state) return;
   if (state.flow !== 'signin') return fail(request, reply, wrongStep());
+  if (state.step === 'mfa' || state.step === 'mfa_oob') {
+    return handleMfaChallenge(ctx, request, reply, state, body);
+  }
   const offered = checked ? checked.offered : new Set(state.challengeTypes);
   const challengeTypes = [...offered];
 
@@ -134,6 +150,7 @@ export async function handleChallenge(
         userId: user.id,
         challengeTypes,
         flowId: state.flowId,
+        ...(state.capabilities ? { capabilities: state.capabilities } : {}),
       }),
     });
   }
@@ -160,6 +177,7 @@ export async function handleChallenge(
         userId: user.id,
         challengeTypes,
         flowId: state.flowId,
+        ...(state.capabilities ? { capabilities: state.capabilities } : {}),
         codeHash,
       }),
       address,
@@ -184,6 +202,12 @@ function nativeGrant(
   ctx: NativeAuthContext,
   accepts: (state: ContinuationState) => string | undefined,
   credential: CredentialCheck | null,
+  after?: {
+    /** Further requirement once the credential and the account state are fine (for example MFA). */
+    require?: (user: User, state: ContinuationState) => NativeErrorPreset | null;
+    /** `amr` values the issued tokens carry. */
+    amr?: readonly string[];
+  },
 ): GrantHandler {
   return async (request, reply, _tokenCtx, body) => {
     const client = resolveNativeClient(ctx.store, ctx.config, body);
@@ -211,6 +235,8 @@ function nativeGrant(
     const problem = credential && submitted ? credential.check(user, state, submitted) : null;
     if (problem) return fail(request, reply, problem);
     if (!user.accountEnabled) return fail(request, reply, userDisabled());
+    const outstanding = after?.require?.(user, state) ?? null;
+    if (outstanding) return fail(request, reply, outstanding);
 
     const tokenResponse = await ctx.tokenService.buildTokenResponse({
       app,
@@ -221,6 +247,7 @@ function nativeGrant(
       grant: 'native',
       ipAddress: request.ip,
       authTime: Math.floor(ctx.now() / 1000),
+      ...(after?.amr ? { amr: after.amr } : {}),
     });
     tokenResponse.scope = scopes.join(' ');
     sendJson(reply, tokenResponse);
@@ -232,20 +259,43 @@ function signInStepGrant(
   ctx: NativeAuthContext,
   step: SignInStep,
   credential: CredentialCheck,
+  after?: Parameters<typeof nativeGrant>[3],
 ): GrantHandler {
   return nativeGrant(
     ctx,
     (state) => (inSteps<SignInState>(state, 'signin', [step]) ? state.userId : undefined),
     credential,
+    after,
   );
 }
 
 export function passwordGrant(ctx: NativeAuthContext): GrantHandler {
-  return signInStepGrant(ctx, 'password', {
-    field: 'password',
-    check: (user, _state, password) =>
-      ctx.store.users.verifyPassword(user.id, password) ? null : wrongPassword(),
-  });
+  return signInStepGrant(
+    ctx,
+    'password',
+    {
+      field: 'password',
+      check: (user, _state, password) =>
+        ctx.store.users.verifyPassword(user.id, password) ? null : wrongPassword(),
+    },
+    {
+      require: (user, state) =>
+        state.flow === 'signin' ? mfaRequiredAfterPassword(ctx, user, state) : null,
+    },
+  );
+}
+
+/** `grant_type=mfa_oob`: the second-factor code of an MFA sign-in; the tokens carry `amr` `pwd mfa`. */
+export function mfaOobGrant(ctx: NativeAuthContext): GrantHandler {
+  return signInStepGrant(
+    ctx,
+    'mfa_oob',
+    {
+      field: 'oob',
+      check: (_user, state, oob) => (codeIsCurrent(ctx, state, oob) ? null : invalidOob()),
+    },
+    { amr: AMR_PASSWORD_MFA },
+  );
 }
 
 export function oobGrant(ctx: NativeAuthContext): GrantHandler {

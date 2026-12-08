@@ -45,6 +45,7 @@ export const NATIVE_AUTH_ENDPOINTS = {
   resetContinue: 'resetpassword/v1.0/continue',
   resetSubmit: 'resetpassword/v1.0/submit',
   resetPoll: 'resetpassword/v1.0/poll_completion',
+  introspect: 'oauth2/v2.0/introspect',
 } as const;
 
 /**

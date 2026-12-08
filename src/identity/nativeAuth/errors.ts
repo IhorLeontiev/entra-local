@@ -296,3 +296,37 @@ export function unsupportedGrant(grantType: string): NativeErrorPreset {
     description: `The grant_type '${grantType}' is not supported.`,
   };
 }
+
+/**
+ * MFA is required after the password: `invalid_grant` with `suberror: mfa_required` and a
+ * continuation token for `/introspect` and `/challenge`.
+ */
+// provisional: replace from golden fixtures (error code and text)
+export function mfaRequired(continuationToken: string): NativeErrorPreset {
+  return {
+    error: 'invalid_grant',
+    errorCodes: [50076],
+    suberror: 'mfa_required',
+    description:
+      'AADSTS50076: Due to a configuration change made by your administrator, you must use multifactor authentication to access this resource.',
+    extra: { continuation_token: continuationToken },
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function unsupportedCapability(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'AADSTS90100: The capabilities parameter contains an unsupported capability.',
+  };
+}
+
+// provisional: replace from golden fixtures (error code and text)
+export function unknownMfaMethod(): NativeErrorPreset {
+  return {
+    error: 'invalid_request',
+    errorCodes: [90100],
+    description: 'AADSTS90100: The id parameter does not match a registered authentication method.',
+  };
+}

@@ -16,6 +16,16 @@ import { buildIssuer } from './metadata.js';
 import { resolveResource, scopesAreValid, splitScopes } from './scopes.js';
 import { primaryLanguageTag } from './codeDelivery.js';
 import { correlationId } from './token.js';
+import { AMR_MFA_ONLY, AMR_PASSWORD_MFA, mfaPolicyFor } from './mfa.js';
+import {
+  runHostedMfaStep,
+  startHostedMfa,
+  type HostedMfaBase,
+  type HostedMfaDeps,
+  type HostedMfaOutcome,
+  type MfaState,
+} from './mfaHosted.js';
+import { MFA_FIELDS } from './mfaPage.js';
 import {
   isPasswordResetEnabled,
   runSelfServiceStep,
@@ -346,6 +356,8 @@ interface AuthorizeContext {
   signer: AuthStateSigner;
   /** Signer for the self-service flow's second state (`__el_ss`). */
   ssSigner: SignedStateSigner<SelfServiceState>;
+  /** Signer for the hosted MFA challenge's state (`__el_mfa`). */
+  mfaSigner: SignedStateSigner<MfaState>;
   issuer: string;
 }
 
@@ -355,6 +367,7 @@ function issueCodeAndRedirect(
   ctx: AuthorizeContext,
   v: ValidatedAuthorize,
   user: User,
+  amr?: readonly string[],
 ): void {
   const code = ctx.tokenService.issueAuthCode({
     appId: v.app.appId,
@@ -365,6 +378,7 @@ function issueCodeAndRedirect(
     codeChallenge: v.codeChallenge ?? null,
     codeChallengeMethod: v.codeChallengeMethod ?? null,
     nonce: v.nonce ?? null,
+    ...(amr ? { amr } : {}),
   });
   const params = { code, ...(v.state !== undefined ? { state: v.state } : {}) };
 
@@ -569,6 +583,20 @@ async function handleSignInSubmit(
 
   const v = stateToValidated(state, app);
 
+  // The MFA challenge page posts back with its own signed state; it only applies to apps whose
+  // user flow requires MFA (otherwise the marker is ignored and the POST is handled as a sign-in).
+  const mfaPolicy = mfaPolicyFor(ctx.config, app.appId);
+  if (mfaPolicy && getParam(body, MFA_FIELDS.mfa) !== undefined) {
+    const outcome = await runHostedMfaStep(
+      hostedMfaDeps(request, ctx),
+      hostedMfaBase(request, ctx, tenant, v, signed as string),
+      mfaPolicy,
+      body,
+    );
+    finishMfa(request, reply, ctx, v, outcome);
+    return;
+  }
+
   // Self-service steps carry a flow marker; a marker for an unknown or disabled flow is ignored
   // and sign-in is simply re-rendered (no state change). Device-code approval pages never offer
   // these flows (they do not pass the link options to the renderers).
@@ -614,7 +642,65 @@ async function handleSignInSubmit(
     user = candidate;
   }
 
+  if (mfaPolicy) {
+    const outcome = await startHostedMfa(
+      hostedMfaDeps(request, ctx),
+      hostedMfaBase(request, ctx, tenant, v, signed as string),
+      user,
+      mfaPolicy,
+      [...(ctx.config.requirePassword ? AMR_PASSWORD_MFA : AMR_MFA_ONLY)],
+    );
+    finishMfa(request, reply, ctx, v, outcome);
+    return;
+  }
+
   completeSignIn(request, reply, ctx, v, user);
+}
+
+function hostedMfaDeps(request: FastifyRequest, ctx: AuthorizeContext): HostedMfaDeps {
+  return {
+    store: ctx.store,
+    config: ctx.config,
+    signer: ctx.mfaSigner,
+    now: Date.now,
+    deliver: request.server.codeDelivery.deliverCode,
+  };
+}
+
+function hostedMfaBase(
+  request: FastifyRequest,
+  ctx: AuthorizeContext,
+  tenant: string,
+  v: ValidatedAuthorize,
+  signedState: string,
+): HostedMfaBase {
+  return {
+    actionPath: `/${tenant}/${TENANT_ENDPOINTS.authorize}`,
+    signedState,
+    appName: v.app.displayName,
+    continueTo: v.redirectUri,
+    tenantId: ctx.config.tenantId,
+    issuer: ctx.issuer,
+    clientId: v.app.appId,
+    locale: primaryLanguageTag(request.headers['accept-language']),
+    clientIp: request.ip,
+    correlationId: correlationId(request),
+  };
+}
+
+/** Turn an MFA outcome into a response: the challenge/error page, or the completed sign-in. */
+function finishMfa(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  ctx: AuthorizeContext,
+  v: ValidatedAuthorize,
+  outcome: HostedMfaOutcome,
+): void {
+  if (outcome.kind === 'html') {
+    sendHtml(reply, outcome.status, outcome.html);
+    return;
+  }
+  completeSignIn(request, reply, ctx, v, outcome.user, outcome.amr);
 }
 
 /**
@@ -628,6 +714,7 @@ function completeSignIn(
   ctx: AuthorizeContext,
   v: ValidatedAuthorize,
   user: User,
+  amr?: readonly string[],
 ): void {
   const now = Math.floor(Date.now() / 1000);
   const session = ctx.store.sessions.create({
@@ -646,7 +733,7 @@ function completeSignIn(
   // Set after the session cookie so the session cookie stays the primary `Set-Cookie`.
   rememberRecentUpn(request, reply, user.userPrincipalName);
 
-  issueCodeAndRedirect(reply, ctx, v, user);
+  issueCodeAndRedirect(reply, ctx, v, user, amr);
 }
 
 /** Run one self-service step and turn its outcome into a response. */
@@ -724,6 +811,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     tokenService: app.tokenService,
     signer: createAuthStateSigner(),
     ssSigner: createSignedStateSigner<SelfServiceState>(),
+    mfaSigner: createSignedStateSigner<MfaState>(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };

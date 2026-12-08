@@ -120,6 +120,7 @@ async function handleAuthorizationCode(
     nonce: redeem.nonce,
     grant: 'authorization_code',
     ipAddress: request.ip,
+    ...(redeem.amr.length > 0 ? { amr: redeem.amr } : {}),
   });
 
   // Entra parity: the token-response `scope` envelope echoes the granted scopes as requested
