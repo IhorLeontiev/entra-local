@@ -41,44 +41,24 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 🪪 **Real RS256-signed JWTs** — ID and access tokens validatable against a working JWKS
   endpoint.
 - 👥 **Minimal Microsoft Graph** — read `/me`, `/users`, `/groups`.
-- 🆕 **Self-service sign-up & password reset (opt-in)** — `SELF_SERVICE_SIGNUP=true` and
-  `PASSWORD_RESET=true` add External ID-style account creation and password recovery with a simulated
-  e-mail code; see [docs/self-service.md](docs/self-service.md).
-- 🔑 **Native authentication (opt-in, dev only)** — `NATIVE_AUTH=true` serves the External ID native API:
-  sign-in (`initiate` / `challenge`, `password` / `oob` grants), sign-up and password reset (with
-  `SELF_SERVICE_SIGNUP` / `PASSWORD_RESET`) and the `continuation_token` grant; codes appear in the log and
-  at `/admin/api/outbox`; see [docs/native-auth.md](docs/native-auth.md).
-- 📨 **OnOtpSend callout (opt-in, dev only)** — `OTP_SEND_CALLOUT_URL` posts every e-mail one-time code to your
-  REST endpoint like Entra External ID's custom authentication extension (signed token, documented payload,
-  retries); a failed call issues no code; see [docs/otp-send-callout.md](docs/otp-send-callout.md).
-- 🧩 **OnTokenIssuanceStart callout (opt-in, dev only)** — `TOKEN_ISSUANCE_CALLOUT_URL` asks your REST endpoint
-  for extra claims before delegated tokens are issued, like Entra's custom claims provider; see
-  [docs/token-issuance-callout.md](docs/token-issuance-callout.md).
-- 🧾 **Attribute collection callouts (opt-in, dev only)** — `ATTRIBUTE_COLLECTION_START_URL` /
-  `ATTRIBUTE_COLLECTION_SUBMIT_URL` call your REST endpoint during sign-up (prefill, modify, validation errors,
-  block page) on the hosted pages and in native auth; see
-  [docs/attribute-collection-callout.md](docs/attribute-collection-callout.md).
-- 🌐 **Simulated social sign-in (directory file)** — declare Google, Facebook, Apple or custom OIDC
-  `identityProviders`, list them on a user flow, and the sign-in page offers "Continue with …" buttons that
-  open an offline simulated provider page; users are created just in time and tokens carry `idp`; see
-  [docs/federation.md](docs/federation.md).
-- 🔐 **Multifactor authentication (directory file)** — `userFlows[].mfa` requires an e-mail one-time passcode
-  as a second factor on hosted sign-in and in native auth (`mfa_required`, `/introspect`, `mfa_oob`); tokens
-  carry `amr`; see [docs/mfa.md](docs/mfa.md).
-- ✉️ **Sign-in session parity and e-mail OTP sign-in** — SSO honours `max_age`/`login_hint`, `prompt=none`
-  answers `login_required`, `auth_time` is emitted with `max_age`, and `signInMethod: emailOtp` user flows sign
-  in passwordless; see [docs/sign-in-behaviour.md](docs/sign-in-behaviour.md).
-- ✏️ **Graph user writes (opt-in, dev only)** — `GRAPH_WRITES=true` adds `POST`/`PATCH`/`DELETE` on users,
-  `revokeSignInSessions`, permanent delete from the deleted items and JSON batching (`$batch`), so a service
-  that provisions External ID users with the Graph SDK runs locally; see [docs/graph.md](docs/graph.md).
-  `GET /users` supports a `$filter` subset (identity lookup, property equality, `startswith`, custom
-  attributes); an unsupported filter answers 400 instead of being ignored.
-  Read-only directory objects (`/applications`, `/servicePrincipals`, `extensionProperties`,
-  `/identity/authenticationEventsFlows`, `/identity/identityProviders`, `/identity/customAuthenticationExtensions`,
-  `/organization`) follow the permissions Graph documents.
-- 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
-  can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
-  password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
+- 🆕 **Entra External ID stand-in (opt-in, dev only)** — each piece is off by default; start with the
+  [External ID hub](docs/external-id-recipe.md):
+  - Hosted self-service sign-up and password reset (`SELF_SERVICE_SIGNUP`, `PASSWORD_RESET`), with a simulated
+    e-mail code ([docs](docs/self-service.md)).
+  - Native authentication (`NATIVE_AUTH`): sign-in, sign-up and password reset
+    ([docs](docs/native-auth.md)). Codes appear in the log and at `/admin/api/outbox`.
+  - Callouts to your REST endpoint, like Entra's custom authentication extensions:
+    [OnOtpSend](docs/otp-send-callout.md), [OnTokenIssuanceStart](docs/token-issuance-callout.md) and
+    [attribute collection](docs/attribute-collection-callout.md).
+  - Directory-file features: the [External ID directory model](docs/directory-file.md#external-id-directory-model)
+    (sign-in identities, custom attributes, user flows), simulated [social sign-in](docs/federation.md) (Google,
+    Facebook, Apple, custom OIDC), e-mail one-time-passcode [MFA](docs/mfa.md) and
+    [passwordless sign-in](docs/sign-in-behaviour.md) (`signInMethod: emailOtp`), plus SSO `max_age` /
+    `login_hint` / `prompt=none` handling.
+  - [Graph](docs/graph.md) user writes and `$batch` (`GRAPH_WRITES`), a `$filter` subset on `GET /users`, and
+    read-only directory objects (`/applications`, `/servicePrincipals`, `extensionProperties`,
+    `/identity/authenticationEventsFlows`, `/identity/identityProviders`,
+    `/identity/customAuthenticationExtensions`, `/organization`).
 - 🖥️ **Web portal** — register users, groups, and app registrations; copy ready-to-paste
   MSAL config snippets.
 - 💾 **SQLite persistence** — state survives restarts; deterministic seed data for CI.
@@ -101,6 +81,8 @@ surface MSAL needs for the most common developer scenarios. Treat anything not l
 - **CLI / device** — Device Code flow (RFC 8628).
 - **Token refresh** — rotating refresh tokens.
 - **Protected API + minimal Graph** — call `/me`, `/users`, `/groups` with the access token.
+- **Entra External ID stand-in (opt-in)** — self-service and native sign-up, callouts, social sign-in, e-mail
+  OTP MFA and Graph user writes; see the [External ID hub](docs/external-id-recipe.md).
 
 **Protocol surface**
 
@@ -116,7 +98,9 @@ surface MSAL needs for the most common developer scenarios. Treat anything not l
 - Multiple / real directories — a **single fixed tenant** only.
 - Implicit flow and ROPC (resource-owner password grant).
 - On-Behalf-Of (OBO), SAML 2.0, and WS-Federation.
-- MFA, Conditional Access, Identity Protection, and consent prompts (apps are **auto-consented**).
+- MFA beyond the e-mail one-time passcode (which is opt-in through the directory file, see
+  [MFA](docs/mfa.md)), Conditional Access, Identity Protection, and consent prompts (apps are
+  **auto-consented**).
 - Certificate / `private_key_jwt` client authentication (client **secrets** only).
 - Full Microsoft Graph (most writes and resources) and advanced claims/token policies.
 
@@ -471,6 +455,10 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | Env var | Config file key | Default | Description |
 |---|---|---|---|
 | `LOGOUT_REDIRECT` | `logoutRedirect` | `false` | When `true`, `/logout` answers `302` to a validated `post_logout_redirect_uri` (exact match on the client's registered redirect URIs — or any app's, when no client is identified — http/https only, `state` appended) instead of the signed-out page. See [MSAL client configuration](docs/msal-client-config.md#sign-out-and-post_logout_redirect_uri). |
+| `REQUIRE_PASSWORD` | `requirePassword` | `false` | When `true`, the sign-in page asks for a password instead of offering the account picker (the seeded users have `Password1!`); sign-up then asks for one too. |
+| `SELF_SERVICE_SIGNUP` | `selfServiceSignUp` | `false` | When `true`, the sign-in page offers "No account? Create one" (and `prompt=create`) with a simulated e-mail verification code; also gates native sign-up. Anyone who can reach the port can create accounts. See [Self-service](docs/self-service.md). |
+| `PASSWORD_RESET` | `passwordReset` | `false` | **Dev only.** When `true` (needs `REQUIRE_PASSWORD`), the password form offers "Forgot password?"; also gates native password reset. This is account takeover by design. See [Self-service](docs/self-service.md). |
+| `SEED_FILE` | `seedFile` | unset | Path to a [directory file](docs/directory-file.md) (apps, users, groups, custom attributes, user flows, identity providers) applied on every start, resolved against the working directory. An empty value counts as unset. |
 | `GRAPH_WRITES` | `graphWrites` | `false` | **Dev only.** When `true`, serves Graph user writes (`POST`/`PATCH`/`DELETE` users, `revokeSignInSessions`, `DELETE /directory/deletedItems/{id}`) and `POST /v1.0/$batch`, and the compat host answers `/v1.0/*` as Graph (not the portal SPA). Needs an app-only token, or a delegated one with `User.ReadWrite.All`. See [Microsoft Graph](docs/graph.md). |
 | `OTP_SEND_CALLOUT_URL` | `otpSendCallout.url` | unset (off) | **Dev only.** When set, every e-mail one-time code is posted to this endpoint as Entra External ID's OnOtpSend custom authentication extension does, and a failed call issues no code. Needs `OTP_SEND_CALLOUT_RESOURCE`. See [OnOtpSend callout](docs/otp-send-callout.md). |
 | `OTP_SEND_CALLOUT_RESOURCE` | `otpSendCallout.resource` | unset | App id (GUID) or app id URI of the receiver's app registration (the token audience); required with the URL. |
@@ -505,11 +493,23 @@ self-signed cert) lives under `data/` (gitignored).
   token design, data model, configuration, deployment, and acceptance criteria.
 - 🔌 **[MSAL client configuration](docs/msal-client-config.md)** — per-platform authority,
   `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
-- 🔌 **[MSAL client configuration](docs/msal-client-config.md)** — per-platform authority,
-  `knownAuthorities`, instance-discovery, and cert-trust settings (including the local-domain origins).
+- 🧭 **[External ID](docs/external-id-recipe.md)** — the hub for the opt-in External ID stand-in: what turns it
+  on, every setting, and links to the pages below.
+- 🗂️ **[Directory file](docs/directory-file.md)** — `SEED_FILE`: tenant, users, groups, apps, custom
+  attributes, user flows and identity providers in one JSON file.
 - 🆕 **[Self-service sign-up & password reset](docs/self-service.md)** — `SELF_SERVICE_SIGNUP`
   ("No account? Create one", `prompt=create`) and `PASSWORD_RESET` ("Forgot password?"), both with a
   simulated e-mail verification code (off by default; `PASSWORD_RESET` is dev-only account takeover).
+- 🔑 **[Native authentication](docs/native-auth.md)** — `NATIVE_AUTH`: sign-in, sign-up and password reset
+  through the External ID native API.
+- ✏️ **[Microsoft Graph](docs/graph.md)** — endpoints, user writes, `$batch`, `$filter` and directory objects.
+- ✉️ **[Sign-in behaviour](docs/sign-in-behaviour.md)** — SSO session, `prompt`, `max_age` and e-mail OTP
+  sign-in.
+- 🌐 **[Federation](docs/federation.md)** — simulated Google, Facebook, Apple and custom OIDC sign-in.
+- 🔐 **[Multifactor authentication](docs/mfa.md)** — e-mail one-time passcode as a second factor.
+- 📨 **[OTP send callout](docs/otp-send-callout.md)**, 🧩 **[token issuance callout](docs/token-issuance-callout.md)**
+  and 🧾 **[attribute collection callout](docs/attribute-collection-callout.md)** — call your REST endpoint like
+  Entra's custom authentication extensions.
 - 🎫 **[Token configuration](docs/token-configuration.md)** — optional claims & group claims:
   ID-token vs access-token ownership, supported claims, group overage, and portal steps.
 - 🤝 **[Contributing](CONTRIBUTING.md)** — how to propose changes (open an issue first) and the
@@ -525,7 +525,9 @@ Authorization Code + PKCE sign-in, Client Credentials, Refresh Token, **Device C
 run targets (`npm start`, Docker, and the single-file binary). Remaining work tracked in the
 [roadmap](specs/roadmap.md): optional password-login enforcement, MSAL sample apps
 (JS / React / Node CLI / .NET / Python), and a public developer-documentation pass.
-Multi-tenant, OBO, broader Graph, and certificate-based client auth remain deferred.
+Multi-tenant, OBO, broader Graph, and certificate-based client auth remain deferred. The External ID
+iteration (opt-in sign-up, native authentication, callouts, federation, MFA, Graph writes) is described in the
+[External ID hub](docs/external-id-recipe.md).
 
 ## Security & limitations
 
@@ -540,8 +542,15 @@ design** so it stays easy to run and reset:
   can reset any account's password (the code is shown on the page).
 - **Self-signed TLS** — a certificate you must explicitly trust or bypass, in dev only.
 - **Signing keys stored unencrypted** on disk, to keep a stable `kid` across restarts.
-- **No MFA, Conditional Access, consent, rate limiting, or audit** — the sign-in page even
-  warns end users not to type a real password.
+- **The code outbox is open** — `GET /admin/api/outbox` is unauthenticated and lists every one-time code
+  (sign-up, sign-in, reset, MFA) with its address.
+- **`NATIVE_AUTH` and `SELF_SERVICE_SIGNUP` let anyone create accounts** — when enabled, anyone who can reach
+  the port can sign up and, with the outbox, verify any e-mail address.
+- **Callouts send a bearer token and one-time codes to any configured URL** — `OTP_SEND_CALLOUT_URL`,
+  `TOKEN_ISSUANCE_CALLOUT_URL` and the `ATTRIBUTE_COLLECTION_*` URLs receive an emulator-signed token (and the
+  codes or user attributes); point them only at your own receiver.
+- **No Conditional Access, consent, rate limiting, or audit, and only e-mail OTP MFA (opt-in)** — the sign-in
+  page even warns end users not to type a real password.
 - **A single, auto-consented directory** — every registered app is implicitly trusted.
 
 **Run it on `localhost` only.** Never point a real application or real secrets at it, and never

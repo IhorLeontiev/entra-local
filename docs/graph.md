@@ -37,12 +37,12 @@ no flag, authenticate like `/users` and, unlike it, check the permission the Gra
 
 | Endpoint | Permission (any one; app-only tokens always pass) | Backed by |
 |---|---|---|
-| `/applications`, `/servicePrincipals` (and `/{id}`, `(appId='…')`) | `Application.Read.All`, `Application.ReadWrite.All`, `Directory.Read.All` | app registrations |
+| `/applications`, `/servicePrincipals` (and `/{id}`, `(appId='…')`) | `Application.Read.All`, `Application.ReadWrite.All`, `Directory.Read.All`, `Directory.ReadWrite.All`, `Directory.AccessAsUser.All` | app registrations |
 | `/applications/{id}/extensionProperties`, `getAvailableExtensionProperties` | as `/applications` | `extensionAppId` + `customAttributes` |
-| `/identity/authenticationEventsFlows` | `EventListener.Read.All` | `userFlows` |
-| `/identity/identityProviders` | `IdentityProvider.Read.All` | built-in provider, federated providers |
-| `/identity/customAuthenticationExtensions` | `CustomAuthenticationExtension.Read.All` | `OTP_SEND_CALLOUT_*`, `TOKEN_ISSUANCE_CALLOUT_*` |
-| `/organization` | `Organization.Read.All`, `Directory.Read.All`; `User.Read` reads only `id`, `displayName`, `verifiedDomains` | tenant, directory file |
+| `/identity/authenticationEventsFlows` | `EventListener.Read.All`, `EventListener.ReadWrite.All` | `userFlows` |
+| `/identity/identityProviders` | `IdentityProvider.Read.All`, `IdentityProvider.ReadWrite.All` | built-in provider, federated providers |
+| `/identity/customAuthenticationExtensions` | `CustomAuthenticationExtension.Read.All`, `CustomAuthenticationExtension.ReadWrite.All` | `OTP_SEND_CALLOUT_*`, `TOKEN_ISSUANCE_CALLOUT_*` |
+| `/organization` | `Organization.Read.All`, `Organization.ReadWrite.All`, `Directory.Read.All`, `Directory.ReadWrite.All`, `Directory.AccessAsUser.All`; `User.Read` reads only `id`, `displayName`, `verifiedDomains` | tenant, directory file |
 
 - **Applications and service principals.** The emulator keys apps by `appId`, so the object `id` is a
   stable GUID derived from the tenant and `appId` (different for the application and the service
@@ -64,13 +64,14 @@ no flag, authenticate like `/users` and, unlike it, check the permission the Gra
   and `onAttributeCollection` (`attributes`, plus the `attributeCollectionPage` inputs; `email` first,
   every attribute required).
 - **Identity providers.** The built-in local provider is `EmailPassword-OAUTH` with `REQUIRE_PASSWORD`,
-  else `EmailOtpSignup-OAUTH`. Federated providers (`google`, `facebook`, `apple`, `oidc`) from an
-  `identityProviders` array of the directory file are listed too once the file supports it, with
-  `clientSecret` masked as `******` (provisional shapes).
+  else `EmailOtpSignup-OAUTH`. Federated providers (`google`, `facebook`, `apple`, `oidc`) from the
+  `identityProviders` array of the directory file are listed too, with `clientSecret` masked as `******`
+  (provisional shapes).
 - **Custom authentication extensions.** One `onOtpSendCustomExtension` and one
   `onTokenIssuanceStartCustomExtension` per configured callout, with `endpointConfiguration.targetUrl`
   and `authenticationConfiguration.resourceId` (the callout's `resource`). The ids equal the
   `customAuthenticationExtensionId` the callout sends. The target URL is returned as configured.
+  The attribute collection callouts are not listed (see [Differences](#differences-from-microsoft-entra)).
 - **Organization.** `tenantType` is `CIAM` in an External ID directory (see
   `isExternalIdDirectory`), else `AAD`; `verifiedDomains` lists the initial domain and the directory file's
   `tenant.domain` (default) when it differs. With a `tenant.domain` the initial domain is
@@ -232,6 +233,9 @@ echoes the request header of the same name. Read errors carry `innerError` too.
 - Sign-in by name resolves the UPN first, then the oldest identity of any issuer. An identity you create
   with the same value as another user's UPN (or the same value under two issuers) is accepted, as in
   Entra, but it cannot be used to sign in as its owner.
+- `/identity/customAuthenticationExtensions` lists only the OnOtpSend and OnTokenIssuanceStart callouts. The
+  OnAttributeCollectionStart and OnAttributeCollectionSubmit callouts (`ATTRIBUTE_COLLECTION_*`) are omitted,
+  and user flows report `onAttributeCollectionStart` and `onAttributeCollectionSubmit` as `null`.
 - Batches run sequentially. Some error texts and the exact `POST /users` response shape are guesses
   (marked in the [spec](../specs/2026-12-05_34-graph-user-writes.md)).
 - Permissions are not enforced per operation beyond the rules above; in a real tenant permanently

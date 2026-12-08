@@ -1,42 +1,152 @@
-# External ID recipe
+# External ID
 
-How to run Entra Local as a stand-in for a Microsoft Entra External ID (CIAM) tenant: one emulator per
-tenant, a directory file that declares the apps, attributes and users, and the client settings that go with
-it. Values such as `contoso-dev`, `example.test` and the GUIDs are placeholders.
+How to run Entra Local as a stand-in for a Microsoft Entra External ID (CIAM) tenant. This page is the hub: it
+lists every External ID setting and links the page for each feature. One emulator stands for one tenant: the
+tenant id, issuer and directory are per instance. Values such as `contoso-dev`, `example.test` and the GUIDs are
+placeholders.
 
-> Never expose the emulator port. Native sign-up, password reset and the code outbox let anyone who can reach
-> the port create or take over accounts. Keep it bound to `localhost` (or a trusted LAN while testing a phone).
+Every External ID feature is **opt-in**. Without the settings below the emulator behaves as before.
 
-## 1. Emulator settings
+> **Warning: development only.** Never expose the emulator port. Self-service and native sign-up, password
+> reset and the unauthenticated code outbox (`/admin/api/outbox`) let anyone who can reach the port create or
+> take over accounts and read every one-time code, and the callouts post a bearer token and the codes to any URL
+> you configure. Keep it bound to `localhost` (or a trusted LAN while testing a phone).
 
-| Setting | Why |
-|---|---|
-| `ISSUER=https://<tenantId>.ciamlogin.com/<tenantId>/v2.0` | Tokens carry the External ID issuer. Discovery, token and JWKS URLs stay on the emulator origin. |
-| `NATIVE_AUTH=true` | Native authentication endpoints (sign-in, sign-up, password reset). |
-| `SELF_SERVICE_SIGNUP=true`, `PASSWORD_RESET=true`, `REQUIRE_PASSWORD=true` | Native sign-up and reset are gated by them. |
-| `GRAPH_WRITES=true` | Graph user create, update, delete and `$batch`. The Graph base URL is then `<origin>/v1.0`. |
-| `LOGOUT_REDIRECT=true` | Sign-out redirects to a registered `post_logout_redirect_uri`. |
-| `OTP_SEND_CALLOUT_URL`, `OTP_SEND_CALLOUT_RESOURCE` | Deliver one-time codes to a receiver instead of the log (see section 6). Optional `OTP_SEND_CALLOUT_TIMEOUT_MS` (200 to 2000) and `OTP_SEND_CALLOUT_MAX_RETRIES` (0 to 1). |
-| `SEED_FILE=/app/seed/directory.json` | The directory file from section 2. |
+## What turns External ID mode on
 
-From an Aspire AppHost the same settings are `WithCiamIssuer()`, `WithNativeAuth()`, `WithGraphWrites()`,
-`WithLogoutRedirect()`, `WithOtpSendCallout(...)` and `WithSeedFile(...)`; see the
-[Aspire integration](../integrations/aspire/README.md). Run one emulator per tenant: the tenant id, issuer and
-directory are per instance.
+Two explicit signals, either is enough:
 
-## 2. Directory file
+- `ISSUER` (or `issuer`) is on `.ciamlogin.com`, for example `https://<tenantId>.ciamlogin.com/<tenantId>/v2.0`.
+  Tokens carry that issuer; discovery, token and JWKS URLs stay on the emulator origin.
+- The [directory file](directory-file.md) declares at least one entry in `userFlows`.
+
+In this mode the discovery document carries the extra fields of a `ciamlogin.com` document (see
+[SPA](#spa-msaljs)), and access tokens default to version 2 with the app GUID as `aud` (see
+[API validation](#api-validation-microsoftidentityweb)). The other features below are separate switches and work
+without the mode.
+
+## Settings
+
+| Setting | Env var / config key | Default | What it does | Page |
+|---|---|---|---|---|
+| Issuer | `ISSUER` / `issuer` | derived from the origin and tenant | A `.ciamlogin.com` issuer turns External ID mode on. | this page |
+| Directory file | `SEED_FILE` / `seedFile` | unset | Declares apps, users, attributes, flows and providers. | [Directory file](directory-file.md) |
+| Self-service sign-up | `SELF_SERVICE_SIGNUP` / `selfServiceSignUp` | `false` | "No account? Create one" and `prompt=create`; gates native sign-up. | [Self-service](self-service.md) |
+| Password reset | `PASSWORD_RESET` / `passwordReset` | `false` | "Forgot password?"; needs `REQUIRE_PASSWORD`; gates native reset. | [Self-service](self-service.md) |
+| Require password | `REQUIRE_PASSWORD` / `requirePassword` | `false` | Password form instead of the account picker; sign-up asks for a password. | [Self-service](self-service.md) |
+| Native authentication | `NATIVE_AUTH` / `nativeAuth` | `false` | The native authentication API (sign-in, sign-up, reset). | [Native authentication](native-auth.md) |
+| Graph writes | `GRAPH_WRITES` / `graphWrites` | `false` | User create, update, delete and `$batch`. | [Graph](graph.md) |
+| Sign-out redirect | `LOGOUT_REDIRECT` / `logoutRedirect` | `false` | Redirect to a registered `post_logout_redirect_uri`. | [MSAL client configuration](msal-client-config.md#sign-out-and-post_logout_redirect_uri) |
+| OTP send callout | `OTP_SEND_CALLOUT_URL`, `_RESOURCE`, `_TIMEOUT_MS`, `_MAX_RETRIES` | off; `2000`; `1` | Posts every e-mail code to your endpoint. | [OTP send callout](otp-send-callout.md) |
+| Token issuance callout | `TOKEN_ISSUANCE_CALLOUT_URL`, `_RESOURCE`, `_TIMEOUT_MS`, `_MAX_RETRIES`, `_APP_IDS` | off; `2000`; `1`; all apps | Adds claims from your endpoint to delegated tokens. | [Token issuance callout](token-issuance-callout.md) |
+| Attribute collection callouts | `ATTRIBUTE_COLLECTION_START_URL`, `ATTRIBUTE_COLLECTION_SUBMIT_URL`, `ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE`, `_TIMEOUT_MS`, `_MAX_RETRIES`, `_APP_IDS` | off; `2000`; `1`; all apps | Calls your endpoint before the sign-up attribute page and before the user is created. | [Attribute collection callout](attribute-collection-callout.md) |
+| `userFlows[].mfa` | directory file | none | E-mail one-time passcode as a second factor for the flow's apps. | [Multifactor authentication](mfa.md) |
+| `userFlows[].signInMethod` | directory file | `emailPassword` | `emailOtp` signs in passwordless with an e-mail code. | [Sign-in behaviour](sign-in-behaviour.md) |
+| `identityProviders`, `userFlows[].identityProviders` | directory file | none | Simulated Google, Facebook, Apple and custom OIDC sign-in. | [Federation](federation.md) |
+
+Each callout needs its `_RESOURCE` (the receiver's app registration) together with its URL. Callout timeouts are
+200 to 2000 ms and retries 0 or 1. The full environment table is in the
+[README](../README.md#development).
+
+## Directory file
 
 The [directory file](directory-file.md) declares what the tenant contains. For an External ID stand-in:
 
 - `tenant.id` and `tenant.domain` (the default issuer of user identities).
 - Apps: the SPA or mobile client (public, with redirect URIs), the API (with `appIdUri`, scopes, app roles), and
-  the receiver app of the OTP callout (an `appIdUri` the callout token is issued for).
+  the receiver app of each callout (an `appIdUri` the callout token is issued for).
 - `extensionAppId` and `customAttributes` for extension attributes (wire name
   `extension_<extensionAppId without dashes>_<Name>`).
-- `userFlows` for the attributes each app collects at sign-up.
-- `users[].identities` (`emailAddress` or `userName`) and `users[].customAttributes`.
+- `userFlows` for the attributes each app collects at sign-up, the sign-in method, MFA and the social providers.
+- `identityProviders` for the simulated federated providers.
+- `users[].identities` (`emailAddress`, `userName` or `federated`) and `users[].customAttributes`.
 
-## 3. API validation (Microsoft.Identity.Web)
+With the Docker image, mount the file and set `SEED_FILE` to the container path. The Helm chart declares no
+extra volumes, so `SEED_FILE` there needs a custom volume.
+
+## Hosted sign-up and password reset
+
+`SELF_SERVICE_SIGNUP=true` adds "No account? Create one" (and `prompt=create`) to the hosted sign-in page, and
+`PASSWORD_RESET=true` (with `REQUIRE_PASSWORD=true`) adds "Forgot password?". Both verify an e-mail with a
+simulated code. Hosted sign-up collects the attributes of the app's user flow and creates the user with its
+identities and custom attributes. See [Self-service](self-service.md).
+[`test/e2e/self-service-signup.e2e.ts`](../test/e2e/self-service-signup.e2e.ts) runs the journey against a real
+server.
+
+## Native authentication
+
+`NATIVE_AUTH=true` serves the External ID native authentication API: sign-in (`initiate`, `challenge`,
+`password` and `oob` grants), sign-up and password reset (with `SELF_SERVICE_SIGNUP` / `PASSWORD_RESET`) and the
+`continuation_token` grant. See [Native authentication](native-auth.md).
+[`test/e2e/native-auth-sdk.e2e.ts`](../test/e2e/native-auth-sdk.e2e.ts) drives it with the official SDK.
+
+## Where codes appear
+
+The emulator never sends e-mail. Every one-time code (hosted and native, sign-up, sign-in, reset and MFA) is
+available in three places:
+
+- the server log (`[simulated e-mail] verification code for <address>: <code> ...`);
+- `GET /admin/api/outbox?to=<address>`: unauthenticated, newest first, the last 100, in memory (see
+  [Reading codes](native-auth.md#reading-codes));
+- the "Simulated e-mail" panel on the hosted pages.
+
+With an [OTP send callout](otp-send-callout.md) configured, each code is posted to your endpoint first; the log
+line, outbox entry and panel appear only when that call succeeds.
+
+## Callouts
+
+The emulator calls your REST endpoint the way External ID calls a custom authentication extension. Each call
+carries `Authorization: Bearer <token>`, signed with the emulator's key and issued for the app named by the
+callout's `_RESOURCE`.
+
+| Callout | When | Page |
+|---|---|---|
+| OnOtpSend | Before a one-time code is issued. A failed call issues no code. | [OTP send callout](otp-send-callout.md) |
+| OnTokenIssuanceStart | While a delegated token (authorization code, device code, native authentication) is issued; the returned claims go into the ID and access tokens. | [Token issuance callout](token-issuance-callout.md) |
+| OnAttributeCollectionStart / Submit | Before the sign-up attribute page renders (prefill, block) and after it is submitted (modify, validation errors, block), hosted and native. | [Attribute collection callout](attribute-collection-callout.md) |
+
+Receiver notes:
+
+- Use an http receiver URL. The emulator runs on Node, which does not trust the ASP.NET developer certificate.
+- From a container the receiver on the host is `host.docker.internal`; on Linux Docker Engine add
+  `--add-host=host.docker.internal:host-gateway` to the emulator container.
+- Validate the token like any API token against the emulator discovery document: issuer = the CIAM issuer,
+  audience = the GUID of the app named by the callout's `_RESOURCE`. For OTP send, `azp` is
+  `99045fe1-7639-4a75-9d4a-577b6ca3810f` (the well-known authentication events app id, which the emulator uses
+  for these tokens).
+- OTP send body: the flow is `data.authenticationContext.requestType`, the address `data.otpContext.identifier`
+  and the code `data.otpContext.onetimecode`. Microsoft documents only the `signUp` request type; `signIn` and
+  `passwordReset` are provisional until captured from a real tenant.
+- Answer 200 with the `continueWithDefaultBehavior` action:
+  `{"data":{"@odata.type":"microsoft.graph.OnOtpSendResponseData","actions":[{"@odata.type":"microsoft.graph.OtpSend.continueWithDefaultBehavior"}]}}`.
+
+## Federation (Google, Facebook, Apple, custom OIDC)
+
+Declare `identityProviders` and list them in a user flow; the hosted sign-in page then shows "Continue with
+<provider>" buttons that lead to a simulated provider page (no network call), and `domain_hint=google.com`
+skips the picker. Users are created just in time and ID and access tokens carry the `idp` claim. See
+[Federation](federation.md).
+
+## Multifactor authentication
+
+`userFlows[].mfa` requires an e-mail one-time passcode after the password for the flow's apps, on the hosted
+pages and in native authentication (`mfa_required`, `/introspect`, `mfa_oob`); tokens carry `amr`. It stands in
+for Conditional Access, which is not emulated. See [Multifactor authentication](mfa.md).
+
+## Sign-in behaviour
+
+The hosted pages honour the SSO session, `prompt` (`none`, `login`, `select_account`, `create`), `max_age` (and
+the `auth_time` claim) and `login_hint`; a user flow with `signInMethod: emailOtp` signs in with an e-mail code
+instead of a password. See [Sign-in behaviour](sign-in-behaviour.md).
+
+## Graph
+
+With `GRAPH_WRITES=true` the emulator serves user create, update, delete and `$batch`, so a service that
+provisions External ID users with the Graph SDK runs locally. Read-only views of applications, service
+principals, extension properties, user flows, identity providers, custom authentication extensions and the
+organization need no flag. See [Graph](graph.md) and [Graph SDK](#graph-sdk) below.
+
+## API validation (Microsoft.Identity.Web)
 
 Set `Instance` to `https://localhost:<port>/`, `TenantId` and `ClientId` as for any emulator tenant. With the
 CIAM issuer the token `iss` differs from the metadata origin, so keep the issuer and the discovery URL separate
@@ -50,7 +160,7 @@ as the audience, as Entra v2.0 does, so `aud` is the GUID either way. Set `reque
 to get the requested identifier (`api://...`) instead. Outside External ID mode an unset version keeps the requested
 identifier as `aud`; see [Access-token version and `aud`](token-configuration.md#access-token-version-and-aud).
 
-## 4. SPA (MSAL.js)
+## SPA (MSAL.js)
 
 - `authority`: `https://localhost:<port>/<tenantId>`.
 - `knownAuthorities`: `localhost:<port>` and `<tenantId>.ciamlogin.com` (External ID authorities are checked
@@ -64,18 +174,17 @@ that domain and `<subdomain>.onmicrosoft.com` (case-insensitive), next to the GU
 `consumers`. MSAL turns an authority `https://<subdomain>.ciamlogin.com/` into
 `https://<subdomain>.ciamlogin.com/<subdomain>.onmicrosoft.com/`, so a client configured that way works against
 `https://localhost:<port>/<subdomain>.onmicrosoft.com`. Every form resolves to the one configured tenant; the
-`issuer` stays in GUID form (set `ISSUER` to the `ciamlogin.com` form as above). Without a directory domain only the
+`issuer` stays in GUID form (set `ISSUER` to the `ciamlogin.com` form as above). The ciamlogin host itself is not a tenant segment (`/<label>.ciamlogin.com/...` answers 404): put it in `knownAuthorities`. Without a directory domain only the
 GUID and the literal aliases are accepted.
 
-**Discovery.** In External ID mode (the issuer is on `.ciamlogin.com`, or the directory declares user flows) the
-discovery document also carries what a `ciamlogin.com` document has: `request_uri_parameter_supported`,
-`http_logout_supported`, `frontchannel_logout_supported`, `kerberos_endpoint`, `tenant_region_scope`,
-`cloud_instance_name`, `cloud_graph_host_name`, `msgraph_host` and `rbac_url`. `tenant_region_scope` is a fixed
-`NA` and `kerberos_endpoint` is advertised but not served. MSAL skips instance discovery
-(`/common/discovery/instance`) for `.ciamlogin.com` authorities and reads the document from
-`<authority>/v2.0/.well-known/openid-configuration`. Without External ID mode the document is unchanged.
+**Discovery.** In External ID mode (the issuer host ends in `.ciamlogin.com`, or the directory file declares any `userFlows`) the discovery document also carries what a `ciamlogin.com` document has:
+`request_uri_parameter_supported`, `http_logout_supported`, `frontchannel_logout_supported`, `kerberos_endpoint`,
+`tenant_region_scope`, `cloud_instance_name`, `cloud_graph_host_name`, `msgraph_host` and `rbac_url`.
+`tenant_region_scope` is a fixed `NA` (provisional) and `kerberos_endpoint` is advertised but not served. MSAL
+skips instance discovery (`/common/discovery/instance`) for `.ciamlogin.com` authorities and reads the document
+from `<authority>/v2.0/.well-known/openid-configuration`. Without External ID mode the document is unchanged.
 
-## 5. Graph SDK
+## Graph SDK
 
 With `GRAPH_WRITES=true` the base URL is `<origin>/v1.0`. The .NET Graph SDK builds `$batch` step URLs from the
 base path, so it must start with `/v1.0`; `/graph/v1.0` works for reads only.
@@ -94,48 +203,7 @@ The scope is `https://graph.microsoft.com/.default`: the emulator validates `aud
 (see [Graph](graph.md)). The app-only token must come from an app in the directory file with a secret; the
 emulator accepts app-only tokens for writes.
 
-## 6. OTP receiver
-
-With `OTP_SEND_CALLOUT_URL` set, the emulator POSTs one-time codes to the receiver, the way External ID calls a
-custom authentication extension. The contract is the emulator's OTP send callout, described in
-[OTP send callout](otp-send-callout.md) (added by that feature). Codes of native sign-up, sign-in and password
-reset go to the receiver, and so do the codes of hosted sign-up and hosted password reset.
-
-- Use an http receiver URL. The emulator runs on Node, which does not trust the ASP.NET developer certificate.
-- From a container the receiver on the host is `host.docker.internal`; on Linux Docker Engine add
-  `--add-host=host.docker.internal:host-gateway` to the emulator container.
-- The request carries `Authorization: Bearer <token>`. Validate it like any API token against the emulator
-  discovery document: issuer = the CIAM issuer, audience = the GUID of the app named by
-  `OTP_SEND_CALLOUT_RESOURCE`, `azp` = `99045fe1-7639-4a75-9d4a-577b6ca3810f` (the well-known authentication
-  events app id, which the emulator uses for these tokens).
-- The body names the flow in `data.authenticationContext.requestType`, the address in
-  `data.otpContext.identifier` and the code in `data.otpContext.onetimecode`. Microsoft documents only the
-  `signUp` request type; the `signIn` and `passwordReset` strings are provisional until captured from a real
-  tenant.
-- Answer 200 with the `continueWithDefaultBehavior` action:
-  `{"data":{"@odata.type":"microsoft.graph.OnOtpSendResponseData","actions":[{"@odata.type":"microsoft.graph.OtpSend.continueWithDefaultBehavior"}]}}`.
-
-### Custom claims provider (OnTokenIssuanceStart)
-
-With `TOKEN_ISSUANCE_CALLOUT_URL` and `TOKEN_ISSUANCE_CALLOUT_RESOURCE` set, the emulator calls a receiver while
-it issues a delegated token (authorization code, device code, native authentication) and adds the claims the
-receiver returns to the ID token and the access token. The token the receiver gets is validated like the one
-above. See [Token issuance callout](token-issuance-callout.md).
-
-## 6a. Social sign-in (Google, Facebook, Apple, custom OIDC)
-
-Declare `identityProviders` and list them in a user flow; the hosted sign-in page then shows "Continue with
-<provider>" buttons that lead to a simulated provider page (no network call), and `domain_hint=google.com`
-skips the picker. ID and access tokens carry the `idp` claim. See [Federation](federation.md).
-
-### Attribute collection (OnAttributeCollectionStart and OnAttributeCollectionSubmit)
-
-With `ATTRIBUTE_COLLECTION_START_URL` and/or `ATTRIBUTE_COLLECTION_SUBMIT_URL` (plus
-`ATTRIBUTE_COLLECTION_CALLOUT_RESOURCE`) set, the sign-up calls a receiver before the attribute page renders
-(prefill values, block) and after the attributes are submitted (modify values, validation errors, block), on
-the hosted pages and in native authentication. See [Attribute collection callout](attribute-collection-callout.md).
-
-## 7. Mobile on a LAN
+## Mobile on a LAN
 
 A phone cannot reach `localhost` on the development machine.
 
@@ -145,3 +213,31 @@ A phone cannot reach `localhost` on the development machine.
   it. Use `TLS_CERT` and `TLS_KEY` for your own pair.
 - The Android emulator reaches the host as `10.0.2.2`; add that address to the certificate as well.
 - Bind to the LAN only for the test and close the port afterwards (see the warning at the top).
+
+## Not emulated / provisional
+
+- Not emulated: SMS as a second factor, registering a strong authentication method, Conditional Access
+  (including per-app MFA policy), multiple tenants per instance, real e-mail delivery, and real social
+  providers (the provider pages are simulated).
+- Discovery extras are provisional: `tenant_region_scope` is a fixed `NA` (real tenants report their region)
+  and `kerberos_endpoint` is advertised but not served.
+- The `idp` claim values of the social providers, the OTP callout request types `signIn` and `passwordReset`,
+  many native-authentication error codes and texts, and the `signInMethod` naming are guesses at External ID
+  behaviour. Each feature page marks its own provisional points
+  ([native authentication](native-auth.md), [Multifactor authentication](mfa.md),
+  [sign-in behaviour](sign-in-behaviour.md), [Federation](federation.md)).
+- Graph: the shapes of user flows, identity providers and custom authentication extensions are partial;
+  `customAuthenticationExtensions` omits the attribute collection callouts (see
+  [Graph](graph.md#differences-from-microsoft-entra)).
+
+## Runnable references
+
+- [`test/e2e/native-auth-sdk.e2e.ts`](../test/e2e/native-auth-sdk.e2e.ts): native authentication with the
+  official SDK.
+- [`test/e2e/self-service-signup.e2e.ts`](../test/e2e/self-service-signup.e2e.ts): hosted self-service sign-up.
+
+## Aspire (fork only)
+
+From a .NET Aspire AppHost the emulator settings above are `WithCiamIssuer()`, `WithNativeAuth()`,
+`WithGraphWrites()`, `WithLogoutRedirect()`, `WithOtpSendCallout(...)` and `WithSeedFile(...)`; see the
+[Aspire integration](../integrations/aspire/README.md).

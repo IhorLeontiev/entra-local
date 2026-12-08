@@ -270,7 +270,6 @@ CustomAuthPublicClientApplication.create({
   attempt with no record (evicted or expired) accepts its code.
 - The final steps of sign-up and reset can be replayed until their token expires (a replayed sign-up is
   `user_already_exists`; a replayed `submit` applies the password again).
-- Hosted sign-up does not collect the user flow's attributes or create identities; native sign-up does.
 - `required_attributes` has no `options.regex`; `username` on the `continuation_token` grant is ignored.
 - A password reset is applied at `submit`, and `poll_completion` is immediately `succeeded`.
 

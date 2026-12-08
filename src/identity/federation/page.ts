@@ -58,7 +58,7 @@ export function renderSimulatedProviderPage(o: SimulatedProviderPageOptions): st
     .map(
       (p) =>
         `<button class="acct" type="submit" name="${FED_FIELDS.profile}" value="${escapeHtml(p.sub)}" data-testid="el-fed-profile">
-        <span class="avatar" style="background:#605E5C" aria-hidden="true">${initial(p.name)}</span>
+        <span class="avatar" style="background:var(--neutral-40)" aria-hidden="true">${initial(p.name)}</span>
         <span><span class="name">${escapeHtml(p.name)}</span><span class="upn">${escapeHtml(p.email)}</span></span>
       </button>`,
     )

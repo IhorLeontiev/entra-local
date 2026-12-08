@@ -18,7 +18,18 @@
       "id": "signup-signin",
       "displayName": "Sign up and sign in",
       "applications": ["cccccccc-1111-0000-0000-000000000002"],
-      "attributes": ["givenName", "surname", "Company", "AcceptedTerms"]
+      "attributes": ["givenName", "surname", "Company", "AcceptedTerms"],
+      "signInMethod": "emailPassword",
+      "identityProviders": ["google"]
+    }
+  ],
+  "identityProviders": [
+    {
+      "id": "google",
+      "type": "google",
+      "profiles": [
+        { "sub": "g-1", "email": "ada@gmail.test", "givenName": "Ada", "surname": "Lovelace" }
+      ]
     }
   ],
   "users": [
