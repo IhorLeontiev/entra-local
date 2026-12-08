@@ -569,7 +569,7 @@ describe('users repository: identities, attributes, deletion', () => {
         ctx.store.users.replaceIdentities(a.id, [
           { signInType: 'federated' as never, issuer: 'i', issuerAssignedId: 'x' },
         ]),
-      ).toThrow(/CHECK/);
+      ).toThrow(/Unsupported sign-in type/);
       ctx.store.users.replaceIdentities(a.id, [
         { signInType: 'emailAddress', issuer: 'i', issuerAssignedId: 'x' },
       ]);

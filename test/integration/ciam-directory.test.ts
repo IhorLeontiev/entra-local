@@ -346,7 +346,7 @@ describe('migration 1002 on an existing database', () => {
        VALUES ('u1', ?, 'old@x.dev', 'Old', 1)`,
     ).run(T);
 
-    expect(runMigrations(db, () => 2)).toEqual([1002]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003]);
     expect(runMigrations(db, () => 3)).toEqual([]);
 
     const row = db.prepare('SELECT custom_attributes FROM users WHERE id = ?').get('u1');
@@ -365,5 +365,26 @@ describe('migration 1002 on an existing database', () => {
     db.exec('DELETE FROM users');
     expect(db.prepare('SELECT COUNT(*) AS n FROM user_identities').get()).toEqual({ n: 0 });
     db.close();
+  });
+});
+
+describe('directory file: requestedAccessTokenVersion', () => {
+  it('persists the version, updates it on re-apply and clears it when removed', async () => {
+    const dbPath = newDbPath();
+    const dir = example();
+    dir.apps[0].requestedAccessTokenVersion = 1;
+    let app = await boot(dbPath, dir);
+    const appId = dir.apps[0].appId as string;
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBe(1);
+    await stop(app);
+
+    dir.apps[0].requestedAccessTokenVersion = 2;
+    app = await boot(dbPath, dir);
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBe(2);
+    await stop(app);
+
+    delete dir.apps[0].requestedAccessTokenVersion;
+    app = await boot(dbPath, dir);
+    expect(app.store.apps.getByAppId(appId)?.requestedAccessTokenVersion).toBeNull();
   });
 });

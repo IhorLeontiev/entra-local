@@ -358,7 +358,7 @@
           "minimum": 1
         },
         "requestedAccessTokenVersion": {
-          "const": 2
+          "enum": [1, 2, null]
         }
       },
       "if": {

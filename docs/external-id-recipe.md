@@ -44,8 +44,11 @@ if you configure `TokenValidationParameters` yourself: `ValidIssuer` is the CIAM
 `<origin>/<tenantId>/v2.0/.well-known/openid-configuration`.
 
 Client-credentials tokens: request the scope `<api app guid>/.default`. A scope on a registered app id URI
-(`api://.../.default`) works too: the emulator maps it to the app's GUID as the audience, as Entra v2.0 does, so
-`aud` is the GUID either way.
+(`api://.../.default`) works too. With the CIAM issuer (`ISSUER` on `.ciamlogin.com`) or a directory file that
+declares user flows, the emulator treats the resource app as requesting access-token version 2 and uses the app's GUID
+as the audience, as Entra v2.0 does, so `aud` is the GUID either way. Set `requestedAccessTokenVersion: 1` on the app
+to get the requested identifier (`api://...`) instead. Outside External ID mode an unset version keeps the requested
+identifier as `aud`; see [Access-token version and `aud`](token-configuration.md#access-token-version-and-aud).
 
 ## 4. SPA (MSAL.js)
 

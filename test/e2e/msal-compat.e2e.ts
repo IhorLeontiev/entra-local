@@ -112,7 +112,7 @@ describe('MSAL.NET smoke-test (criterion 3)', () => {
       throw new Error(`MSAL.NET smoke failed (exit ${code}):\n${line}`);
     }
     expect(line).toContain('MSAL_NET_SMOKE: PASS');
-    expect(line).toContain(`aud=${SEED.appDaemonId}`);
+    expect(line).toContain(`aud=api://${SEED.appDaemonId}`);
   }, 300_000);
 });
 
@@ -150,6 +150,6 @@ describe('MSAL Python smoke-test (criterion 4)', () => {
       throw new Error(`MSAL Python smoke failed (exit ${code}):\n${line}`);
     }
     expect(line).toContain('MSAL_PY_SMOKE: PASS');
-    expect(line).toContain(`aud=${SEED.appDaemonId}`);
+    expect(line).toContain(`aud=api://${SEED.appDaemonId}`);
   }, 180_000);
 });

@@ -190,6 +190,23 @@ Note the access token's claims (`email`, `upn`, groups) come from **`local-api`*
 
 ---
 
+## Access-token version and `aud`
+
+Each app registration has `requestedAccessTokenVersion` (`1`, `2` or `null`, like the Entra manifest's
+`api.requestedAccessTokenVersion`). It decides the `aud` of **client-credentials** access tokens issued for the app
+as the resource:
+
+| Version | `scope=api://<appId>/.default` gives |
+|---|---|
+| `2` | `aud` = the app's appId GUID (what Entra v2.0 tokens carry; Microsoft.Identity.Web expects it) |
+| `1` | `aud` = the requested identifier, `api://<appId>` |
+| unset (`null`) | the requested identifier (upstream default), **except** in an External ID directory, where it is `2` |
+
+An External ID directory is one whose `ISSUER` host ends in `.ciamlogin.com`, or whose directory file declares
+`userFlows`. A GUID scope (`<appId>/.default`) and Graph are unaffected. Delegated (user) access tokens always carry
+the appId GUID and ignore this setting. Set it in the directory file (`apps[].requestedAccessTokenVersion`) or with
+`PATCH /admin/api/apps/{id}`.
+
 ## Configuring from the portal
 
 1. Open the **Entra Local portal**.
@@ -210,6 +227,6 @@ Note the access token's claims (`email`, `upn`, groups) come from **`local-api`*
 The same configuration is available over the Admin REST API (`/admin/api`):
 
 - `GET  /admin/api/token-configuration/supported-claims` — supported claims + group modes + default overage limit.
-- `PATCH /admin/api/apps/{id}` — set `optionalClaims`, `groupMembershipClaims`, `groupOverageLimit`.
+- `PATCH /admin/api/apps/{id}` — set `optionalClaims`, `groupMembershipClaims`, `groupOverageLimit`, `requestedAccessTokenVersion` (`1`, `2` or `null`).
 - `POST /admin/api/apps/{id}/token-preview` — body `{ "userId": "...", "tokenType": "idToken" | "accessToken" }`.
 - `POST /admin/api/apps/{id}/token-generate` — body `{ "userId": "...", "tokenType": "idToken" | "accessToken", "tokenVariant": "valid" | "expired" | "invalidSignature" }`; returns the local-development token and its decoded claims. `tokenVariant` defaults to `valid`.

@@ -486,6 +486,25 @@ describe('Admin API — token configuration', () => {
     expect(dto.groupOverageLimit).toBe(5);
   });
 
+  it('patches requestedAccessTokenVersion (1, 2, null) and rejects other values', async () => {
+    ctx = await buildTestApp();
+    const patch = (value: unknown) =>
+      ctx!.inject({
+        method: 'PATCH',
+        url: `/admin/api/apps/${SEED.appSpaId}`,
+        headers: JSON_HEADERS,
+        payload: { requestedAccessTokenVersion: value },
+      });
+    for (const v of [2, 1, null]) {
+      const res = await patch(v);
+      expect(res.statusCode).toBe(200);
+      expect(
+        (res.json() as { requestedAccessTokenVersion: number | null }).requestedAccessTokenVersion,
+      ).toBe(v);
+    }
+    expect((await patch(3)).statusCode).toBe(400);
+  });
+
   it('previews the decoded token for a selected user and token type', async () => {
     ctx = await buildTestApp();
     const res = await ctx.inject({

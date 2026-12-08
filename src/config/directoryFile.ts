@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   GROUP_MEMBERSHIP_CLAIMS_VALUES,
   SIGN_IN_TYPES,
+  type AccessTokenVersion,
   type CustomAttributeValue,
   type GroupMembershipClaims,
   type OptionalClaim,
@@ -177,7 +178,10 @@ const zApp = z
       .enum(GROUP_MEMBERSHIP_CLAIMS_VALUES as [GroupMembershipClaims, ...GroupMembershipClaims[]])
       .default('None'),
     groupOverageLimit: z.number().int().min(1).optional(),
-    requestedAccessTokenVersion: z.literal(2).optional(),
+    requestedAccessTokenVersion: z
+      .union([z.literal(1), z.literal(2)])
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -266,6 +270,7 @@ export interface ResolvedApp {
   optionalClaims: { idToken: OptionalClaim[]; accessToken: OptionalClaim[] };
   groupMembershipClaims: GroupMembershipClaims;
   groupOverageLimit: number | null;
+  requestedAccessTokenVersion: AccessTokenVersion | null;
 }
 
 /** An attribute a user flow collects, with its declared type (built-ins are `string`). */
@@ -597,6 +602,7 @@ export function parseDirectory(raw: unknown, sourcePath = '(inline)'): ResolvedD
       },
       groupMembershipClaims: a.groupMembershipClaims,
       groupOverageLimit: a.groupOverageLimit ?? null,
+      requestedAccessTokenVersion: a.requestedAccessTokenVersion ?? null,
     };
   });
 

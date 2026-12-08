@@ -5,6 +5,7 @@ import { MIGRATION_001_INITIAL } from './migration-001-initial.js';
 import { MIGRATION_002_TOKEN_CONFIG } from './migration-002-token-config.js';
 import { MIGRATION_1001_DIRECTORY_APPLIED } from './migration-1001-directory-applied.js';
 import { MIGRATION_1002_CIAM_DIRECTORY } from './migration-1002-ciam-directory.js';
+import { MIGRATION_1003_APP_ACCESS_TOKEN_VERSION } from './migration-1003-app-access-token-version.js';
 
 /** A forward-only migration: a version number and the SQL that brings the schema to it. */
 export interface Migration {
@@ -25,6 +26,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 2, name: 'token-config', sql: MIGRATION_002_TOKEN_CONFIG },
   { version: 1001, name: 'directory-applied', sql: MIGRATION_1001_DIRECTORY_APPLIED },
   { version: 1002, name: 'ciam-directory', sql: MIGRATION_1002_CIAM_DIRECTORY },
+  { version: 1003, name: 'app-access-token-version', sql: MIGRATION_1003_APP_ACCESS_TOKEN_VERSION },
 ];
 
 /** Versions whose pre-name rows (written before `schema_migrations.name` existed) are known to be upstream's. */

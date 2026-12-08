@@ -189,10 +189,17 @@ describe('directory file - validation errors name the JSON path', () => {
     expect(issuesOf({ version: 2 })[0]!.path).toBe('version');
   });
 
-  it('only supports access token version 2', () => {
+  it('accepts access token version 1, 2 or null and rejects others', () => {
+    for (const v of [1, 2, null]) {
+      const dir = parseDirectory(
+        { version: 1, apps: [{ appId: A1, displayName: 'a', requestedAccessTokenVersion: v }] },
+        'test.json',
+      );
+      expect(dir.apps[0]!.requestedAccessTokenVersion).toBe(v);
+    }
     const issues = issuesOf({
       version: 1,
-      apps: [{ appId: A1, displayName: 'a', requestedAccessTokenVersion: 1 }],
+      apps: [{ appId: A1, displayName: 'a', requestedAccessTokenVersion: 3 }],
     });
     expect(issues[0]!.path).toBe('apps[0].requestedAccessTokenVersion');
   });
@@ -465,7 +472,7 @@ describe('directory file - JSON Schema agrees with zod', () => {
     ['bad redirect type', mutate((d) => (d.apps[1].redirectUris[0].type = 'mobile'))],
     ['redirect uri without scheme', mutate((d) => (d.apps[1].redirectUris[0].uri = 'localhost'))],
     ['role without member types', mutate((d) => (d.apps[0].appRoles[0].allowedMemberTypes = []))],
-    ['token version 1', mutate((d) => (d.apps[0].requestedAccessTokenVersion = 1))],
+    ['token version 3', mutate((d) => (d.apps[0].requestedAccessTokenVersion = 3))],
     ['bad group claim mode', mutate((d) => (d.apps[0].groupMembershipClaims = 'Everything'))],
     ['scopes without appIdUri', mutate((d) => delete d.apps[0].appIdUri)],
     ['unknown optionalClaims key', mutate((d) => (d.apps[0].optionalClaims.saml = []))],

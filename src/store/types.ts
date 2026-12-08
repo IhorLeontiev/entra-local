@@ -120,8 +120,13 @@ export interface AppRegistration {
   groupMembershipClaims: GroupMembershipClaims;
   /** Per-app override of the global group overage limit; `null` uses the configured default. */
   groupOverageLimit: number | null;
+  /** `requestedAccessTokenVersion`: 1, 2 or `null` (not set: see `effectiveAccessTokenVersion`). */
+  requestedAccessTokenVersion: AccessTokenVersion | null;
   createdAt: number;
 }
+
+/** Access-token version an app asks for (Entra `api.requestedAccessTokenVersion`). */
+export type AccessTokenVersion = 1 | 2;
 
 /** A single optional claim entry (Entra `optionalClaims.{idToken,accessToken}[]` shape). */
 export interface OptionalClaim {
@@ -170,6 +175,7 @@ export interface NewApp {
   optionalClaims?: OptionalClaimsConfig;
   groupMembershipClaims?: GroupMembershipClaims;
   groupOverageLimit?: number | null;
+  requestedAccessTokenVersion?: AccessTokenVersion | null;
 }
 
 export interface AppUpdate {
@@ -179,6 +185,7 @@ export interface AppUpdate {
   optionalClaims?: OptionalClaimsConfig;
   groupMembershipClaims?: GroupMembershipClaims;
   groupOverageLimit?: number | null;
+  requestedAccessTokenVersion?: AccessTokenVersion | null;
 }
 
 export interface ScopeUpdate {
