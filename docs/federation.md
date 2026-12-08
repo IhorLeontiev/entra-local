@@ -61,7 +61,8 @@ The user is found by identity `{ signInType: "federated", issuer: <idp value>, i
 there is none, one is created from the profile: UPN and `mail` are the email address, display name, given name
 and surname come from the profile, and the only identity is the federated one (no password, no local sign-in
 identity). A repeat sign-in keeps the object id. If a local account already owns the address the federated user
-is a separate account (no automatic linking) with a UPN derived from the subject. A disabled user is refused.
+is a separate account (no automatic linking) with a UPN `sim-<12 hex>@<tenant domain>`, a hash of the
+provider issuer and subject. A disabled user is refused.
 
 Provisional: attributes a user flow requires beyond the built-in profile fields (custom attributes, a boolean
 consent) are **not** collected for a federated user; there is no profile step after the provider page.

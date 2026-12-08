@@ -178,4 +178,34 @@ describe('just-in-time provisioning', () => {
     expect(jit.user.id).not.toBe(local.id);
     expect(jit.user.userPrincipalName).not.toBe('dup@gmail.test');
   });
+
+  it('derives a clean, collision-free UPN from a hash of issuer and subject', async () => {
+    ctx = await buildTestApp();
+    const oidc: ResolvedIdentityProvider = {
+      ...google,
+      id: 'contoso',
+      type: 'oidc',
+      issuer: 'https://idp.contoso.test/tenant',
+    };
+    ctx.app.store.users.create({
+      tenantId: TEST_TENANT_ID,
+      userPrincipalName: 'dup@gmail.test',
+      mail: 'dup@gmail.test',
+      displayName: 'Local Dup',
+    });
+    const jit = (sub: string) =>
+      findOrCreateFederatedUser(ctx.app.store, ctx.config, oidc, {
+        ...profileFromInput('dup@gmail.test', 'Fed'),
+        sub,
+      });
+    // `a|b` and `a_b` used to sanitise to the same UPN.
+    const a = jit('a|b');
+    const b = jit('a_b');
+    expect(a.user.id).not.toBe(b.user.id);
+    for (const { user } of [a, b]) {
+      expect(user.userPrincipalName).toMatch(/^sim-[0-9a-f]{12}@[^:/|]+$/);
+    }
+    expect(a.user.userPrincipalName).not.toBe(b.user.userPrincipalName);
+    expect(jit('a|b').user.id).toBe(a.user.id);
+  });
 });
