@@ -59,6 +59,22 @@ identifier as `aud`; see [Access-token version and `aud`](token-configuration.md
 
 See [MSAL client configuration](msal-client-config.md) for the other platforms.
 
+**Authority forms.** With a directory file that sets `tenant.domain`, the `{tenant}` path segment also accepts
+that domain and `<subdomain>.onmicrosoft.com` (case-insensitive), next to the GUID and `common`, `organizations`,
+`consumers`. MSAL turns an authority `https://<subdomain>.ciamlogin.com/` into
+`https://<subdomain>.ciamlogin.com/<subdomain>.onmicrosoft.com/`, so a client configured that way works against
+`https://localhost:<port>/<subdomain>.onmicrosoft.com`. Every form resolves to the one configured tenant; the
+`issuer` stays in GUID form (set `ISSUER` to the `ciamlogin.com` form as above). Without a directory domain only the
+GUID and the literal aliases are accepted.
+
+**Discovery.** In External ID mode (the issuer is on `.ciamlogin.com`, or the directory declares user flows) the
+discovery document also carries what a `ciamlogin.com` document has: `request_uri_parameter_supported`,
+`http_logout_supported`, `frontchannel_logout_supported`, `kerberos_endpoint`, `tenant_region_scope`,
+`cloud_instance_name`, `cloud_graph_host_name`, `msgraph_host` and `rbac_url`. `tenant_region_scope` is a fixed
+`NA` and `kerberos_endpoint` is advertised but not served. MSAL skips instance discovery
+(`/common/discovery/instance`) for `.ciamlogin.com` authorities and reads the document from
+`<authority>/v2.0/.well-known/openid-configuration`. Without External ID mode the document is unchanged.
+
 ## 5. Graph SDK
 
 With `GRAPH_WRITES=true` the base URL is `<origin>/v1.0`. The .NET Graph SDK builds `$batch` step URLs from the

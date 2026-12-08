@@ -28,9 +28,7 @@ export function isAllowedTenant(
   tenantId: string,
   domainAliases: readonly string[] = [],
 ): boolean {
-  return (
-    tenantAllowlist(tenantId).includes(tenant) || domainAliases.includes(tenant.toLowerCase())
-  );
+  return tenantAllowlist(tenantId).includes(tenant) || domainAliases.includes(tenant.toLowerCase());
 }
 
 type TenantParams = { tenant?: string };
