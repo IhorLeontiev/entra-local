@@ -446,7 +446,7 @@ describe('disabled or deleted user', () => {
 
     // refresh_tokens.user_id is a foreign key, so a user that still owns tokens cannot be deleted
     // with enforcement on; lift it to reproduce an orphaned token row.
-    // Delete only the users row (raw SQL): users.delete may also cascade to the user's grants.
+    // Delete only the users row with raw SQL so the token row stays behind, whatever users.delete does.
     ctx.app.store.db.exec('PRAGMA foreign_keys = OFF;');
     try {
       ctx.app.store.db.prepare('DELETE FROM users WHERE id = ?').run(SEED.userAliceId);
