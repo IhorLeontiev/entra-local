@@ -36,7 +36,7 @@ export type CustomAttributeValue = string | boolean | number;
  * Sign-in identity types the emulator accepts. The single list every write path validates against
  * (the database column carries no CHECK, so adding a type such as `federated` is a code change only).
  */
-export const SIGN_IN_TYPES = ['emailAddress', 'userName'] as const;
+export const SIGN_IN_TYPES = ['emailAddress', 'userName', 'federated'] as const;
 
 export type SignInType = (typeof SIGN_IN_TYPES)[number];
 
@@ -303,6 +303,8 @@ export interface AuthCode {
   codeChallenge: string | null;
   codeChallengeMethod: string | null;
   nonce: string | null;
+  /** `idp` claim value when the code was issued after a federated sign-in. */
+  idp: string | null;
   expiresAt: number;
   consumed: boolean;
   createdAt: number;
@@ -318,6 +320,7 @@ export interface NewAuthCode {
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
   nonce?: string | null;
+  idp?: string | null;
   expiresAt: number;
 }
 
@@ -328,6 +331,8 @@ export interface RefreshToken {
   userId: string;
   scopes: string;
   resource: string | null;
+  /** `idp` claim value of the federated sign-in this token descends from. */
+  idp: string | null;
   expiresAt: number;
   rotatedFrom: string | null;
   revoked: boolean;
@@ -341,6 +346,7 @@ export interface NewRefreshToken {
   userId: string;
   scopes: string;
   resource?: string | null;
+  idp?: string | null;
   expiresAt: number;
   /** Prior token hash in a rotation chain. */
   rotatedFrom?: string | null;

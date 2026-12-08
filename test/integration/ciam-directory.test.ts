@@ -351,7 +351,7 @@ describe('migration 1002 on an existing database', () => {
        VALUES ('u1', ?, 'old@x.dev', 'Old', 1)`,
     ).run(T);
 
-    expect(runMigrations(db, () => 2)).toEqual([1002, 1003]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003, 1004]);
     expect(runMigrations(db, () => 3)).toEqual([]);
 
     const row = db.prepare('SELECT custom_attributes FROM users WHERE id = ?').get('u1');

@@ -162,7 +162,12 @@ Optional fields that shape the directory like an Entra External ID tenant. Witho
   [sign-up](native-auth.md#sign-up) and the shared create-user-from-flow helper
   (`src/identity/userFlows.ts`). Native sign-up names custom attributes by their wire name, and an app that
   is in no flow collects `givenName` and `surname`.
-- **`users[].identities`** are sign-in identities (`emailAddress` or `userName`). `(issuer, issuerAssignedId)` is
+- **`identityProviders`** declare simulated social / federated providers (`google`, `facebook`, `apple`,
+  `oidc`) and `userFlows[].identityProviders` lists the ones a flow offers next to the local account. See
+  [Federation](federation.md). An `oidc` provider needs an `issuer` (its `idp` claim); the other types have a
+  fixed one. A user may carry a `federated` identity (`issuer` required: the provider's `idp` value;
+  `issuerAssignedId`: the provider subject) to be recognised on the first federated sign-in.
+- **`users[].identities`** are sign-in identities (`emailAddress`, `userName` or `federated`). `(issuer, issuerAssignedId)` is
   unique across all users and compared case-insensitively. With `REQUIRE_PASSWORD`, the password forms (sign-in
   and device-code approval) accept the user principal name (case-insensitive; the exact-case match wins) **or**
   any identity's `issuerAssignedId`. The UPN is tried first, so an identity may not equal another user's UPN

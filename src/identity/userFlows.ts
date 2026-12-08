@@ -39,6 +39,7 @@ export const DEFAULT_USER_FLOW: ResolvedUserFlow = Object.freeze<ResolvedUserFlo
     { name: 'givenName', dataType: 'string', custom: false },
     { name: 'surname', dataType: 'string', custom: false },
   ],
+  identityProviders: [],
 });
 
 /** The flow `appId` signs up with: its own, else {@link DEFAULT_USER_FLOW}. */

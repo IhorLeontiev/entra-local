@@ -501,7 +501,7 @@ describe('POST /users', () => {
       [
         'bad signInType',
         userBody('t', {
-          identities: [{ signInType: 'federated', issuer: 'x', issuerAssignedId: 'y' }],
+          identities: [{ signInType: 'bogus', issuer: 'x', issuerAssignedId: 'y' }],
         }),
         GraphMessages.invalidValue('identities'),
       ],

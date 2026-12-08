@@ -482,7 +482,7 @@ describe('directory file - JSON Schema agrees with zod', () => {
     ['bad custom attribute dataType', mutate((d) => (d.customAttributes[0].dataType = 'float'))],
     ['unknown custom attribute key', mutate((d) => (d.customAttributes[0].nope = 1))],
     ['bad custom attribute name', mutate((d) => (d.customAttributes[0].name = '1x'))],
-    ['bad identity signInType', mutate((d) => (d.users[0].identities[0].signInType = 'federated'))],
+    ['bad identity signInType', mutate((d) => (d.users[0].identities[0].signInType = 'bogus'))],
     [
       'identity without issuerAssignedId',
       mutate((d) => delete d.users[0].identities[0].issuerAssignedId),

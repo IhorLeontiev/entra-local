@@ -118,6 +118,7 @@ async function handleAuthorizationCode(
     scopes: redeem.scopes,
     resource: redeem.resource,
     nonce: redeem.nonce,
+    idp: redeem.idp,
     grant: 'authorization_code',
     ipAddress: request.ip,
   });
@@ -232,6 +233,7 @@ async function handleRefreshToken(
     user,
     scopes: redeem.scopes,
     resource: redeem.resource,
+    idp: redeem.idp,
     grant: 'refresh_token',
     refreshToken: includeRefresh ? redeem.newRefreshToken : null,
     ipAddress: request.ip,

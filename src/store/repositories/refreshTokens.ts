@@ -12,6 +12,7 @@ function mapRefreshToken(row: Row): RefreshToken {
     userId: reqStr(row, 'user_id'),
     scopes: reqStr(row, 'scopes'),
     resource: optStr(row, 'resource'),
+    idp: optStr(row, 'idp'),
     expiresAt: reqNum(row, 'expires_at'),
     rotatedFrom: optStr(row, 'rotated_from'),
     revoked: asBool(row, 'revoked'),
@@ -52,8 +53,8 @@ export function createRefreshTokensRepository(
 ): RefreshTokensRepository {
   const insertStmt = db.prepare(
     `INSERT INTO refresh_tokens
-       (token, app_id, user_id, scopes, resource, expires_at, rotated_from, revoked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+       (token, app_id, user_id, scopes, resource, expires_at, rotated_from, revoked, created_at, idp)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   );
   const selectByHash = db.prepare('SELECT * FROM refresh_tokens WHERE token = ?');
   const selectChildren = db.prepare('SELECT token FROM refresh_tokens WHERE rotated_from = ?');
@@ -76,6 +77,7 @@ export function createRefreshTokensRepository(
       input.expiresAt,
       input.rotatedFrom ?? null,
       clock(),
+      input.idp ?? null,
     );
     return mapRefreshToken(selectByHash.get(tokenHash) as Row);
   }

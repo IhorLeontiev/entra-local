@@ -22,6 +22,9 @@ import {
   type SelfServiceBase,
   type SelfServiceState,
 } from './selfService.js';
+import { renderFederationButtons } from './federation/page.js';
+import { registerFederationRoutes } from './federation/routes.js';
+import { idpsForApp, matchDomainHint, simulatePath } from './federation/providers.js';
 import {
   renderAccountPicker,
   renderErrorPage,
@@ -116,6 +119,7 @@ interface ValidatedAuthorize {
   codeChallengeMethod?: string;
   prompt?: string;
   loginHint?: string;
+  domainHint?: string;
 }
 
 type ValidationOutcome =
@@ -230,6 +234,9 @@ function validateAuthorize(source: ParamSource, store: Store, config: Config): V
     ...(getParam(source, 'prompt') !== undefined ? { prompt: getParam(source, 'prompt') } : {}),
     ...(getParam(source, 'login_hint') !== undefined
       ? { loginHint: getParam(source, 'login_hint') }
+      : {}),
+    ...(getParam(source, 'domain_hint') !== undefined
+      ? { domainHint: getParam(source, 'domain_hint') }
       : {}),
   };
   return { kind: 'ok', validated };
@@ -355,6 +362,7 @@ function issueCodeAndRedirect(
   ctx: AuthorizeContext,
   v: ValidatedAuthorize,
   user: User,
+  idp?: string,
 ): void {
   const code = ctx.tokenService.issueAuthCode({
     appId: v.app.appId,
@@ -365,6 +373,7 @@ function issueCodeAndRedirect(
     codeChallenge: v.codeChallenge ?? null,
     codeChallengeMethod: v.codeChallengeMethod ?? null,
     nonce: v.nonce ?? null,
+    idp: idp ?? null,
   });
   const params = { code, ...(v.state !== undefined ? { state: v.state } : {}) };
 
@@ -429,6 +438,11 @@ function renderSignIn(
     issuer: ctx.issuer,
     selfServiceSignUp: ctx.config.selfServiceSignUp,
     passwordReset: isPasswordResetEnabled(ctx.config),
+    federationHtml: renderFederationButtons(
+      tenant,
+      idpsForApp(ctx.config, v.app.appId),
+      signedState,
+    ),
   };
   if (ctx.config.requirePassword) {
     sendHtml(
@@ -519,6 +533,16 @@ async function handleInitialAuthorize(
   const forceInteractive = prompt === 'select_account' || prompt === 'login';
   if (sessionUser && !forceInteractive) {
     issueCodeAndRedirect(reply, ctx, v, sessionUser);
+    return;
+  }
+
+  // `domain_hint` naming one of the flow's identity providers skips the picker.
+  const hinted = matchDomainHint(idpsForApp(ctx.config, v.app.appId), v.domainHint);
+  if (hinted) {
+    const signed = ctx.signer.sign(validatedToState(v));
+    void reply
+      .header('cache-control', 'no-store')
+      .redirect(`${simulatePath(tenant, hinted.id)}?state=${encodeURIComponent(signed)}`, 302);
     return;
   }
 
@@ -628,6 +652,7 @@ function completeSignIn(
   ctx: AuthorizeContext,
   v: ValidatedAuthorize,
   user: User,
+  idp?: string,
 ): void {
   const now = Math.floor(Date.now() / 1000);
   const session = ctx.store.sessions.create({
@@ -646,7 +671,7 @@ function completeSignIn(
   // Set after the session cookie so the session cookie stays the primary `Set-Cookie`.
   rememberRecentUpn(request, reply, user.userPrincipalName);
 
-  issueCodeAndRedirect(reply, ctx, v, user);
+  issueCodeAndRedirect(reply, ctx, v, user, idp);
 }
 
 /** Run one self-service step and turn its outcome into a response. */
@@ -727,6 +752,15 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };
+
+  registerFederationRoutes(app, {
+    signer: ctx.signer,
+    complete: (request, reply, state, user, idp) => {
+      const client = ctx.store.apps.getByAppId(state.clientId);
+      if (!client) return;
+      completeSignIn(request, reply, ctx, stateToValidated(state, client), user, idp);
+    },
+  });
 
   app.get(
     tenantRoute(TENANT_ENDPOINTS.authorize),

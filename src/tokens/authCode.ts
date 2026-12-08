@@ -25,6 +25,8 @@ export interface IssueAuthCodeParams {
   codeChallenge?: string | null;
   codeChallengeMethod?: string | null;
   nonce?: string | null;
+  /** `idp` claim value of the federated sign-in that produced the code. */
+  idp?: string | null;
 }
 
 export interface RedeemAuthCodeParams {
@@ -41,6 +43,7 @@ export type RedeemAuthCodeResult =
       scopes: string[];
       resource: string | null;
       nonce: string | null;
+      idp: string | null;
     }
   | { ok: false; error: 'invalid_grant'; detail: string };
 
@@ -93,6 +96,7 @@ export function createAuthCodeService(
         codeChallenge: params.codeChallenge ?? null,
         codeChallengeMethod: params.codeChallengeMethod ?? null,
         nonce: params.nonce ?? null,
+        idp: params.idp ?? null,
         expiresAt: clock() + lifetimeSeconds,
       });
       return code;
@@ -129,6 +133,7 @@ export function createAuthCodeService(
         scopes: row.scopes.length > 0 ? row.scopes.split(' ') : [],
         resource: row.resource,
         nonce: row.nonce,
+        idp: row.idp,
       };
     },
   };

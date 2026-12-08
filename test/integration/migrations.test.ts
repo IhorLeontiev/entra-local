@@ -46,12 +46,13 @@ describe('migration runner: names and ranges', () => {
       [1001, 'directory-applied'],
       [1002, 'ciam-directory'],
       [1003, 'app-access-token-version'],
+      [1004, 'federated-idp'],
     ]);
   });
 
   it('a fresh database records every version with its name', () => {
     const db = newDb();
-    expect(runMigrations(db, () => 1)).toEqual([1, 2, 1001, 1002, 1003]);
+    expect(runMigrations(db, () => 1)).toEqual([1, 2, 1001, 1002, 1003, 1004]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
     expect(runMigrations(db, () => 2)).toEqual([]);
   });
@@ -61,18 +62,18 @@ describe('migration runner: names and ranges', () => {
       { sql: sqlOf(1), as: 1 },
       { sql: sqlOf(2), as: 2 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1001, 1002, 1003]);
+    expect(runMigrations(db, () => 2)).toEqual([1001, 1002, 1003, 1004]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
   });
 
-  it('an old fork database (versions 3 and 4, no names) is renumbered to 1001 and 1002 (then 1003 applies)', () => {
+  it('an old fork database (versions 3 and 4, no names) is renumbered to 1001 and 1002 (then 1003 and 1004 apply)', () => {
     const db = legacyDb([
       { sql: sqlOf(1), as: 1 },
       { sql: sqlOf(2), as: 2 },
       { sql: sqlOf(1001), as: 3 },
       { sql: sqlOf(1002).replace(/ CHECK \([^)]*\)\)?/, ','), as: 4 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1003]);
+    expect(runMigrations(db, () => 2)).toEqual([1003, 1004]);
     expect(recorded(db)).toEqual(MIGRATIONS.map((m) => ({ version: m.version, name: m.name })));
   });
 
@@ -82,8 +83,8 @@ describe('migration runner: names and ranges', () => {
       { sql: sqlOf(2), as: 2 },
       { sql: sqlOf(1001), as: 3 },
     ]);
-    expect(runMigrations(db, () => 2)).toEqual([1002, 1003]);
-    expect(recorded(db).map((r) => r.version)).toEqual([1, 2, 1001, 1002, 1003]);
+    expect(runMigrations(db, () => 2)).toEqual([1002, 1003, 1004]);
+    expect(recorded(db).map((r) => r.version)).toEqual([1, 2, 1001, 1002, 1003, 1004]);
   });
 
   it("another lineage's version 3 (no directory_applied table) fails with a reset hint", () => {
@@ -123,7 +124,7 @@ describe('sign-in type validation (no CHECK in the schema)', () => {
     });
     store.seed();
     const user = store.users.list({})[0]!;
-    expect(SIGN_IN_TYPES).toEqual(['emailAddress', 'userName']);
+    expect(SIGN_IN_TYPES).toEqual(['emailAddress', 'userName', 'federated']);
     for (const signInType of SIGN_IN_TYPES) {
       store.users.replaceIdentities(user.id, [
         { signInType, issuer: 'contoso.test', issuerAssignedId: 'a@contoso.test' },
@@ -131,8 +132,8 @@ describe('sign-in type validation (no CHECK in the schema)', () => {
     }
     expect(() =>
       store.users.replaceIdentities(user.id, [
-        { signInType: 'federated' as never, issuer: 'x', issuerAssignedId: 'y' },
+        { signInType: 'bogus' as never, issuer: 'x', issuerAssignedId: 'y' },
       ]),
-    ).toThrow(/Unsupported sign-in type "federated"/);
+    ).toThrow(/Unsupported sign-in type "bogus"/);
   });
 });

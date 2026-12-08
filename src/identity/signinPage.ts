@@ -188,7 +188,7 @@ function securityCallout(): string {
 }
 
 /** Common page shell (doctype, head, badge header). */
-function page(
+export function page(
   title: string,
   appName: string,
   body: string,
@@ -245,6 +245,8 @@ export interface SignInPageOptions {
   selfServiceSignUp?: boolean;
   /** Show "Forgot password?" on the password form (needs `REQUIRE_PASSWORD` + `PASSWORD_RESET`). */
   passwordReset?: boolean;
+  /** Pre-rendered "Continue with <provider>" block (federation); empty/omitted: HTML unchanged. */
+  federationHtml?: string;
 }
 
 /** Render a record of extra hidden inputs as escaped `<input type="hidden">`s. */
@@ -320,7 +322,7 @@ export function renderAccountPicker(options: AccountPickerOptions): string {
     <input type="hidden" name="${SIGNIN_FIELDS.state}" value="${escapeHtml(options.signedState)}" />
     ${renderHiddenFields(options.extraHiddenFields)}
     ${inner}
-  </form>${signUpLink(options, options.loginHint ?? '')}
+  </form>${options.federationHtml ?? ''}${signUpLink(options, options.loginHint ?? '')}
   ${footer(options.tenantId, options.issuer)}`;
 
   return page(
