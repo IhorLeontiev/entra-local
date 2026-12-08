@@ -7,7 +7,12 @@ import { checkPasswordPolicy } from '../identity/passwordPolicy.js';
 import { transaction } from '../store/db.js';
 import { deleteGrants } from '../store/userDeletion.js';
 import type { Store } from '../store/store.js';
-import type { CustomAttributeValue, SignInType, User, UserIdentity } from '../store/types.js';
+import {
+  isSignInType,
+  type CustomAttributeValue,
+  type User,
+  type UserIdentity,
+} from '../store/types.js';
 import { GraphMessages } from './errors.js';
 
 /**
@@ -143,8 +148,6 @@ function checkPasswordPolicies(body: JsonObject): WriteResult<undefined> {
   return badRequest(GraphMessages.invalidValue('passwordPolicies'));
 }
 
-const SIGN_IN_TYPES: readonly SignInType[] = ['emailAddress', 'userName'];
-
 /** objectIdentity limits: `issuer` up to 512, `issuerAssignedId` up to 64 characters. */
 const MAX_ISSUER_LENGTH = 512;
 const MAX_ISSUER_ASSIGNED_ID_LENGTH = 64;
@@ -160,12 +163,7 @@ function parseIdentities(value: unknown): WriteResult<UserIdentity[]> {
   for (const item of value as unknown[]) {
     if (!isObject(item)) return invalid();
     const { signInType, issuer, issuerAssignedId } = item;
-    if (
-      typeof signInType !== 'string' ||
-      !(SIGN_IN_TYPES as readonly string[]).includes(signInType)
-    ) {
-      return invalid();
-    }
+    if (!isSignInType(signInType)) return invalid();
     if (typeof issuer !== 'string' || issuer === '' || issuer.length > MAX_ISSUER_LENGTH) {
       return invalid();
     }

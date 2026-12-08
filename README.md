@@ -51,9 +51,14 @@ the same protocols, so your MSAL-based app works against it with only configurat
 - 📨 **OnOtpSend callout (opt-in, dev only)** — `OTP_SEND_CALLOUT_URL` posts every e-mail one-time code to your
   REST endpoint like Entra External ID's custom authentication extension (signed token, documented payload,
   retries); a failed call issues no code; see [docs/otp-send-callout.md](docs/otp-send-callout.md).
+- 🧩 **OnTokenIssuanceStart callout (opt-in, dev only)** — `TOKEN_ISSUANCE_CALLOUT_URL` asks your REST endpoint
+  for extra claims before delegated tokens are issued, like Entra's custom claims provider; see
+  [docs/token-issuance-callout.md](docs/token-issuance-callout.md).
 - ✏️ **Graph user writes (opt-in, dev only)** — `GRAPH_WRITES=true` adds `POST`/`PATCH`/`DELETE` on users,
   `revokeSignInSessions`, permanent delete from the deleted items and JSON batching (`$batch`), so a service
   that provisions External ID users with the Graph SDK runs locally; see [docs/graph.md](docs/graph.md).
+  `GET /users` supports a `$filter` subset (identity lookup, property equality, `startswith`, custom
+  attributes); an unsupported filter answers 400 instead of being ignored.
 - 🪪 **External ID directory model** — the [directory file](docs/directory-file.md#external-id-directory-model)
   can declare user sign-in identities (e-mail / user name), custom (extension) attributes and user flows;
   password sign-in accepts a user name identity and Graph `$select` returns `identities` / `extension_*`.
@@ -454,6 +459,11 @@ Invalid config aborts startup with a non-zero exit naming the offending key.
 | `OTP_SEND_CALLOUT_RESOURCE` | `otpSendCallout.resource` | unset | App id (GUID) or app id URI of the receiver's app registration (the token audience); required with the URL. |
 | `OTP_SEND_CALLOUT_TIMEOUT_MS` | `otpSendCallout.timeoutMs` | `2000` | Per-attempt timeout of the callout, 200-2000. |
 | `OTP_SEND_CALLOUT_MAX_RETRIES` | `otpSendCallout.maxRetries` | `1` | Retries after a timeout, connection error or 5xx, 0-1. |
+| `TOKEN_ISSUANCE_CALLOUT_URL` | `tokenIssuanceCallout.url` | unset (off) | **Dev only.** When set, delegated tokens (authorization code, device code, native authentication) are issued after a call to this endpoint as Entra's OnTokenIssuanceStart custom claims provider does, and the returned claims are added to the ID and access tokens; a failed call fails the token request. Needs `TOKEN_ISSUANCE_CALLOUT_RESOURCE`. See [Token issuance callout](docs/token-issuance-callout.md). |
+| `TOKEN_ISSUANCE_CALLOUT_RESOURCE` | `tokenIssuanceCallout.resource` | unset | App id (GUID) or app id URI of the receiver's app registration (the token audience); required with the URL. |
+| `TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS` | `tokenIssuanceCallout.timeoutMs` | `2000` | Per-attempt timeout of the callout, 200-2000. |
+| `TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES` | `tokenIssuanceCallout.maxRetries` | `1` | Retries after a timeout, connection error or 5xx, 0-1. |
+| `TOKEN_ISSUANCE_CALLOUT_APP_IDS` | `tokenIssuanceCallout.appIds` | all apps | Comma-separated client app ids the callout runs for. |
 | `NATIVE_AUTH` | `nativeAuth` | `false` | **Dev only.** When `true`, serves the Entra External ID native authentication API: sign-in (`/initiate`, `/challenge`), sign-up and password reset (under `/signup/v1.0` and `/resetpassword/v1.0`; they also need `SELF_SERVICE_SIGNUP`, and `PASSWORD_RESET` with `REQUIRE_PASSWORD`), and the `password`, `oob` and `continuation_token` grants on `/token`; codes are visible in the log and at `/admin/api/outbox`. See [Native authentication](docs/native-auth.md). |
 
 Source layout: `src/` (server) with `config/` (zod validation), `tls/` (cert generation),

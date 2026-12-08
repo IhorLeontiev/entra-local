@@ -537,3 +537,66 @@
 - **Decision**: `Dvigunity.EntraLocal.Aspire.Hosting` gains `WithNativeAuth` (also turns on `SELF_SERVICE_SIGNUP`, `PASSWORD_RESET` and `REQUIRE_PASSWORD`; a later flag helper wins), `WithGraphWrites`, `WithLogoutRedirect`, `WithCiamIssuer` and two `WithOtpSendCallout` overloads (an `EndpointReference` resolved by Aspire from the container network, or a fixed http/https URL). The resource exposes `Issuer` (CIAM form after `WithCiamIssuer`), `DiscoveryEndpoint` and `GraphBaseUrl` (`/v1.0` only after `WithGraphWrites`), and `WithEntraLocalEnvironment` takes optional `issuerVar`, `discoveryEndpointVar` and `graphBaseUrlVar` (read lazily). The callout timeout and retry arguments are validated to the emulator ranges (200 to 2000 ms, 0 to 1 retries). The package default image is pinned to `0.1.3-dvigunity.1` (package `0.2.0-dvigunity.1`); a Docker test gated by `ENTRA_LOCAL_TEST_IMAGE_HAS_CIAM=1` (set in CI) runs the helpers against a real container and a host receiver.
 - **Rationale**: The helpers only set environment variables, so an AppHost that does not call them is unchanged. Lazy values let helper order not matter. Matching the emulator ranges fails at AppHost build time instead of at emulator start.
 - **Alternatives**: Waiting for the receiver from the emulator resource (rejected: the receiver usually waits for the emulator, which would be a cycle); making `WithNativeAuth` set only its own flag (rejected: native flows do not work without the other three); a binary-compatible overload set for `WithEntraLocalEnvironment` (rejected: a source-consumed prerelease; recorded under "Breaking changes" in `integrations/aspire/README.md` and in the package `PackageReleaseNotes`).
+
+### Migration names and a fork-only version range
+- **Date**: 2026-12-08
+- **Context**: `schema_migrations` tracked versions only. The fork's migrations 3 and 4 would silently collide with upstream PR #37's version 3 (`user-app-roles`), so a fork DB would skip upstream's migration.
+- **Decision**: Versions 1–999 belong to upstream; fork-only migrations start at 1001 (`directory-applied` = 1001, `ciam-directory` = 1002, `app-access-token-version` = 1003). `schema_migrations` gets a nullable `name` column, added idempotently and recorded on apply. At start-up the runner fails with a reset-the-data-directory message when a recorded name differs from the code's name. Name-less rows are backfilled only for versions 1–2. Legacy fork rows 3 and 4 are renumbered to 1001 and 1002 when their tables exist (`directory_applied`, `user_identities`); any other name-less row is a mismatch.
+- **Rationale**: Name checks turn a silent skip into an immediate, explainable failure, and the disjoint range removes the collision for good. Table-based recognition makes the in-place upgrade of earlier fork databases safe.
+- **Alternatives**: Renumbering whichever PR merges second (rejected: fragile, depends on merge order); a hash of the SQL (rejected: breaks on whitespace edits); only erroring on old fork DBs (rejected: the mapping is small and tested).
+
+### Sign-in types validated in code, not by a CHECK
+- **Date**: 2026-12-08
+- **Context**: Migration 1002 limited `user_identities.sign_in_type` to `emailAddress` and `userName` with a CHECK, so adding `federated` needs a table rebuild.
+- **Decision**: The CHECK is removed from 1002 (fork-only, edited in place). `SIGN_IN_TYPES` in `src/store/types.ts` is the single list; `replaceIdentities` and the directory-file schema validate against it. Databases created before the change keep the CHECK.
+- **Rationale**: SQLite cannot alter a CHECK without a rebuild, and one code constant is cheaper to extend.
+- **Alternatives**: A new migration that rebuilds the table (rejected: 1002 had not gone upstream).
+
+### Client-credentials `aud` follows the resource app's access-token version
+- **Date**: 2026-12-08
+- **Context**: Commit 2446929 made client-credentials `aud` always the appId GUID, diverging from upstream (the requested resource, `api://…`). Real Entra uses the GUID for v2 tokens and the requested resource for v1.
+- **Decision**: A per-app `requestedAccessTokenVersion` (1, 2 or null; column `access_token_version`, migration 1003; directory file and admin PATCH) decides it. Version 2 gives the GUID. Version 1 or unset gives the requested identifier. Unset means 2 in an External ID directory (issuer host ends in `.ciamlogin.com`, or the directory file declares user flows). Delegated tokens, Graph, GUID scopes and the `ver` claim are unchanged.
+- **Rationale**: Upstream default behaviour is preserved, while External ID setups and apps that opt in get what Microsoft.Identity.Web expects. The explicit signals avoid guessing.
+- **Alternatives**: Always GUID (rejected: changes upstream output); a global flag (rejected: real Entra decides per resource app); changing delegated `aud` too (rejected: would change upstream default output).
+
+### Extension attributes as optional claims
+- **Date**: 2026-12-08
+- **Context**: External ID emits custom user attributes in tokens when the app lists `extension_<appIdWithoutDashes>_<Attribute>` in its optional claims; the emulator only supported a fixed list.
+- **Decision**: A claim name is supported when it resolves through `parseExtensionWireName` against the directory's `extensionAppId` and declared attributes. The value comes from `user.customAttributes` with its JSON type, only when set, in ID and access tokens (client app and resource app configuration, as for other optional claims). Undeclared or foreign names stay unsupported (preserved, warned, not emitted). The admin supported-claims endpoint lists the declared names.
+- **Rationale**: One resolver shared by issuance and preview keeps the preview honest, and reusing the optional-claims mechanism matches Entra's configuration model.
+- **Alternatives**: Emitting all custom attributes automatically (rejected: Entra requires opting in per app); a regex pattern in the JSON schema (rejected: validity depends on the declared attributes, so it stays a warning).
+
+### Graph `$filter` on `GET /users` is a strict subset
+- **Date**: 2026-12-08
+- **Context**: `listUsers` ignored `$filter`, so identity lookups by provisioning code returned every user and `value[0]` was the wrong user.
+- **Decision**: `src/graph/filter.ts` parses a fixed subset (`identities/any`, property `eq`, `accountEnabled`, `extension_*`, `startswith`, `and`/`or`/parentheses). It filters in memory before paging. Unsupported constructs answer 400 `Request_UnsupportedQuery`; malformed text answers 400 `BadRequest` "Invalid filter clause".
+- **Rationale**: A wrong answer is worse than an error. In-memory filtering keeps paging and nextLinks correct without a SQL translator for a small emulator directory.
+- **Alternatives**: Translating to SQL (more code and risk, little gain at emulator sizes); keeping the silent ignore (unsafe).
+
+### Hosted sign-up uses the shared user-flow helpers
+- **Date**: 2026-12-08
+- **Context**: Hosted `prompt=create` sign-up ignored the app's user flow, created no identity and its duplicate check ignored identities, unlike native sign-up.
+- **Decision**: Hosted sign-up resolves the app's flow with `flowForApp`, renders its attributes, and creates users with `createUserFromFlow` and `emailTaken`. An app in no flow keeps the given/surname/display-name form (through `DEFAULT_USER_FLOW`), now with an `emailAddress` identity.
+- **Rationale**: One creation path means hosted and native sign-up produce the same users.
+- **Alternatives**: Leaving hosted sign-up as a separate legacy path (diverging data, duplicate users).
+
+### OTP callout sends `otpContext.onetimecode`
+- **Date**: 2026-12-08
+- **Context**: Microsoft's OnOtpSend reference page writes `oneTimeCode`, but its sample receiver and sample request use the all-lowercase `onetimecode`.
+- **Decision**: The emulator sends `onetimecode`.
+- **Rationale**: The sample receiver reads the field case-sensitively, so a receiver written from it only works with the lowercase name.
+- **Alternatives**: Send `oneTimeCode`, as the reference page does. Send both spellings.
+
+### Generic custom extension caller
+- **Date**: 2026-12-08
+- **Context**: A second custom authentication extension (OnTokenIssuanceStart) needs the same token, POST, retry and error-code handling as the OnOtpSend callout.
+- **Decision**: `src/identity/customExtension.ts` owns bearer token minting, POST with timeout and retries, the 1003xxx error map and logging. Each event module (`otpCallout.ts`, `tokenIssuanceCallout.ts`) owns only its payload and response checks.
+- **Rationale**: One place for retry and log rules, and secrets (token, URL query) are scrubbed in one place.
+- **Alternatives**: Copy the OTP code into a second module.
+
+### OnTokenIssuanceStart emulation scope
+- **Date**: 2026-12-08
+- **Context**: Entra calls the custom claims provider when it issues a token. What it does on refresh is unverified, and Entra emits returned claims only through a claims mapping policy.
+- **Decision**: The callout runs for delegated authorization code, device code and native authentication responses, not for refresh or client credentials. Returned claims go into both the ID and access tokens unless protected. A failed call fails the token request with `server_error` / `1100001` (HTTP 400, provisional). It is off unless `TOKEN_ISSUANCE_CALLOUT_URL` is set.
+- **Rationale**: It is the safest behaviour that matches the documented contract and keeps the feature inert by default.
+- **Alternatives**: Also call on refresh. Model a claims mapping policy per app.
