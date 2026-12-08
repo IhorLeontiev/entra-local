@@ -726,3 +726,24 @@
 - **Decision**: Entries are `{ name }`; the page message and `<name>: <message>` pairs go to `error_description`. This supersedes the `{name, message}` shape in "Native Submit callout fires in the final sign-up step".
 - **Rationale**: Learn documents `invalid_attributes` as an array of objects naming the attributes, with no message field.
 - **Alternatives**: Keep `{ name, message }` (provisional).
+
+### E-mail one-time codes are single-use in both flows
+- **Date**: 2026-12-08
+- **Context**: A native `oob` or `mfa_oob` code, a sign-up or reset code and a hosted e-mail OTP code could be replayed until their token or state expired; only the hosted MFA code was one-time.
+- **Decision**: A code is consumed when it is accepted. Native sign-in `oob` and `mfa_oob` consume it before the first await, the `oob` steps of sign-up and reset consume it in the latest-code record (`consume` marks the flow as used even when the record was lost, so a replay is `invalid_oob_value`), and the hosted e-mail OTP sign-in keeps the newest code of each attempt (`fid` in `__el_ss`) in the same in-memory ledger as hosted MFA, so a replay or a code a resend replaced shows "That code is incorrect." The reset `submit` step stays replayable until its token expires.
+- **Rationale**: A one-time passcode that signs in twice is a fidelity bug, and the browser and native flows should agree. The ledger already existed for resends; no new storage.
+- **Alternatives**: Persist consumed codes in the store (state is short-lived and a restart only ends flows in flight); make `submit` single-use too (not asked for, the replay is harmless: it applies the same password).
+
+### An emailOtp app never collects a password at sign-up
+- **Date**: 2026-12-08
+- **Context**: With `REQUIRE_PASSWORD` on, hosted and native sign-up asked for a password even for an app whose user flow signs in by e-mail one-time passcode, which then never uses it.
+- **Decision**: `signUpCollectsPassword` is `REQUIRE_PASSWORD` and the app's flow is not `emailOtp`. Hosted sign-up shows no password fields; native sign-up never answers `credential_required`, and the client need not offer `password` at `start`. A `password` sent at `/start` for such an app is ignored (not policy-checked, not stored) rather than rejected or stored.
+- **Rationale**: The account decides the method, so a stored password would be dead data that could make the account sign in differently later; ignoring a surplus field keeps clients written for both kinds of app working without branches.
+- **Alternatives**: Reject it with `invalid_request` (breaks a shared client); store it (an unused credential).
+
+### A disabled or missing user is rejected at every grant
+- **Date**: 2026-12-08
+- **Context**: Only the refresh grant (and native sign-in) refused a disabled or deleted user. The authorization-code grant answered a bare message for a missing user and issued tokens for a disabled one; the device-code grant had no codes.
+- **Decision**: The authorization-code and device-code grants re-check the user at redemption and answer `invalid_grant` with `AADSTS50057` (disabled, `error_codes [50057]`) or `AADSTS50034` (missing, `[50034]`), the texts of the refresh grant. Refresh and native sign-in already did.
+- **Rationale**: Disabling an account must stop new tokens whichever grant is used, and clients get the same codes everywhere.
+- **Alternatives**: Check only at `/authorize` (misses a user disabled between sign-in and redemption).

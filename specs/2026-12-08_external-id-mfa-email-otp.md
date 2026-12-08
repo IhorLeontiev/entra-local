@@ -45,7 +45,8 @@
   the methods (`id`, `challenge_type: oob`, `challenge_channel: email`, masked `login_hint`); `challenge` with the token
   (and optionally the method `id`; an unknown id is `invalid_request`) sends an 8-digit code and answers
   `binding_method: prompt`; `grant_type=mfa_oob` with `oob` redeems it into tokens with `amr ["pwd","mfa"]`. A wrong
-  code is `invalid_grant` / `invalid_oob_value` (50181); a resend invalidates the earlier code.
+  code is `invalid_grant` / `invalid_oob_value` (50181); a resend invalidates the earlier code, and the code is single-use: replaying it
+  is `invalid_oob_value` too (`test/integration/mfa-native.test.ts`).
 - **Fail closed:** a client that did not send `mfa_required` gets `challenge_type: redirect` (reason "Client is missing
   mfa_required capability") from `initiate`, and a user with no address does too. If MFA applies at the `password`
   grant but the sign-in did not advertise the capability (or the user has no method) the grant answers `invalid_grant`

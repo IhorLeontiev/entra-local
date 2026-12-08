@@ -27,8 +27,12 @@ docker run -p 8443:8443 -e SELF_SERVICE_SIGNUP=true ghcr.io/cmaneu/entra-local
 ```
 
 It works with both sign-in modes: the passwordless account picker (default) and the password form
-(`REQUIRE_PASSWORD=true`). In password mode the sign-up asks for a password and a confirmation; in
-picker mode the created account has no password.
+(`REQUIRE_PASSWORD=true`). In password mode the sign-up asks for a password and a confirmation, except for an
+app in an `emailOtp` user flow (those accounts never use a password); in picker mode the created account has
+no password. The hosted e-mail OTP sign-in page of an `emailOtp` app also shows "No account? Create one" when
+`SELF_SERVICE_SIGNUP` is on (it resumes the same sign-in request, with the typed e-mail as the hint). The code
+of that OTP sign-in is single-use: replaying it, or posting a code that a resend replaced, shows "That code is
+incorrect." (see [sign-in behaviour](sign-in-behaviour.md#email-one-time-passcode-passwordless)).
 
 ### The journey
 
@@ -44,8 +48,8 @@ picker mode the created account has no password.
    after 10 minutes; **Resend code** issues a new one. A wrong code asks you to resend.
 4. **Profile.** What the page asks for depends on the app (see [User flows](#user-flows)): by default given
    name, surname and display name (default "given surname"). In password mode it also asks for a password and
-   confirmation (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match). The
-   verified e-mail cannot be changed.
+   confirmation (8-256 characters, at least 3 of: lowercase, uppercase, digit, symbol; must match), except for
+   an app in an `emailOtp` flow. The verified e-mail cannot be changed.
 5. **Done.** The user is created (random object id; user principal name and `mail` are the lower-cased
    e-mail, plus an `emailAddress` sign-in identity with the tenant domain as issuer) and the original authorize request completes as a normal sign-in: SSO session, authorization
    code to your redirect URI, tokens from `/token`.

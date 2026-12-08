@@ -139,6 +139,43 @@ The hosted pages honour the SSO session, `prompt` (`none`, `login`, `select_acco
 the `auth_time` claim) and `login_hint`; a user flow with `signInMethod: emailOtp` signs in with an e-mail code
 instead of a password. See [Sign-in behaviour](sign-in-behaviour.md).
 
+## Browser and native flows
+
+An app can sign users in through the hosted pages (the browser flow, `/authorize`) or through the native
+authentication API (`/initiate`, `/challenge`, `/token`). Both read the same user-flow configuration and issue
+tokens through the same token builder, so the same user gets the same claims either way.
+[`test/integration/flow-parity.test.ts`](../test/integration/flow-parity.test.ts) asserts that the two flows
+issue equal claims, and [`test/e2e/native-auth-flows.e2e.ts`](../test/e2e/native-auth-flows.e2e.ts) drives the
+native flows (OTP sign-in, MFA, the attributes step, the `redirect` fallback) with the official SDK.
+
+| Capability | Browser (hosted) | Native |
+|---|---|---|
+| Password sign-in | Password form (`REQUIRE_PASSWORD`). | `password` grant, whenever the account has a password. |
+| E-mail OTP sign-in | An `emailOtp` flow shows the e-mail page, then the code page. | `/challenge` chooses `oob`; the `oob` grant redeems it. |
+| Sign-up (password / OTP-only) | "Create one"; asks a password only with `REQUIRE_PASSWORD`, never in an `emailOtp` app. The e-mail OTP page offers it too. | `signup/*`; `credential_required` only under the same rule; a `password` sent at `start` is ignored in an `emailOtp` app. |
+| Attribute collection incl. extension attributes | The profile step shows the flow's attributes, extension attributes included. | `attributes_required` / `required_attributes`, then `attributes`; the same attributes and validation. |
+| Attribute-collection callouts | OnAttributeCollectionStart / Submit around the profile step. | The same callouts around the attributes step. |
+| OnOtpSend | Before every code (sign-up, sign-in, reset, MFA). | The same, at `challenge`. |
+| OnTokenIssuanceStart | At the authorization-code redemption (and the device code). | At the token-issuing grants (`password`, `oob`, `mfa_oob`, `continuation_token`). |
+| Password reset | "Forgot password?" page (`PASSWORD_RESET`). | `resetpassword/*`. |
+| MFA e-mail OTP | "Verify your identity" page after the first factor. | `mfa_required` capability, `/introspect`, `mfa_oob`. |
+| Federation | Provider buttons and `domain_hint`. | Browser only: `initiate` answers `redirect` for a federated-only account. |
+| SSO, `prompt`, `max_age`, `login_hint` | `el_session` cookie and the parameters. | Browser only: native has no session; `login_hint` travels only in the fallback. |
+| Refresh | `refresh_token` grant (with `offline_access`). | The same grant and the same tokens. |
+| Sign-out | `/logout` clears the SSO session. | None: the native API has no sign-out, the app discards its tokens. |
+| Disabled / deleted users | Refused at the code, device-code and refresh redemption (`AADSTS50057` / `AADSTS50034`). | The same codes, also at the credential step. |
+| `redirect` fallback | Target of the fallback. | Answers `{ "challenge_type": "redirect" }`; the SDK falls back to `loginRedirect` with the `loginHint`. |
+
+### Known differences from real Entra
+
+- A refresh drops `amr` and the original `auth_time` from the tokens it issues.
+- Native authentication is enabled globally by `NATIVE_AUTH`, not per app.
+- Browser-flow error responses carry fewer AADSTS codes than the native ones.
+- OnAttributeCollectionStart fires on every hosted sign-up, but natively only when attributes are still missing.
+- An account without a password in an `emailPassword` app signs in by code natively, but cannot sign in through
+  the hosted password form; hosted reset sets a password for it, while native reset answers `invalid_request` (500222).
+- MFA method registration (`/register/v1.0/*`) is not emulated.
+
 ## Graph
 
 With `GRAPH_WRITES=true` the emulator serves user create, update, delete and `$batch`, so a service that
@@ -234,6 +271,8 @@ A phone cannot reach `localhost` on the development machine.
 
 - [`test/e2e/native-auth-sdk.e2e.ts`](../test/e2e/native-auth-sdk.e2e.ts): native authentication with the
   official SDK.
+- [`test/e2e/native-auth-flows.e2e.ts`](../test/e2e/native-auth-flows.e2e.ts): native OTP sign-in, MFA, the
+  attributes step and the `redirect` fallback with the official SDK.
 - [`test/e2e/self-service-signup.e2e.ts`](../test/e2e/self-service-signup.e2e.ts): hosted self-service sign-up.
 
 ## Aspire (fork only)

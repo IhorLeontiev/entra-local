@@ -73,7 +73,8 @@ token and the access token. The emulator emits no `amr` for any other sign-in.
 See [native authentication](native-auth.md#multifactor-authentication) for the endpoints. In short: the client
 sends `capabilities=mfa_required` to `initiate`; the `password` grant then answers `invalid_grant` /
 `mfa_required`; `/introspect` lists the methods; `/challenge` (with the method `id`) sends the code;
-`grant_type=mfa_oob` redeems it. Per the Learn pages, a client that omits the capability gets the `redirect`
+`grant_type=mfa_oob` redeems it; the code is single-use (a replay is `invalid_grant` / `invalid_oob_value`, also
+when the in-memory record of the attempt was lost). Per the Learn pages, a client that omits the capability gets the `redirect`
 challenge type.
 
 ## Not emulated and provisional

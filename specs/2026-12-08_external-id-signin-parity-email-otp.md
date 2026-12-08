@@ -36,14 +36,18 @@
   - **Hosted:** `/authorize` shows an e-mail page (prefilled from `login_hint`, no password field, no account
     picker), then the code page; a correct code signs the user in (SSO cookie included). The code travels through the
     shared delivery seam (log, `GET /admin/api/outbox` with `requestType: signIn`, simulated-e-mail panel, OnOtpSend
-    callout) and is signed into a second state `__el_ss`; a tampered state is refused.
+    callout) and is signed into a second state `__el_ss`; a tampered state is refused. The code is single-use: a
+    per-attempt ledger (the attempt id `fid` is in `__el_ss`; the newest code of each attempt is kept in memory)
+    refuses a replayed code and a code a resend replaced, with the wrong-code page. When `SELF_SERVICE_SIGNUP` is
+    on, the e-mail page offers "No account? Create one" (the same link as the password page, resuming the signed
+    authorize state); an unknown e-mail typed there is still refused (**P**: Entra would offer sign-up). Sign-up in
+    an `emailOtp` app collects no password.
   - **Native:** `/challenge` chooses `oob` even for accounts with a password; apps outside the flow still get
     `password`.
 
 ### Out of scope
 
 - `prompt=consent` screens, `ui_locales`, `acr_values`, `claims` parameter, `id_token_hint`.
-- Sign-up offered from the e-mail OTP page (an unknown e-mail is refused, **P**: Entra would offer sign-up).
 - MFA on top of e-mail OTP (see [MFA](2026-12-08_external-id-mfa-email-otp.md): not applicable for these apps).
 
 ## Error cases
@@ -54,6 +58,7 @@
 | `prompt=none`, no usable session | `login_required`, `AADSTS50058` |
 | e-mail OTP: unknown e-mail | page "couldn't find an account", no code sent (**P**) |
 | e-mail OTP: wrong code | page again with an error, no session |
+| e-mail OTP: replayed code, or a code a resend replaced | the same wrong-code page, no session |
 | e-mail OTP: delivery fails (callout) | error page instead of the code page |
 
 ## Acceptance criteria
@@ -76,6 +81,10 @@
    app is ignored.
 9. Native `/challenge` for an app in an `emailOtp` flow answers `oob` for an account that has a password; for an
    app outside the flow it answers `password`.
+10. Replaying a code that already signed in, and posting a code that a resend replaced, both show "That code is incorrect."
+    and set no session; with `SELF_SERVICE_SIGNUP` on the e-mail page carries the "Create one" link (absent with it
+    off); sign-up in an `emailOtp` app asks no password with `REQUIRE_PASSWORD` on, and the native `oob` grant is
+    single-use too (`test/integration/email-otp-signin.test.ts`).
 
 ## Tests
 

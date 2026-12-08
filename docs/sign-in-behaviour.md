@@ -26,6 +26,14 @@ this.
 | `domain_hint` | A hint equal to the `idp` value or id of a simulated federated identity provider offered to the app skips the picker and goes to that provider (see [federation](federation.md)); any other value is ignored. |
 | `ui_locales` | Accepted and ignored. |
 
+## Disabled or deleted users
+
+Every grant re-checks the user. A user disabled after sign-in is refused at the redemption of an authorization
+code, a device code and a refresh token with `invalid_grant`, `error_codes [50057]` and `AADSTS50057: The user
+account is disabled.`; a user deleted in between gets `[50034]` and `AADSTS50034: The user account does not exist
+in this directory.` Native authentication answers the same codes at its token endpoint (see
+[native authentication](native-auth.md#errors)).
+
 `auth_time` is the interactive sign-in time (the session's creation), also on silent re-use. Without
 `max_age` the claim appears only if configured as an optional claim (as before).
 
@@ -46,7 +54,11 @@ apps:
 - **Hosted**: `/authorize` shows an e-mail page (prefilled from `login_hint`), then the code page.
   The code is delivered through the same seam as sign-up: logged, listed at `/admin/api/outbox`
   (`requestType: signIn`), shown in the simulated-e-mail panel, and sent through the OnOtpSend
-  callout when one is configured. A correct code signs the user in (SSO cookie included). An unknown
+  callout when one is configured. A correct code signs the user in (SSO cookie included). The code is
+  single-use: replaying it, or posting a code that a resend replaced, shows "That code is incorrect." (the
+  newest code of each attempt is held in memory, so a restart ends the attempts in flight). An unknown
   e-mail shows "couldn't find an account" and sends nothing (**provisional**: Entra would offer
-  sign-up).
-- **Native authentication**: `/challenge` chooses `oob` even for accounts that have a password.
+  sign-up). With `SELF_SERVICE_SIGNUP` on, the e-mail page offers "No account? Create one"; sign-up in an
+  `emailOtp` app collects no password.
+- **Native authentication**: `/challenge` chooses `oob` even for accounts that have a password. The `oob` code is
+  single-use: replaying it is `invalid_grant` / `invalid_oob_value`.

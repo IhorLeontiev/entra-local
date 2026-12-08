@@ -29,7 +29,9 @@ Sign-up and password reset need their own settings as well:
 | Password reset | `NATIVE_AUTH`, `PASSWORD_RESET` and `REQUIRE_PASSWORD` | `invalid_request` (90100): reset is not enabled |
 
 With `REQUIRE_PASSWORD` on, sign-up also collects a password (`credential_required`); with it off the new
-account has no password unless one was given at `start`, and signs in with a code.
+account has no password unless one was given at `start`, and signs in with a code. An app in an `emailOtp`
+user flow never collects a password: no `credential_required`, the client need not offer `password` at `start`,
+and a `password` sent there is ignored.
 
 ## Configure the client
 
@@ -190,7 +192,7 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 | Expired token | `expired_token` | 552003 | |
 | Token used at the wrong endpoint or step | `invalid_request` | 90100 | |
 | Wrong password | `invalid_grant` | 50126 | the token can be retried |
-| Address already taken (sign-up) | `user_already_exists` | 1003037 | also for a replayed final step |
+| Address already taken (sign-up) | `user_already_exists` | 1003037 | also when the address was taken between start and the end (a replayed code is `invalid_oob_value`) |
 | Invalid address (sign-up) | `invalid_request` | 90100 | |
 | Password required (sign-up) | `credential_required` | 55103 | carries `continuation_token` |
 | Attributes required (sign-up) | `attributes_required` | 55106 | carries `continuation_token` and `required_attributes` |
@@ -204,8 +206,8 @@ errors, the unknown-tenant body and the hosted pages are unchanged.
 | MFA required, client cannot do it inline (password step) | `invalid_grant` | 50076 | no `suberror`; web fallback (provisional) |
 | Unsupported `capabilities` value | `invalid_request` | 90100 | provisional |
 | Unknown MFA method `id` | `invalid_request` | 90100 | provisional |
-| Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend |
-| Disabled account | `invalid_grant` | 50057 | checked after the credential |
+| Wrong code | `invalid_grant` | 50181 | `suberror: invalid_oob_value`; also an earlier code after a resend, and a code that was already used |
+| Disabled account | `invalid_grant` | 50057 | checked after the credential; the browser flow answers it too, at the redemption of the authorization or device code |
 | Invalid scope | `invalid_scope` | 70011 | |
 | Code could not be sent | `server_error` | 1100001 | the previous code stays valid; text `AADSTS1100001: Non-retryable error has occurred.`, plus ` Custom extension error <code>.` when the [OnOtpSend callout](otp-send-callout.md) failed (provisional text and status) |
 | Unknown tenant | `invalid_request` | none | body is only `error` and `error_description` |
@@ -219,7 +221,8 @@ The emulator is tested with the Microsoft native authentication SDK for JavaScri
 `@azure/msal-browser` 4.x, entry point `@azure/msal-browser/custom-auth` (`CustomAuthPublicClientApplication`;
 the repository installs it as the `@azure/msal-browser-v4` dev dependency, next to v3 used by the other tests).
 `test/e2e/native-auth-sdk.e2e.ts` runs password sign-in, sign-up (code from the outbox, attributes) and password
-reset in headless Chromium. The minimal configuration that works:
+reset in headless Chromium; `test/e2e/native-auth-flows.e2e.ts` adds e-mail OTP sign-in, MFA, the attributes step
+and the native to browser `redirect` fallback. The minimal configuration that works:
 
 ```js
 CustomAuthPublicClientApplication.create({
@@ -264,12 +267,14 @@ CustomAuthPublicClientApplication.create({
 - The account decides the method (a password user never falls back to a code); the client's list only
   limits what may be offered.
 - Sign-in ignores `REQUIRE_PASSWORD`: a password is checked whenever the account has one. Sign-up asks for
-  a password only when it is on.
+  a password only when it is on and the app's flow is not `emailOtp`.
 - A resend invalidates the earlier code through a small in-memory record per attempt (the newest code of up
   to 10,000 attempts, each kept 15 minutes). It is lost on a restart, like the tokens, and fails open: an
   attempt with no record (evicted or expired) accepts its code.
-- The final steps of sign-up and reset can be replayed until their token expires (a replayed sign-up is
-  `user_already_exists`; a replayed `submit` applies the password again).
+- E-mail codes are single-use: the `oob` step of sign-in, `mfa_oob`, and the `oob` steps of sign-up and reset
+  consume the code, and a replay is `invalid_oob_value`, also when the record was lost (a consumed attempt is
+  marked in the same record and accepts no code until a resend). The `submit` step of reset can be replayed
+  until its token expires (it applies the password again); the code steps cannot.
 - `required_attributes` has no `options.regex`; `username` on the `continuation_token` grant is ignored.
 - A password reset is applied at `submit`, and `poll_completion` is immediately `succeeded`.
 
