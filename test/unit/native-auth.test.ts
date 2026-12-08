@@ -250,6 +250,19 @@ describe('createLatestCodes', () => {
     expect(codes.size).toBe(1);
   });
 
+  it('a consumed code is refused, also for a flow with no record, until a resend', () => {
+    const codes = createLatestCodes();
+    codes.remember('f1', 'h1');
+    codes.consume('f1');
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+    codes.consume('lost');
+    expect(codes.isLatest('lost', 'h9')).toBe(false);
+    expect(codes.isLatest('other', 'h9')).toBe(true);
+    codes.remember('f1', 'h2');
+    expect(codes.isLatest('f1', 'h2')).toBe(true);
+    expect(codes.isLatest('f1', 'h1')).toBe(false);
+  });
+
   it('keeps flows apart and accepts a flow with no record (fail-open)', () => {
     const codes = createLatestCodes();
     codes.remember('f1', 'h1');

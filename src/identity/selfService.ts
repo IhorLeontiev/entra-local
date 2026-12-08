@@ -35,6 +35,7 @@ import {
   emailTaken,
   flowForApp,
   InvalidEmailError,
+  signUpCollectsPassword,
   UserAlreadyExistsError,
   UserFlowAttributesError,
   validateAttributes,
@@ -367,6 +368,8 @@ export interface SelfServiceBase {
   issuer: string;
   /** The application the flow belongs to (recorded with the delivered code). */
   clientId: string;
+  /** Whether self-service sign-up is enabled (the e-mail OTP page then offers "Create one"). */
+  selfServiceSignUp?: boolean | undefined;
   /** Primary language tag of the request, when known. */
   locale?: string | undefined;
   /** Client IP of the request, when known (sent to the OTP callout). */
@@ -519,7 +522,7 @@ export async function runSelfServiceStep(
         ...page({ ss: signer.sign(verified) }),
         email: state.email,
         fields: profileFields(profileFlow, start.raw),
-        askPassword: config.requirePassword,
+        askPassword: signUpCollectsPassword(config, base.clientId),
       }),
     );
   }
@@ -549,6 +552,7 @@ export async function runSelfServiceStep(
       return failed(UNVERIFIED);
     }
     const flow = flowForApp(config, base.clientId);
+    const collectsPassword = signUpCollectsPassword(config, base.clientId);
     const password = field(body, SS_FIELDS.password);
     const confirm = field(body, SS_FIELDS.confirm);
     let { raw, attributes } = readProfile(flow, body);
@@ -559,12 +563,12 @@ export async function runSelfServiceStep(
           ...page({ error, ss: token }),
           email: state.email,
           fields: profileFields(flow, raw, errors),
-          askPassword: config.requirePassword,
+          askPassword: collectsPassword,
         }),
       );
     const profileError = profileProblem(flow, attributes);
     if (profileError) return rerender(profileError);
-    if (config.requirePassword) {
+    if (collectsPassword) {
       const problem = validatePassword(password, confirm);
       if (problem) return rerender(problem);
     }
@@ -583,7 +587,7 @@ export async function runSelfServiceStep(
         attributes,
         // The e-mail step's rule (isPlausibleEmail) is authoritative for the hosted path.
         allowDotlessEmail: true,
-        ...(config.requirePassword ? { password } : {}),
+        ...(collectsPassword ? { password } : {}),
       });
       const displayName = raw[SS_FIELDS.displayName];
       if (flow === undefined && displayName) {

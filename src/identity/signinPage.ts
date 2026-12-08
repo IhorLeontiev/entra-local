@@ -410,7 +410,10 @@ function forgotPasswordLink(options: SignInPageOptions): string {
 }
 
 /** "No account? Create one": a small POST form resuming the same signed authorize state. */
-function signUpLink(options: SignInPageOptions, emailHint: string): string {
+function signUpLink(
+  options: Pick<SignInPageOptions, 'selfServiceSignUp' | 'actionPath' | 'signedState'>,
+  emailHint: string,
+): string {
   if (!options.selfServiceSignUp) return '';
   return `
   <form class="altform" method="post" action="${escapeHtml(options.actionPath)}">
@@ -438,6 +441,8 @@ export interface SelfServicePageOptions {
   flow: 'signup' | 'reset' | 'otp';
   /** Pre-rendered federation buttons, shown on the email-OTP entry page only. */
   federationHtml?: string;
+  /** Offer "No account? Create one" on the email-OTP entry page. */
+  selfServiceSignUp?: boolean | undefined;
 }
 
 /** Opening `<form>` + the hidden fields every self-service step carries. */
@@ -483,7 +488,7 @@ export function renderSelfServiceEmail(o: SelfServicePageOptions & { email: stri
   </form>
   ${
     otp
-      ? (o.federationHtml ?? '')
+      ? `${o.federationHtml ?? ''}${signUpLink({ ...o, selfServiceSignUp: o.selfServiceSignUp === true }, o.email)}`
       : `${ssFormOpen(o, 'signin')}
     <input type="hidden" name="${SS_FIELDS.email}" value="${escapeHtml(o.email)}" />
     <p class="altform">${reset ? 'Remembered it?' : 'Already have an account?'}

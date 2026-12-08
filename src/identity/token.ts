@@ -88,10 +88,16 @@ async function handleAuthorizationCode(
   }
 
   const user = ctx.store.users.getById(redeem.userId);
-  if (!user) {
+  if (!user || !user.accountEnabled) {
+    // Account problem, not a code problem: Entra AADSTS50057 (disabled) / AADSTS50034 (missing),
+    // same texts as the refresh grant.
+    const missing = !user;
     sendOAuthError(reply, {
       error: 'invalid_grant',
-      description: 'The user associated with this code no longer exists.',
+      description: missing
+        ? 'AADSTS50034: The user account does not exist in this directory.'
+        : 'AADSTS50057: The user account is disabled.',
+      errorCodes: [missing ? 50034 : 50057],
       correlationId: cid,
     });
     return;

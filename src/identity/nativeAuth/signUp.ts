@@ -26,7 +26,9 @@ import {
   emailTaken,
   isValidEmail,
   parseExtensionName,
+  signUpCollectsPassword,
   signUpFlowFor,
+  usesEmailOtp,
   validateAttributes,
 } from '../userFlows.js';
 import {
@@ -190,11 +192,12 @@ export async function handleSignUpStart(
   const username = field(body, 'username');
   if (!username) return fail(request, reply, missingParam('username'));
 
-  // Sign-up is a code-verified flow; with `REQUIRE_PASSWORD` the client must also be able to take a password.
+  // Sign-up is a code-verified flow; with `REQUIRE_PASSWORD` the client must also be able to take a
+  // password, unless the app's flow signs in by e-mail one-time passcode (no password is collected).
   if (
     !ctx.config.selfServiceSignUp ||
     !offered.has('oob') ||
-    (ctx.config.requirePassword && !offered.has('password'))
+    (signUpCollectsPassword(ctx.config, client.app.appId) && !offered.has('password'))
   ) {
     return sendRedirect(reply);
   }
@@ -223,7 +226,8 @@ export async function handleSignUpStart(
   }
 
   let passwordHash: string | undefined;
-  const password = field(body, 'password');
+  // An emailOtp app never uses a password, so one sent at start is ignored rather than stored.
+  const password = usesEmailOtp(ctx.config, clientId) ? undefined : field(body, 'password');
   if (password) {
     const problem = checkPasswordPolicy(password);
     if (problem) return fail(request, reply, passwordPolicyError(problem));
@@ -304,6 +308,8 @@ export async function handleSignUpContinue(
       const oob = field(body, 'oob');
       if (!oob) return fail(request, reply, missingParam('oob'));
       if (!codeIsCurrent(ctx, state, oob)) return fail(request, reply, invalidOob());
+      // The code is single-use: the steps after it carry fresh tokens that hold no code.
+      ctx.latestCodes.consume(state.flowId);
       return advance(ctx, request, reply, flow, state);
     }
     case 'password': {
@@ -355,7 +361,7 @@ async function advance(
 ): Promise<void> {
   if (emailTaken(ctx.store, state.email)) return fail(request, reply, userAlreadyExists());
 
-  if (ctx.config.requirePassword && !state.passwordHash) {
+  if (signUpCollectsPassword(ctx.config, state.clientId) && !state.passwordHash) {
     return fail(
       request,
       reply,

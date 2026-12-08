@@ -7,6 +7,7 @@ import type { Config } from '../../src/config/schema.js';
 import { SEED } from '../../src/store/seed.js';
 import { buildTestApp, type TestApp } from '../helpers/buildTestApp.js';
 import { TEST_TENANT_ID } from '../helpers/constants.js';
+import { MFA_APP, MFA_PASSWORD, MFA_USER, mfaDirectory } from '../helpers/mfaDirectory.js';
 
 /**
  * Integration tests for the OnTokenIssuanceStart callout: a real `node:http` receiver on 127.0.0.1
@@ -407,5 +408,129 @@ describe('native authentication', () => {
     expect(receiver.requests).toHaveLength(1);
     expect(decodeJwt(body.access_token).DateOfBirth).toBe('01/01/2000');
     expect(decodeJwt(body.id_token!).DateOfBirth).toBe('01/01/2000');
+  });
+});
+
+describe('native authentication: the other grants call the receiver too', () => {
+  const TYPES = 'password oob redirect';
+
+  /** Assert one callout request and the added claims on both tokens of a token response. */
+  function expectClaimsAdded(res: Awaited<ReturnType<typeof post>>): void {
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json() as TokenBody;
+    expect(receiver.requests).toHaveLength(1);
+    expect(decodeJwt(body.access_token).DateOfBirth).toBe('01/01/2000');
+    expect(decodeJwt(body.id_token!).DateOfBirth).toBe('01/01/2000');
+  }
+
+  it('oob grant: calls it and adds the claims', async () => {
+    ctx = await buildTestApp({ nativeAuth: true, ...callout() });
+    // A user with no password gets the e-mail code at sign-in.
+    const upn = 'otp.user@entralocal.dev';
+    ctx.app.store.users.create({
+      tenantId: T,
+      userPrincipalName: upn,
+      mail: upn,
+      displayName: 'Otp User',
+      accountEnabled: true,
+    });
+    const init = await post(INITIATE_PATH, {
+      client_id: SPA,
+      username: upn,
+      challenge_type: TYPES,
+    });
+    const chal = await post(CHALLENGE_PATH, {
+      client_id: SPA,
+      continuation_token: (init.json() as { continuation_token: string }).continuation_token,
+      challenge_type: TYPES,
+    });
+    expect(chal.json()).toMatchObject({ challenge_type: 'oob' });
+    const res = await post(TOKEN_PATH, {
+      client_id: SPA,
+      continuation_token: (chal.json() as { continuation_token: string }).continuation_token,
+      grant_type: 'oob',
+      oob: ctx.app.codeDelivery.outbox({ to: upn })[0]!.code,
+      scope: SCOPE,
+    });
+    expectClaimsAdded(res);
+  });
+
+  it('mfa_oob grant: calls it and adds the claims', async () => {
+    ctx = await buildTestApp({
+      nativeAuth: true,
+      seedFile: 'test-directory.json',
+      directory: mfaDirectory(),
+      // The example directory's daemon app stands in for the receiver's resource.
+      ...callout({ resource: 'cccccccc-1111-0000-0000-000000000004' }),
+    });
+    const init = await post(INITIATE_PATH, {
+      client_id: MFA_APP,
+      username: MFA_USER,
+      challenge_type: TYPES,
+      capabilities: 'mfa_required',
+    });
+    const chal = await post(CHALLENGE_PATH, {
+      client_id: MFA_APP,
+      continuation_token: (init.json() as { continuation_token: string }).continuation_token,
+    });
+    const mfa = await post(TOKEN_PATH, {
+      client_id: MFA_APP,
+      continuation_token: (chal.json() as { continuation_token: string }).continuation_token,
+      grant_type: 'password',
+      password: MFA_PASSWORD,
+      scope: 'openid profile',
+    });
+    // MFA is outstanding: the password grant answers mfa_required and calls nothing yet.
+    expect(mfa.json()).toMatchObject({ suberror: 'mfa_required' });
+    expect(receiver.requests).toHaveLength(0);
+    const mfaChal = await post(CHALLENGE_PATH, {
+      client_id: MFA_APP,
+      continuation_token: (mfa.json() as { continuation_token: string }).continuation_token,
+    });
+    const res = await post(TOKEN_PATH, {
+      client_id: MFA_APP,
+      continuation_token: (mfaChal.json() as { continuation_token: string }).continuation_token,
+      grant_type: 'mfa_oob',
+      oob: ctx.app.codeDelivery.outbox({ to: MFA_USER })[0]!.code,
+      scope: 'openid profile',
+    });
+    expectClaimsAdded(res);
+  });
+
+  it('continuation_token grant (after sign-up): calls it and adds the claims', async () => {
+    ctx = await buildTestApp({ nativeAuth: true, selfServiceSignUp: true, ...callout() });
+    const email = 'new.user@entralocal.dev';
+    const SU = `/${T}/signup/v1.0`;
+    const next = async (path: string, fields: Record<string, string>): Promise<string> => {
+      const res = await post(`${SU}/${path}`, { client_id: SPA, ...fields });
+      const token = (res.json() as { continuation_token?: string }).continuation_token;
+      if (!token) throw new Error(`sign-up ${path} gave no token: ${res.body}`);
+      return token;
+    };
+    const started = await next('start', { username: email, challenge_type: TYPES });
+    const challenged = await next('challenge', {
+      continuation_token: started,
+      challenge_type: TYPES,
+    });
+    const attributes = JSON.stringify({ givenName: 'New', surname: 'User' });
+    const oob = await post(`${SU}/continue`, {
+      client_id: SPA,
+      continuation_token: challenged,
+      grant_type: 'oob',
+      oob: ctx.app.codeDelivery.outbox({ to: email })[0]!.code,
+    });
+    // The default flow still needs the name: the error carries the token to continue with.
+    const done = await next('continue', {
+      continuation_token: (oob.json() as { continuation_token: string }).continuation_token,
+      grant_type: 'attributes',
+      attributes,
+    });
+    const res = await post(TOKEN_PATH, {
+      client_id: SPA,
+      continuation_token: done,
+      grant_type: 'continuation_token',
+      scope: SCOPE,
+    });
+    expectClaimsAdded(res);
   });
 });

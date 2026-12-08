@@ -207,6 +207,8 @@ interface CredentialCheck {
   field: string;
   /** The error to send when the credential is wrong, else `null`. */
   check: (user: User, state: ContinuationState, credential: string) => NativeErrorPreset | null;
+  /** The credential is a one-time code: consume it once the grant is going to succeed. */
+  singleUse?: boolean;
 }
 
 /**
@@ -253,6 +255,8 @@ function nativeGrant(
     if (!user.accountEnabled) return fail(request, reply, userDisabled());
     const outstanding = after?.require?.(user, state) ?? null;
     if (outstanding) return fail(request, reply, outstanding);
+    // Consumed before the first await, so a concurrent replay of the same code is refused.
+    if (credential?.singleUse) ctx.latestCodes.consume(state.flowId);
 
     const tokenResponse = await ctx.tokenService.buildTokenResponse({
       app,
@@ -309,6 +313,7 @@ export function mfaOobGrant(ctx: NativeAuthContext): GrantHandler {
     {
       field: 'oob',
       check: (_user, state, oob) => (codeIsCurrent(ctx, state, oob) ? null : invalidOob()),
+      singleUse: true,
     },
     { amr: AMR_PASSWORD_MFA },
   );
@@ -318,6 +323,7 @@ export function oobGrant(ctx: NativeAuthContext): GrantHandler {
   return signInStepGrant(ctx, 'oob', {
     field: 'oob',
     check: (_user, state, oob) => (codeIsCurrent(ctx, state, oob) ? null : invalidOob()),
+    singleUse: true,
   });
 }
 

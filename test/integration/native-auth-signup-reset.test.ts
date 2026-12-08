@@ -472,6 +472,28 @@ describe('sign-up: SU-A happy path (the order a native web client follows)', () 
   });
 });
 
+describe('sign-up and reset: a code that was accepted is not accepted again', () => {
+  it('a replayed sign-up code is invalid_oob_value', async () => {
+    await startApp();
+    const { token, code } = await startToOob(NEW_EMAIL);
+    expectError(await suOob(token, code), 'credential_required', [55103], {
+      extraKeys: NEXT_TOKEN,
+    });
+    expectError(await suOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+  });
+
+  it('a replayed reset code is invalid_oob_value', async () => {
+    await startApp();
+    const { token, code } = await resetToOob(ADA, ADA);
+    expect((await rpOob(token, code)).statusCode).toBe(200);
+    expectError(await rpOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
+  });
+});
+
 describe('sign-up: resend, retries and the other step order', () => {
   it('SU-B: a resend sends a new code, and only the newest token and code work together', async () => {
     await startApp();
@@ -720,7 +742,7 @@ describe('sign-up: existing users, invalid addresses, replay', () => {
     expect(sent!.code).toMatch(/^\d{8}$/);
   });
 
-  it('answers user_already_exists on a replayed final step and creates no second user', async () => {
+  it('refuses a replayed final step (the code is spent) and creates no second user', async () => {
     await startApp();
     const { token, code } = await startToOob(NEW_EMAIL, {
       password: PASSWORD,
@@ -728,7 +750,9 @@ describe('sign-up: existing users, invalid addresses, replay', () => {
     });
     expect((await suOob(token, code)).statusCode).toBe(200);
     const before = ctx.app.store.users.count();
-    expectError(await suOob(token, code), 'user_already_exists', [1003037]);
+    expectError(await suOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
     expect(ctx.app.store.users.count()).toBe(before);
   });
 
@@ -807,6 +831,42 @@ describe('sign-up: flows and password mode', () => {
     await suAttributes(body.continuation_token as string, FULL_ATTRIBUTES);
     const user = ctx.app.store.users.findByEmail(NEW_EMAIL)!;
     expect(ctx.app.store.users.verifyPassword(user.id, PASSWORD)).toBe(true);
+  });
+});
+
+describe('sign-up: an app on an emailOtp flow never collects a password', () => {
+  async function startOtpApp(): Promise<void> {
+    const doc = directoryDoc() as { userFlows: { signInMethod?: string }[] };
+    doc.userFlows[0]!.signInMethod = 'emailOtp';
+    await startApp({ directory: parseDirectory(doc, 'test-directory.json') });
+  }
+
+  it('does not ask for a password with REQUIRE_PASSWORD on, and the account has none', async () => {
+    await startOtpApp();
+    const { token, code } = await startToOob(NEW_EMAIL);
+    const body = expectError(await suOob(token, code), 'attributes_required', [55106], {
+      extraKeys: NEXT_TOKEN_AND_ATTRIBUTES,
+    });
+    const done = await suAttributes(body.continuation_token as string, FULL_ATTRIBUTES);
+    expect(done.statusCode).toBe(200);
+    expect(ctx.app.store.users.findByEmail(NEW_EMAIL)!.hasPassword).toBe(false);
+    await expectTokens(await tokenContinuation(tokenOf(done)), NEW_EMAIL);
+  });
+
+  it('accepts a client that offers only oob, and ignores a password sent at start', async () => {
+    await startOtpApp();
+    const started = await suStart(NEW_EMAIL, { password: PASSWORD }, SPA, 'oob redirect');
+    expect(started.statusCode).toBe(200);
+    const challenged = await suChallenge(tokenOf(started), SPA, 'oob redirect');
+    expect(jsonOf(challenged).challenge_type).toBe('oob');
+    const body = expectError(
+      await suOob(tokenOf(challenged), await lastCode(NEW_EMAIL)),
+      'attributes_required',
+      [55106],
+      { extraKeys: NEXT_TOKEN_AND_ATTRIBUTES },
+    );
+    await suAttributes(body.continuation_token as string, FULL_ATTRIBUTES);
+    expect(ctx.app.store.users.findByEmail(NEW_EMAIL)!.hasPassword).toBe(false);
   });
 });
 
@@ -1241,10 +1301,12 @@ describe('password reset: resend and retries', () => {
     await expectTokens(await tokenContinuation(completed), ADA);
     await expectTokens(await tokenContinuation(completed), ADA);
 
-    // The code step replays too (stateless).
+    // The code step does not replay: the code is spent once it was accepted.
     const { token, code } = await resetToOob(ADA, ADA);
     expect((await rpOob(token, code)).statusCode).toBe(200);
-    expect((await rpOob(token, code)).statusCode).toBe(200);
+    expectError(await rpOob(token, code), 'invalid_grant', [50181], {
+      suberror: 'invalid_oob_value',
+    });
   });
 });
 

@@ -392,6 +392,8 @@ interface AuthorizeContext {
   mfaSigner: SignedStateSigner<MfaState>;
   /** The one code each live hosted MFA challenge accepts. */
   mfaCodes: MfaCodeLedger;
+  /** The one code each live e-mail OTP sign-in attempt accepts. */
+  otpCodes: MfaCodeLedger;
   issuer: string;
 }
 
@@ -557,6 +559,7 @@ function selfServiceBase(
     tenantId: ctx.config.tenantId,
     issuer: ctx.issuer,
     clientId: v.app.appId,
+    selfServiceSignUp: ctx.config.selfServiceSignUp,
     locale: primaryLanguageTag(request.headers['accept-language']),
     clientIp: request.ip,
     correlationId: correlationId(request),
@@ -752,6 +755,7 @@ async function handleSignInSubmit(
       {
         store: ctx.store,
         signer: ctx.otpSigner,
+        codes: ctx.otpCodes,
         now: Date.now,
         deliver: request.server.codeDelivery.deliverCode,
       },
@@ -997,6 +1001,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     otpSigner: createSignedStateSigner<EmailOtpState>(),
     mfaSigner: createSignedStateSigner<MfaState>(),
     mfaCodes: createMfaCodeLedger(),
+    otpCodes: createMfaCodeLedger(),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };
