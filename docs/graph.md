@@ -12,7 +12,7 @@ writes and JSON batching are opt-in with `GRAPH_WRITES`.
 | Method and path | Notes |
 |---|---|
 | `GET /v1.0/me`, `/me/memberOf` | delegated token only |
-| `GET /v1.0/users`, `/users/{id or UPN}`, `/users/{id}/memberOf` | `$select` of `identities` and `extension_*` |
+| `GET /v1.0/users`, `/users/{id or UPN}`, `/users/{id}/memberOf` | `$select` of `identities` and `extension_*`; `$filter` and `$top` on the list |
 | `GET /v1.0/groups`, `/groups/{id}`, `/groups/{id}/members` | |
 | `POST /v1.0/users` | `GRAPH_WRITES` |
 | `PATCH /v1.0/users/{id or UPN}` | `GRAPH_WRITES` |
@@ -80,6 +80,28 @@ The emulator's certificate must be trusted (`entra-local trust`) or the transpor
 of the base path from every step URL (it assumes `/v1.0`). With a base such as `/graph/v1.0` each step
 becomes `h/v1.0/users/...`, which no route matches: a delete would answer 404 and look like "already
 deleted". The batch endpoint rejects a step URL that contains `/v1.0/` with a `400` that names this problem.
+
+## Filtering users
+
+`GET /users?$filter=…` supports a small, strict subset. Filtering happens before paging, and the
+`@odata.nextLink` carries the filter, so `$top` pages stay stable.
+
+| Form | Example |
+|---|---|
+| Sign-in identity | `identities/any(c:c/issuerAssignedId eq 'a@b.com' and c/issuer eq 'contoso.onmicrosoft.com')` |
+| Property equality | `mail eq 'a@b.com'`, also `id`, `userPrincipalName`, `displayName`, `givenName`, `surname` |
+| Enabled flag | `accountEnabled eq true` |
+| Custom attribute | `extension_<appId>_<Name> eq 'x'` (string, number or `true`/`false`) |
+| Prefix | `startswith(displayName,'Ann')`, also `mail`, `userPrincipalName`, `givenName`, `surname` |
+| Combinations | `and`, `or`, parentheses |
+
+- In an `identities/any(...)` the lambda variable can have any name; `issuer` is optional, and
+  `c/signInType eq '…'` is also accepted. Terms may come in either order.
+- Strings are single-quoted; `''` is a quote inside a string. String comparisons ignore case.
+- Anything else answers `400`: `Request_UnsupportedQuery` ("Unsupported Query.") for a property, function
+  or operator outside this list, `BadRequest` ("Invalid filter clause: …") for malformed text. Earlier
+  versions ignored `$filter` and returned every user.
+- Not supported: `$count`, `ConsistencyLevel`, `not`, `ne`, `endswith`, `contains`, `$search`, `$orderby`.
 
 ## Creating users
 
