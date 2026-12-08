@@ -61,12 +61,12 @@ const DEFAULT_TOP = 100;
 const MAX_TOP = 999;
 
 /** Build a `@odata.context` URL on the Graph base for the given `$metadata#<suffix>`. */
-function odataContext(config: Config, suffix: string): string {
+export function odataContext(config: Config, suffix: string): string {
   return graphMetadataContextUrl(config, suffix);
 }
 
 /** The lower-cased property names a request's `$select` names. */
-function selectedProperties(request: FastifyRequest): Set<string> {
+export function selectedProperties(request: FastifyRequest): Set<string> {
   const raw = firstValue(
     (request.query as Record<string, string | string[] | undefined>)['$select'],
   );
@@ -105,7 +105,7 @@ function toGraphGroup(group: Group, context?: string): GraphGroup {
 }
 
 /** Read a single query value (first element when Fastify parsed a repeated key as an array). */
-function firstValue(raw: string | string[] | undefined): string | undefined {
+export function firstValue(raw: string | string[] | undefined): string | undefined {
   return Array.isArray(raw) ? raw[0] : raw;
 }
 
@@ -142,7 +142,7 @@ function buildNextLink(request: FastifyRequest, config: Config, nextSkip: number
 }
 
 /** Emit an OData collection envelope with `value[]` and a `@odata.nextLink` only when more remain. */
-function sendCollection<T>(
+export function sendCollection<T>(
   request: FastifyRequest,
   reply: FastifyReply,
   config: Config,

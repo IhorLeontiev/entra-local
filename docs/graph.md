@@ -1,7 +1,7 @@
 # Microsoft Graph
 
-Entra Local serves a small Microsoft Graph surface. Reads (`/me`, `/users`, `/groups`) are always on. User
-writes and JSON batching are opt-in with `GRAPH_WRITES`.
+Entra Local serves a small Microsoft Graph surface. Reads (`/me`, `/users`, `/groups` and the directory objects
+below) are always on. User writes and JSON batching are opt-in with `GRAPH_WRITES`.
 
 > **Warning: development only.** With `GRAPH_WRITES=true` anyone who can reach the port and holds an
 > app-only token (a client secret is enough) can create, change and delete users. Keep the port on
@@ -14,12 +14,66 @@ writes and JSON batching are opt-in with `GRAPH_WRITES`.
 | `GET /v1.0/me`, `/me/memberOf` | delegated token only |
 | `GET /v1.0/users`, `/users/{id or UPN}`, `/users/{id}/memberOf` | `$select` of `identities` and `extension_*`; `$filter` and `$top` on the list |
 | `GET /v1.0/groups`, `/groups/{id}`, `/groups/{id}/members` | |
+| `GET /v1.0/applications`, `/applications/{object id}`, `/applications(appId='{appId}')` | see [Directory objects](#directory-objects) |
+| `GET /v1.0/servicePrincipals`, `/servicePrincipals/{object id}`, `/servicePrincipals(appId='{appId}')` | |
+| `GET /v1.0/applications/{object id}/extensionProperties`, `POST /v1.0/directoryObjects/getAvailableExtensionProperties` | the directory's custom attributes |
+| `GET /v1.0/identity/authenticationEventsFlows`, `/{id}`, `/{id}/conditions/applications/includeApplications` | the directory file's user flows |
+| `GET /v1.0/identity/identityProviders` | |
+| `GET /v1.0/identity/customAuthenticationExtensions` | the configured callouts |
+| `GET /v1.0/organization`, `/organization/{tenant id}` | |
 | `POST /v1.0/users` | `GRAPH_WRITES` |
 | `PATCH /v1.0/users/{id or UPN}` | `GRAPH_WRITES` |
 | `DELETE /v1.0/users/{id or UPN}` | `GRAPH_WRITES`; hard delete, recorded in the deleted items |
 | `DELETE /v1.0/directory/deletedItems/{id}` | `GRAPH_WRITES`; permanent delete |
 | `POST /v1.0/users/{id}/revokeSignInSessions` | `GRAPH_WRITES` |
 | `POST /v1.0/$batch` | `GRAPH_WRITES`; up to 20 requests |
+
+## Directory objects
+
+Read-only views of the directory that External ID apps and provisioning or IaC scripts call. They need
+no flag, authenticate like `/users` and, unlike it, check the permission the Graph reference lists
+(see [Tokens and authorization](#tokens-and-authorization)). `$select` keeps the named properties plus
+`id`; `$top` and `@odata.nextLink` page the lists.
+
+| Endpoint | Permission (any one; app-only tokens always pass) | Backed by |
+|---|---|---|
+| `/applications`, `/servicePrincipals` (and `/{id}`, `(appId='…')`) | `Application.Read.All`, `Application.ReadWrite.All`, `Directory.Read.All` | app registrations |
+| `/applications/{id}/extensionProperties`, `getAvailableExtensionProperties` | as `/applications` | `extensionAppId` + `customAttributes` |
+| `/identity/authenticationEventsFlows` | `EventListener.Read.All` | `userFlows` |
+| `/identity/identityProviders` | `IdentityProvider.Read.All` | built-in provider, federated providers |
+| `/identity/customAuthenticationExtensions` | `CustomAuthenticationExtension.Read.All` | `OTP_SEND_CALLOUT_*`, `TOKEN_ISSUANCE_CALLOUT_*` |
+| `/organization` | `Organization.Read.All`, `Directory.Read.All`; `User.Read` reads only `id`, `displayName`, `verifiedDomains` | tenant, directory file |
+
+- **Applications and service principals.** The emulator keys apps by `appId`, so the object `id` is a
+  stable GUID derived from the tenant and `appId` (different for the application and the service
+  principal). `/applications/{id}` takes the object id (an `appId` is a 404); the `(appId='…')` form takes
+  the `appId`, with the quotes raw or percent-encoded. Mapped: `displayName`, `identifierUris`,
+  `signInAudience` (always `AzureADMyOrg`), `web` / `spa` / `publicClient` redirect URIs (from the
+  `web` / `spa` / `native` type), `api.oauth2PermissionScopes`, `api.requestedAccessTokenVersion` (the
+  effective version, 2 in an External ID directory), `appRoles`, `optionalClaims`, `groupMembershipClaims`
+  and `passwordCredentials` (never `secretText`). `$filter` accepts `id`, `appId` and `displayName`
+  with `eq` or `startswith`, joined by `and`; anything else is `400 Request_UnsupportedQuery`.
+- **The extensions app.** When the directory file declares `extensionAppId` and no app uses that id, the
+  list contains a synthetic `b2c-extensions-app. Do not modify. Used by AADB2C for storing user data.`
+  (Learn), which scripts look up by display name. Its `extensionProperties` are the custom attributes:
+  `name` `extension_<appId without dashes>_<Name>`, `dataType` `String` / `Boolean` / `Integer` (an `int64`
+  attribute is reported as `Integer`, provisional), `targetObjects` `["User"]`. Any other application
+  has none.
+- **User flows.** Each flow is a `microsoft.graph.externalUsersSelfServiceSignUpEventsFlow` with
+  `conditions.applications.includeApplications` (`{ appId }`), `onAuthenticationMethodLoadStart.identityProviders`
+  and `onAttributeCollection` (`attributes`, plus the `attributeCollectionPage` inputs; `email` first,
+  every attribute required).
+- **Identity providers.** The built-in local provider is `EmailPassword-OAUTH` with `REQUIRE_PASSWORD`,
+  else `EmailOtpSignup-OAUTH`. Federated providers (`google`, `facebook`, `apple`, `oidc`) from an
+  `identityProviders` array of the directory file are listed too once the file supports it, with
+  `clientSecret` masked as `******` (provisional shapes).
+- **Custom authentication extensions.** One `onOtpSendCustomExtension` and one
+  `onTokenIssuanceStartCustomExtension` per configured callout, with `endpointConfiguration.targetUrl`
+  and `authenticationConfiguration.resourceId` (the callout's `resource`). The ids equal the
+  `customAuthenticationExtensionId` the callout sends. The target URL is returned as configured.
+- **Organization.** `tenantType` is `CIAM` in an External ID directory (see
+  `isExternalIdDirectory`), else `AAD`; `verifiedDomains` lists `<tenantId>.onmicrosoft.com` (initial)
+  and the directory file's `tenant.domain` (default) when it differs.
 
 ## Enable it
 
@@ -57,6 +111,10 @@ client credentials).
 - **This is not a security boundary.** The scope rule only stops the default tokens users get when they
   sign in. Apps are auto-consented, so any public client can ask for `User.ReadWrite.All` and receive a
   token that may write. Treat `GRAPH_WRITES` as development-only for that reason.
+- The directory-object reads (above) check the per-endpoint permission: an app-only token passes, a
+  delegated token needs one of the listed scopes in `scp`, otherwise `403 Authorization_RequestDenied`.
+  The `/me`, `/users` and `/groups` reads check no permission. Provisional: Graph accepts more roles
+  and permission combinations than the emulator does.
 - Other failures: `401 InvalidAuthenticationToken` (missing, invalid or wrong audience).
 
 ## .NET Graph SDK
