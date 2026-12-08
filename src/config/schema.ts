@@ -97,6 +97,15 @@ export const RawConfigSchema = z
     otpSendCalloutResource: z.string().min(1).optional(),
     otpSendCalloutTimeoutMs: zInt(200, 2000),
     otpSendCalloutMaxRetries: zInt(0, 1),
+    tokenIssuanceCalloutUrl: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), 'must be an http: or https: URL')
+      .optional(),
+    tokenIssuanceCalloutResource: z.string().min(1).optional(),
+    tokenIssuanceCalloutTimeoutMs: zInt(200, 2000),
+    tokenIssuanceCalloutMaxRetries: zInt(0, 1),
+    tokenIssuanceCalloutAppIds: z.preprocess(splitList, z.array(z.string().min(1))),
     tokenLifetimeAuthCode: zInt(1),
     tokenLifetimeId: zInt(1),
     tokenLifetimeAccess: zInt(1),
@@ -115,6 +124,14 @@ export const RawConfigSchema = z
         code: z.ZodIssueCode.custom,
         path: ['otpSendCalloutResource'],
         message: 'required when OTP_SEND_CALLOUT_URL is set (app id or app id URI of the receiver)',
+      });
+    }
+    if (v.tokenIssuanceCalloutUrl !== undefined && v.tokenIssuanceCalloutResource === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['tokenIssuanceCalloutResource'],
+        message:
+          'required when TOKEN_ISSUANCE_CALLOUT_URL is set (app id or app id URI of the receiver)',
       });
     }
     const hasCert = v.tlsCertPath !== undefined;
@@ -192,6 +209,19 @@ export interface Config {
     readonly timeoutMs: number;
     readonly maxRetries: number;
   };
+  /**
+   * OnTokenIssuanceStart custom claims provider callout; present iff `TOKEN_ISSUANCE_CALLOUT_URL`
+   * is set.
+   */
+  readonly tokenIssuanceCallout?: {
+    readonly url: string;
+    /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
+    readonly resource: string;
+    readonly timeoutMs: number;
+    readonly maxRetries: number;
+    /** Client app ids the callout applies to (case-insensitive); empty means every app. */
+    readonly appIds: readonly string[];
+  };
   readonly tokenLifetimes: {
     readonly authCode: number;
     readonly idToken: number;
@@ -261,6 +291,17 @@ export function assembleConfig(raw: RawConfig, directory?: ResolvedDirectory): C
             resource: raw.otpSendCalloutResource,
             timeoutMs: raw.otpSendCalloutTimeoutMs,
             maxRetries: raw.otpSendCalloutMaxRetries,
+          }),
+        }
+      : {}),
+    ...(raw.tokenIssuanceCalloutUrl !== undefined && raw.tokenIssuanceCalloutResource !== undefined
+      ? {
+          tokenIssuanceCallout: Object.freeze({
+            url: raw.tokenIssuanceCalloutUrl,
+            resource: raw.tokenIssuanceCalloutResource,
+            timeoutMs: raw.tokenIssuanceCalloutTimeoutMs,
+            maxRetries: raw.tokenIssuanceCalloutMaxRetries,
+            appIds: Object.freeze([...raw.tokenIssuanceCalloutAppIds]),
           }),
         }
       : {}),

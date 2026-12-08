@@ -58,6 +58,11 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
     otpSendCalloutResource: env.OTP_SEND_CALLOUT_RESOURCE,
     otpSendCalloutTimeoutMs: env.OTP_SEND_CALLOUT_TIMEOUT_MS,
     otpSendCalloutMaxRetries: env.OTP_SEND_CALLOUT_MAX_RETRIES,
+    tokenIssuanceCalloutUrl: env.TOKEN_ISSUANCE_CALLOUT_URL,
+    tokenIssuanceCalloutResource: env.TOKEN_ISSUANCE_CALLOUT_RESOURCE,
+    tokenIssuanceCalloutTimeoutMs: env.TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS,
+    tokenIssuanceCalloutMaxRetries: env.TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES,
+    tokenIssuanceCalloutAppIds: env.TOKEN_ISSUANCE_CALLOUT_APP_IDS,
     tokenLifetimeAuthCode: env.TOKEN_LIFETIME_AUTH_CODE_SECONDS,
     tokenLifetimeId: env.TOKEN_LIFETIME_ID_SECONDS,
     tokenLifetimeAccess: env.TOKEN_LIFETIME_ACCESS_SECONDS,
@@ -112,6 +117,16 @@ const ConfigFileSchema = z
       })
       .partial()
       .optional(),
+    tokenIssuanceCallout: z
+      .object({
+        url: z.unknown(),
+        resource: z.unknown(),
+        timeoutMs: z.unknown(),
+        maxRetries: z.unknown(),
+        appIds: z.unknown(),
+      })
+      .partial()
+      .optional(),
     tokenLifetimes: z
       .object({
         authCode: z.unknown(),
@@ -147,6 +162,7 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
   const tls = file.tls ?? {};
   const lifetimes = file.tokenLifetimes ?? {};
   const otp = file.otpSendCallout ?? {};
+  const tic = file.tokenIssuanceCallout ?? {};
   return defined({
     host: file.host,
     port: file.port,
@@ -176,6 +192,11 @@ function readConfigFile(env: NodeJS.ProcessEnv): FlatRaw {
     otpSendCalloutResource: otp.resource,
     otpSendCalloutTimeoutMs: otp.timeoutMs,
     otpSendCalloutMaxRetries: otp.maxRetries,
+    tokenIssuanceCalloutUrl: tic.url,
+    tokenIssuanceCalloutResource: tic.resource,
+    tokenIssuanceCalloutTimeoutMs: tic.timeoutMs,
+    tokenIssuanceCalloutMaxRetries: tic.maxRetries,
+    tokenIssuanceCalloutAppIds: tic.appIds,
     tokenLifetimeAuthCode: lifetimes.authCode,
     tokenLifetimeId: lifetimes.idToken,
     tokenLifetimeAccess: lifetimes.accessToken,
@@ -218,6 +239,11 @@ const FLAT_TO_ENV: Record<string, string> = {
   otpSendCalloutResource: 'OTP_SEND_CALLOUT_RESOURCE',
   otpSendCalloutTimeoutMs: 'OTP_SEND_CALLOUT_TIMEOUT_MS',
   otpSendCalloutMaxRetries: 'OTP_SEND_CALLOUT_MAX_RETRIES',
+  tokenIssuanceCalloutUrl: 'TOKEN_ISSUANCE_CALLOUT_URL',
+  tokenIssuanceCalloutResource: 'TOKEN_ISSUANCE_CALLOUT_RESOURCE',
+  tokenIssuanceCalloutTimeoutMs: 'TOKEN_ISSUANCE_CALLOUT_TIMEOUT_MS',
+  tokenIssuanceCalloutMaxRetries: 'TOKEN_ISSUANCE_CALLOUT_MAX_RETRIES',
+  tokenIssuanceCalloutAppIds: 'TOKEN_ISSUANCE_CALLOUT_APP_IDS',
   tokenLifetimeAuthCode: 'TOKEN_LIFETIME_AUTH_CODE_SECONDS',
   tokenLifetimeId: 'TOKEN_LIFETIME_ID_SECONDS',
   tokenLifetimeAccess: 'TOKEN_LIFETIME_ACCESS_SECONDS',
@@ -258,6 +284,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     merged.otpSendCalloutResource.trim() === ''
   ) {
     delete merged.otpSendCalloutResource;
+  }
+  // The same for the token issuance callout (an empty value counts as unset).
+  if (
+    typeof merged.tokenIssuanceCalloutUrl === 'string' &&
+    merged.tokenIssuanceCalloutUrl.trim() === ''
+  ) {
+    delete merged.tokenIssuanceCalloutUrl;
+  }
+  if (
+    typeof merged.tokenIssuanceCalloutResource === 'string' &&
+    merged.tokenIssuanceCalloutResource.trim() === ''
+  ) {
+    delete merged.tokenIssuanceCalloutResource;
   }
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
