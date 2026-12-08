@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Database } from '../db.js';
+import { transaction, type Database } from '../db.js';
 import { hashPassword, verifyPassword } from '../hashing.js';
 import type { NewUser, User, UserUpdate } from '../types.js';
 import type { Clock, Row } from '../util.js';
@@ -51,6 +51,14 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
   );
   const selectHash = db.prepare('SELECT password_hash FROM users WHERE id = ?');
   const deleteStmt = db.prepare('DELETE FROM users WHERE id = ?');
+  // Grants issued to a user. authorization_codes/refresh_tokens reference users(id) without
+  // ON DELETE CASCADE (so the user row cannot be deleted while they exist); device_codes.user_id
+  // has no FK but would otherwise leave an approved code bound to a missing user.
+  const deleteGrantStmts = [
+    'DELETE FROM authorization_codes WHERE user_id = ?',
+    'DELETE FROM refresh_tokens WHERE user_id = ?',
+    'DELETE FROM device_codes WHERE user_id = ?',
+  ].map((sql) => db.prepare(sql));
 
   const repo: UsersRepository = {
     getById(id) {
@@ -140,7 +148,10 @@ export function createUsersRepository(db: Database, clock: Clock): UsersReposito
       return repo.getById(id);
     },
     delete(id) {
-      return Number(deleteStmt.run(id).changes) > 0;
+      return transaction(db, () => {
+        for (const stmt of deleteGrantStmts) stmt.run(id);
+        return Number(deleteStmt.run(id).changes) > 0;
+      });
     },
     verifyPassword(id, plaintext) {
       const row = selectHash.get(id) as Row | undefined;
