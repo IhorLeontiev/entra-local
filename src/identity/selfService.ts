@@ -1,4 +1,5 @@
 import { createHash, randomInt } from 'node:crypto';
+import type { CustomAttributeDataType } from '../config/customAttributes.js';
 import type { ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
@@ -183,8 +184,41 @@ interface ProfileInput {
   attributes: Record<string, CustomAttributeValue>;
 }
 
-/** Read the profile form for `flow`: strings trimmed, checkbox presence as boolean, integers parsed. */
-function readFlowProfile(flow: ResolvedUserFlow, body: Body): ProfileInput {
+/** Whether a checkbox's submitted (or echoed) value means checked. */
+function isChecked(text: string): boolean {
+  return text !== '' && text.toLowerCase() !== 'false';
+}
+
+/** The input a flow attribute is collected with. */
+function fieldKind(dataType: CustomAttributeDataType): ProfileField['kind'] {
+  switch (dataType) {
+    case 'boolean':
+      return 'checkbox';
+    case 'int64':
+      return 'number';
+    default:
+      return 'text';
+  }
+}
+
+/**
+ * Read the profile form. Without a flow: the original fields (given name, surname, display name).
+ * With one: its attributes, strings trimmed, checkbox presence as boolean, integers parsed.
+ */
+function readProfile(flow: ResolvedUserFlow | undefined, body: Body): ProfileInput {
+  if (flow === undefined) {
+    const givenName = field(body, SS_FIELDS.given).trim();
+    const surname = field(body, SS_FIELDS.surname).trim();
+    const displayName = field(body, SS_FIELDS.displayName).trim();
+    return {
+      raw: {
+        [SS_FIELDS.given]: givenName,
+        [SS_FIELDS.surname]: surname,
+        [SS_FIELDS.displayName]: displayName,
+      },
+      attributes: { givenName, surname },
+    };
+  }
   const raw: Record<string, string> = {};
   const attributes: Record<string, CustomAttributeValue> = {};
   for (const attr of flow.attributes) {
@@ -192,7 +226,7 @@ function readFlowProfile(flow: ResolvedUserFlow, body: Body): ProfileInput {
     const text = field(body, inputName).trim();
     raw[inputName] = text;
     if (attr.dataType === 'boolean') {
-      attributes[attr.name] = text !== '' && text.toLowerCase() !== 'false';
+      attributes[attr.name] = isChecked(text);
     } else if (attr.dataType === 'int64') {
       const n = Number(text);
       if (/^-?\d+$/.test(text) && Number.isSafeInteger(n)) attributes[attr.name] = n;
@@ -202,6 +236,25 @@ function readFlowProfile(flow: ResolvedUserFlow, body: Body): ProfileInput {
     }
   }
   return { raw, attributes };
+}
+
+/**
+ * Why the profile cannot be accepted, or `null`. Without a flow, given name and surname are
+ * required; with one, every flow attribute is (see `validateAttributes`).
+ */
+function profileProblem(
+  flow: ResolvedUserFlow | undefined,
+  attributes: Record<string, CustomAttributeValue>,
+): string | null {
+  if (flow === undefined) {
+    return attributes.givenName && attributes.surname ? null : 'Enter your given name and surname.';
+  }
+  const labels = (names: string[]): string =>
+    names.map((n) => BUILT_IN_LABELS[n]?.label ?? n).join(', ');
+  const result = validateAttributes(flow, attributes);
+  if (result.missing.length > 0) return `Enter a value for: ${labels(result.missing)}.`;
+  if (result.invalid.length > 0) return `Enter a valid value for: ${labels(result.invalid)}.`;
+  return null;
 }
 
 /** The profile inputs for `flow` (or the legacy given name / surname / optional display name). */
@@ -245,11 +298,10 @@ function profileFields(
     return {
       inputName,
       label: builtIn?.label ?? attr.name,
-      kind:
-        attr.dataType === 'boolean' ? 'checkbox' : attr.dataType === 'int64' ? 'number' : 'text',
+      kind: fieldKind(attr.dataType),
       required: true,
       value,
-      checked: value !== '' && value.toLowerCase() !== 'false',
+      checked: isChecked(value),
       ...(builtIn ? { autocomplete: builtIn.autocomplete } : {}),
     };
   });
@@ -473,22 +525,7 @@ export async function runSelfServiceStep(
     const flow = flowForApp(config, base.clientId);
     const password = field(body, SS_FIELDS.password);
     const confirm = field(body, SS_FIELDS.confirm);
-    let raw: Record<string, string>;
-    let attributes: Record<string, CustomAttributeValue>;
-    if (flow === undefined) {
-      // No user flow: the original fields (given name and surname required, display name optional).
-      const givenName = field(body, SS_FIELDS.given).trim();
-      const surname = field(body, SS_FIELDS.surname).trim();
-      const displayName = field(body, SS_FIELDS.displayName).trim();
-      raw = {
-        [SS_FIELDS.given]: givenName,
-        [SS_FIELDS.surname]: surname,
-        [SS_FIELDS.displayName]: displayName,
-      };
-      attributes = { givenName, surname };
-    } else {
-      ({ raw, attributes } = readFlowProfile(flow, body));
-    }
+    const { raw, attributes } = readProfile(flow, body);
     const rerender = (error: string): SelfServiceOutcome =>
       html(
         200,
@@ -499,21 +536,8 @@ export async function runSelfServiceStep(
           askPassword: config.requirePassword,
         }),
       );
-    if (flow === undefined) {
-      if (!attributes.givenName || !attributes.surname) {
-        return rerender('Enter your given name and surname.');
-      }
-    } else {
-      const labels = (names: string[]): string =>
-        names.map((n) => BUILT_IN_LABELS[n]?.label ?? n).join(', ');
-      const result = validateAttributes(flow, attributes);
-      if (result.missing.length > 0) {
-        return rerender(`Enter a value for: ${labels(result.missing)}.`);
-      }
-      if (result.invalid.length > 0) {
-        return rerender(`Enter a valid value for: ${labels(result.invalid)}.`);
-      }
-    }
+    const profileError = profileProblem(flow, attributes);
+    if (profileError) return rerender(profileError);
     if (config.requirePassword) {
       const problem = validatePassword(password, confirm);
       if (problem) return rerender(problem);
