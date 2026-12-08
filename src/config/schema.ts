@@ -52,6 +52,12 @@ function splitList(v: unknown): unknown {
 }
 
 const zBool = z.preprocess(coerceBool, z.boolean());
+/** A custom authentication extension callout URL: absolute, `http:` or `https:`. */
+const zCalloutUrl = z
+  .string()
+  .url()
+  .refine((u) => /^https?:\/\//i.test(u), 'must be an http: or https: URL')
+  .optional();
 const zInt = (min: number, max?: number) => {
   let schema = z.number().int().min(min);
   if (max !== undefined) schema = schema.max(max);
@@ -89,19 +95,11 @@ export const RawConfigSchema = z
     graphWrites: zBool,
     seedOnStart: zBool.optional(),
     seedFile: z.string().min(1).optional(),
-    otpSendCalloutUrl: z
-      .string()
-      .url()
-      .refine((u) => /^https?:\/\//i.test(u), 'must be an http: or https: URL')
-      .optional(),
+    otpSendCalloutUrl: zCalloutUrl,
     otpSendCalloutResource: z.string().min(1).optional(),
     otpSendCalloutTimeoutMs: zInt(200, 2000),
     otpSendCalloutMaxRetries: zInt(0, 1),
-    tokenIssuanceCalloutUrl: z
-      .string()
-      .url()
-      .refine((u) => /^https?:\/\//i.test(u), 'must be an http: or https: URL')
-      .optional(),
+    tokenIssuanceCalloutUrl: zCalloutUrl,
     tokenIssuanceCalloutResource: z.string().min(1).optional(),
     tokenIssuanceCalloutTimeoutMs: zInt(200, 2000),
     tokenIssuanceCalloutMaxRetries: zInt(0, 1),
@@ -119,20 +117,18 @@ export const RawConfigSchema = z
     nodeEnv: z.enum(NODE_ENVS),
   })
   .superRefine((v, ctx) => {
-    if (v.otpSendCalloutUrl !== undefined && v.otpSendCalloutResource === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['otpSendCalloutResource'],
-        message: 'required when OTP_SEND_CALLOUT_URL is set (app id or app id URI of the receiver)',
-      });
-    }
-    if (v.tokenIssuanceCalloutUrl !== undefined && v.tokenIssuanceCalloutResource === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['tokenIssuanceCalloutResource'],
-        message:
-          'required when TOKEN_ISSUANCE_CALLOUT_URL is set (app id or app id URI of the receiver)',
-      });
+    const callouts = [
+      ['OTP_SEND_CALLOUT_URL', v.otpSendCalloutUrl, 'otpSendCalloutResource'],
+      ['TOKEN_ISSUANCE_CALLOUT_URL', v.tokenIssuanceCalloutUrl, 'tokenIssuanceCalloutResource'],
+    ] as const;
+    for (const [urlEnv, url, resourceKey] of callouts) {
+      if (url !== undefined && v[resourceKey] === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [resourceKey],
+          message: `required when ${urlEnv} is set (app id or app id URI of the receiver)`,
+        });
+      }
     }
     const hasCert = v.tlsCertPath !== undefined;
     const hasKey = v.tlsKeyPath !== undefined;
@@ -150,6 +146,15 @@ export type RawConfig = z.infer<typeof RawConfigSchema>;
 
 export type LogLevel = (typeof LOG_LEVELS)[number];
 export type NodeEnv = (typeof NODE_ENVS)[number];
+
+/** The settings every custom authentication extension callout has. */
+export interface CalloutEndpoint {
+  readonly url: string;
+  /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
+  readonly resource: string;
+  readonly timeoutMs: number;
+  readonly maxRetries: number;
+}
 
 /** The validated, frozen configuration consumed by the whole app via `app.config`. */
 export interface Config {
@@ -202,23 +207,12 @@ export interface Config {
   /** The validated, normalized directory file (present iff `seedFile` is set). */
   readonly directory?: ResolvedDirectory;
   /** OnOtpSend custom authentication extension callout; present iff `OTP_SEND_CALLOUT_URL` is set. */
-  readonly otpSendCallout?: {
-    readonly url: string;
-    /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
-    readonly resource: string;
-    readonly timeoutMs: number;
-    readonly maxRetries: number;
-  };
+  readonly otpSendCallout?: CalloutEndpoint;
   /**
    * OnTokenIssuanceStart custom claims provider callout; present iff `TOKEN_ISSUANCE_CALLOUT_URL`
    * is set.
    */
-  readonly tokenIssuanceCallout?: {
-    readonly url: string;
-    /** App id (GUID) or app id URI of the receiver's app registration (the token audience). */
-    readonly resource: string;
-    readonly timeoutMs: number;
-    readonly maxRetries: number;
+  readonly tokenIssuanceCallout?: CalloutEndpoint & {
     /** Client app ids the callout applies to (case-insensitive); empty means every app. */
     readonly appIds: readonly string[];
   };

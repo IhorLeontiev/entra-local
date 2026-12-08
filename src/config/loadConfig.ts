@@ -77,6 +77,14 @@ function readEnv(env: NodeJS.ProcessEnv): FlatRaw {
 }
 
 /** Shape of the optional JSON config file (all fields optional). */
+/** The settings of a custom authentication extension callout block in the config file. */
+const zCalloutFile = z.object({
+  url: z.unknown(),
+  resource: z.unknown(),
+  timeoutMs: z.unknown(),
+  maxRetries: z.unknown(),
+});
+
 const ConfigFileSchema = z
   .object({
     host: z.unknown(),
@@ -108,25 +116,8 @@ const ConfigFileSchema = z
     graphWrites: z.unknown(),
     seedOnStart: z.unknown(),
     seedFile: z.unknown(),
-    otpSendCallout: z
-      .object({
-        url: z.unknown(),
-        resource: z.unknown(),
-        timeoutMs: z.unknown(),
-        maxRetries: z.unknown(),
-      })
-      .partial()
-      .optional(),
-    tokenIssuanceCallout: z
-      .object({
-        url: z.unknown(),
-        resource: z.unknown(),
-        timeoutMs: z.unknown(),
-        maxRetries: z.unknown(),
-        appIds: z.unknown(),
-      })
-      .partial()
-      .optional(),
+    otpSendCallout: zCalloutFile.partial().optional(),
+    tokenIssuanceCallout: zCalloutFile.extend({ appIds: z.unknown() }).partial().optional(),
     tokenLifetimes: z
       .object({
         authCode: z.unknown(),
@@ -275,28 +266,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   const issues: { key: string; message: string }[] = [];
 
-  // An empty OTP_SEND_CALLOUT_URL or OTP_SEND_CALLOUT_RESOURCE counts as unset (like SEED_FILE).
-  if (typeof merged.otpSendCalloutUrl === 'string' && merged.otpSendCalloutUrl.trim() === '') {
-    delete merged.otpSendCalloutUrl;
-  }
-  if (
-    typeof merged.otpSendCalloutResource === 'string' &&
-    merged.otpSendCalloutResource.trim() === ''
-  ) {
-    delete merged.otpSendCalloutResource;
-  }
-  // The same for the token issuance callout (an empty value counts as unset).
-  if (
-    typeof merged.tokenIssuanceCalloutUrl === 'string' &&
-    merged.tokenIssuanceCalloutUrl.trim() === ''
-  ) {
-    delete merged.tokenIssuanceCalloutUrl;
-  }
-  if (
-    typeof merged.tokenIssuanceCalloutResource === 'string' &&
-    merged.tokenIssuanceCalloutResource.trim() === ''
-  ) {
-    delete merged.tokenIssuanceCalloutResource;
+  // An empty callout URL or resource (OTP send, token issuance) counts as unset (like SEED_FILE).
+  for (const key of [
+    'otpSendCalloutUrl',
+    'otpSendCalloutResource',
+    'tokenIssuanceCalloutUrl',
+    'tokenIssuanceCalloutResource',
+  ]) {
+    const value = merged[key];
+    if (typeof value === 'string' && value.trim() === '') delete merged[key];
   }
 
   // Declarative directory file (SEED_FILE): resolved like CONFIG_FILE, validated here so a bad file
