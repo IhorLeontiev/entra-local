@@ -357,7 +357,7 @@ export function renderPasswordForm(options: PasswordFormOptions): string {
     <input id="el-password" type="password" name="${SIGNIN_FIELDS.password}"
            autocomplete="current-password" />
     <button class="primary" type="submit">Sign in</button>${forgotPasswordLink(options)}
-  </form>${signUpLink(options, options.username ?? '')}
+  </form>${options.federationHtml ?? ''}${signUpLink(options, options.username ?? '')}
   ${footer(options.tenantId, options.issuer)}`;
 
   return page(

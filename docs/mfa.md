@@ -67,6 +67,16 @@ challenge type.
 - No attempt cap on codes. The native error code `50076` and the texts of the new errors are guesses.
 - Not emulated: authentication-context-driven MFA, fraud protection blocking SMS, "remember this device".
 
+## With other sign-in features
+
+- **Order (native):** a federated-only account gets `redirect` first, then the sign-in method is chosen
+  (`password` or, in an `emailOtp` flow, `oob`), and MFA follows the password only.
+- **Order (hosted):** MFA applies to the account-picker or password sign-in. The email one-time-passcode
+  sign-in (`signInMethod: emailOtp`) and a federated sign-in are not challenged; a federated code carries `idp`
+  and no `amr`.
+- **Claims:** the code keeps `auth_time` (the sign-in time, emitted with `max_age`), `idp` and `amr` together,
+  so an MFA sign-in with `max_age` gets both `auth_time` and `amr: ["pwd", "mfa"]`.
+
 ## Learn references
 
 - [Native authentication API reference](https://learn.microsoft.com/en-us/entra/identity-platform/reference-native-authentication-api):
