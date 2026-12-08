@@ -385,6 +385,43 @@ describe('native sign-up', () => {
     expect(userByMail(NEW_EMAIL)).toBeDefined();
   });
 
+  it('a Submit callout that blanks a required attribute on the oob step leaves a token that resubmits attributes', async () => {
+    await startNative();
+    receiver.submit = {
+      body: submitAnswer('modifyAttributeValues', { attributes: { givenName: '' } }),
+    };
+    // Every attribute and the password come with /start, so the code is the last step before Submit.
+    const started = await post(`${SU}/start`, {
+      client_id: NATIVE_SPA,
+      username: NEW_EMAIL,
+      password: PASSWORD,
+      attributes: JSON.stringify(FULL),
+      challenge_type: ALL_TYPES,
+    });
+    const challenged = await post(`${SU}/challenge`, {
+      client_id: NATIVE_SPA,
+      continuation_token: tokenOf(started),
+      challenge_type: ALL_TYPES,
+    });
+    const outbox = await ctx.inject({ method: 'GET', url: `/admin/api/outbox?to=${NEW_EMAIL}` });
+    const code = (outbox.json() as { value: { code: string }[] }).value[0]!.code;
+    const rejected = await post(`${SU}/continue`, {
+      client_id: NATIVE_SPA,
+      continuation_token: tokenOf(challenged),
+      grant_type: 'oob',
+      oob: code,
+    });
+    expect(rejected.statusCode).toBe(400);
+    expect(json(rejected).suberror).toBe('attribute_validation_failed');
+    expect(userByMail(NEW_EMAIL)).toBeUndefined();
+
+    // The code is spent, so the token it came with must ask for the attributes, not another code.
+    receiver.submit = { body: submitAnswer('continueWithDefaultBehavior') };
+    const retry = await submitAttributes(tokenOf(rejected), FULL);
+    expect(retry.statusCode).toBe(200);
+    expect(userByMail(NEW_EMAIL)).toBeDefined();
+  });
+
   it('a page-level message without attributeErrors reaches the client in error_description', async () => {
     await startNative();
     receiver.submit = {

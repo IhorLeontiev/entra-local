@@ -421,7 +421,8 @@ async function advance(
             const attr = flow.attributes.find((a) => a.name === name);
             return attr ? attributeWireName(ctx.config, attr) : name;
           }),
-          reissue(ctx, state),
+          // The client resubmits the attributes; on the oob path the token is still at `oob`.
+          reissue(ctx, state, { step: 'attributes_required' }),
         ),
       );
     }
