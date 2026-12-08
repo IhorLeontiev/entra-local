@@ -283,6 +283,11 @@ describe('real-MSAL self-service sign-up e2e (prompt=create)', () => {
     expect(user).toBeDefined();
     expect(user!.displayName).toBe('New Person');
     expect(server.app.store.users.verifyPassword(user!.id, PASSWORD)).toBe(true);
+    expect(
+      server.app.store.users
+        .listIdentities(user!.id)
+        .map((i) => [i.signInType, i.issuerAssignedId]),
+    ).toEqual([['emailAddress', EMAIL.toLowerCase()]]);
 
     // The received tokens verify against the emulator's live JWKS.
     const { body: discovery } = await httpsGetJson<{ jwks_uri: string; issuer: string }>(

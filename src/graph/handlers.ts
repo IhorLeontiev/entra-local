@@ -7,6 +7,7 @@ import type { Store } from '../store/store.js';
 import type { TokenService } from '../tokens/service.js';
 import { authenticateGraph } from './auth.js';
 import { sendGraphError } from './errors.js';
+import { FilterError, parseUserFilter } from './filter.js';
 
 /**
  * Minimal read-only Microsoft Graph (feature #10): `GET /graph/v1.0/{me,users,users/{id},groups,
@@ -260,8 +261,43 @@ export function createGraphHandlers(deps: GraphDeps): GraphHandlers {
     async listUsers(request, reply) {
       const claims = await authenticateGraph(deps, request, reply);
       if (!claims) return;
-      sendCollection(request, reply, config, 'users', store.users.count(), (skip, top) =>
-        store.users.list({ skip, top }).map((u) => userShape(request, u)),
+      const rawFilter = firstValue(
+        (request.query as Record<string, string | string[] | undefined>)['$filter'],
+      );
+      if (rawFilter === undefined || rawFilter.trim() === '') {
+        sendCollection(request, reply, config, 'users', store.users.count(), (skip, top) =>
+          store.users.list({ skip, top }).map((u) => userShape(request, u)),
+        );
+        return;
+      }
+      let matches: User[];
+      try {
+        const predicate = parseUserFilter(config, rawFilter);
+        // In memory over the whole directory (an emulator-sized list) so paging stays correct.
+        matches = store.users.list({ skip: 0, top: store.users.count() }).filter((user) => {
+          let identities: ReturnType<typeof store.users.listIdentities> | undefined;
+          return predicate({
+            user,
+            identities: () => (identities ??= store.users.listIdentities(user.id)),
+          });
+        });
+      } catch (err) {
+        if (!(err instanceof FilterError)) throw err;
+        if (err.kind === 'unsupported') {
+          sendGraphError(request, reply, 400, 'Request_UnsupportedQuery', 'Unsupported Query.');
+        } else {
+          sendGraphError(
+            request,
+            reply,
+            400,
+            'BadRequest',
+            `Invalid filter clause: ${err.message}`,
+          );
+        }
+        return;
+      }
+      sendCollection(request, reply, config, 'users', matches.length, (skip, top) =>
+        matches.slice(skip, skip + top).map((u) => userShape(request, u)),
       );
     },
 

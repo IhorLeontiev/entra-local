@@ -47,6 +47,8 @@ export const SS_FIELDS = {
   displayName: '__el_displayname',
   password: '__el_newpassword',
   confirm: '__el_confirm',
+  /** Prefix of the form field of a user-flow custom attribute (`__el_attr_<Name>`). */
+  attrPrefix: '__el_attr_',
 } as const;
 
 /** Above this many enabled users, the picker collapses to recently-used accounts + an email box. */
@@ -385,6 +387,13 @@ const SS_STYLE = `
         color:var(--neutral-10);}
   .simmail .note{margin:6px 0 0;font-size:12px;color:var(--caution-80);}
   .readonly{font-size:14px;margin:0 0 16px;color:var(--neutral-20);}
+  input[type=number]{width:100%;height:36px;padding:0 10px;font-size:14px;font-family:inherit;
+        border:1px solid var(--neutral-60);border-radius:var(--r-md);background:var(--surface);
+        margin-bottom:16px;}
+  .checkrow{display:flex;align-items:flex-start;gap:8px;margin:0 0 16px;}
+  .checkrow input{margin:3px 0 0;flex:none;}
+  .checkrow label{margin:0;font-weight:400;}
+  .req{color:var(--error-80);}
 `;
 
 /**
@@ -544,13 +553,50 @@ export function renderVerifyCode(
   );
 }
 
+/** One input of the sign-up profile step (a built-in attribute or a user-flow attribute). */
+export interface ProfileField {
+  /** Form field name. */
+  inputName: string;
+  label: string;
+  /** `text` for strings, `checkbox` for booleans, `number` for `int64`. */
+  kind: 'text' | 'checkbox' | 'number';
+  required: boolean;
+  /** Echoed value of a `text` / `number` input. */
+  value: string;
+  /** Checked state of a `checkbox`. */
+  checked?: boolean;
+  autocomplete?: string;
+  placeholder?: string;
+}
+
 export interface SignUpProfileOptions extends SelfServicePageOptions {
   email: string;
-  givenName: string;
-  surname: string;
-  displayName: string;
+  /** The profile inputs, in display order. */
+  fields: ProfileField[];
   /** Collect a password + confirmation (`REQUIRE_PASSWORD=true`). */
   askPassword: boolean;
+}
+
+function renderProfileField(f: ProfileField, index: number): string {
+  const id = `el-f-${index}`;
+  const star = f.required ? ' <span class="req" aria-hidden="true">*</span>' : '';
+  const req = f.required ? ' required' : '';
+  if (f.kind === 'checkbox') {
+    return `<div class="checkrow">
+    <input id="${id}" type="checkbox" name="${escapeHtml(f.inputName)}" value="true"${f.checked ? ' checked' : ''}${req} />
+    <label for="${id}">${escapeHtml(f.label)}${star}</label>
+    </div>`;
+  }
+  const attrs = [
+    f.kind === 'number' ? 'type="number" step="1"' : 'type="text"',
+    `name="${escapeHtml(f.inputName)}"`,
+    f.autocomplete ? `autocomplete="${escapeHtml(f.autocomplete)}"` : '',
+    f.placeholder ? `placeholder="${escapeHtml(f.placeholder)}"` : '',
+    index === 0 ? 'autofocus' : '',
+    req.trim(),
+  ].filter(Boolean);
+  return `<label for="${id}">${escapeHtml(f.label)}${star}</label>
+    <input id="${id}" ${attrs.join(' ')} value="${escapeHtml(f.value)}" />`;
 }
 
 /** Sign-up final step: profile (and password in password mode) for the verified e-mail. */
@@ -568,15 +614,7 @@ export function renderSignUpProfile(o: SignUpProfileOptions): string {
   ${ssError(o)}
   <p class="readonly">Email verified: <span class="mono">${escapeHtml(o.email)}</span></p>
   ${ssFormOpen(o, 'profile')}
-    <label for="el-given">Given name</label>
-    <input id="el-given" type="text" name="${SS_FIELDS.given}" autocomplete="given-name" autofocus
-           value="${escapeHtml(o.givenName)}" />
-    <label for="el-surname">Surname</label>
-    <input id="el-surname" type="text" name="${SS_FIELDS.surname}" autocomplete="family-name"
-           value="${escapeHtml(o.surname)}" />
-    <label for="el-displayname">Display name</label>
-    <input id="el-displayname" type="text" name="${SS_FIELDS.displayName}" autocomplete="name"
-           placeholder="Given name Surname" value="${escapeHtml(o.displayName)}" />
+    ${o.fields.map(renderProfileField).join('')}
     ${pw}
     <button class="primary" type="submit">Create account</button>
   </form>`,

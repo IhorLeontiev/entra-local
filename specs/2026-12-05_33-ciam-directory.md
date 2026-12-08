@@ -90,9 +90,6 @@ removes identities with the user (cascade).
 - `int64` values are JSON numbers: integers beyond 2^53 lose precision, and the exact int64 maximum cannot be
   written; keep values small.
 - `$select` adds `identities` / `extension_*` but does not narrow the rest of the response.
-- The hosted self-service sign-up still creates users without an identity; native authentication will use
-  `createUserFromFlow`. Its duplicate check (`src/identity/selfService.ts`) also ignores identities, so a user
-  whose only match is an `emailAddress` identity (GUID UPN, no `mail`) can be duplicated through hosted sign-up.
 - Graph returns `identities: []` for a user without identities; External ID always includes a
   `userPrincipalName` identity as well.
 - An identity change that is only in letter case (`Ada` → `ada`) does not rewrite the stored value, because

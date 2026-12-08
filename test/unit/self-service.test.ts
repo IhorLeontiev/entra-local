@@ -19,6 +19,7 @@ import {
   renderSelfServiceEmail,
   renderSignUpExists,
   renderSignUpProfile,
+  type ProfileField,
   renderVerifyCode,
 } from '../../src/identity/signinPage.js';
 import type { User } from '../../src/store/types.js';
@@ -171,6 +172,14 @@ describe('sign-in renderers: create link', () => {
   });
 });
 
+const textField = (inputName: string, label: string, value = ''): ProfileField => ({
+  inputName,
+  label,
+  kind: 'text',
+  required: true,
+  value,
+});
+
 describe('self-service renderers', () => {
   const evil = '<img src=x onerror=alert(1)>"\'';
   const o = { ...base, ss: 'ss.sig', email: evil };
@@ -183,9 +192,7 @@ describe('self-service renderers', () => {
       renderSignUpProfile({
         ...o,
         error: evil,
-        givenName: evil,
-        surname: evil,
-        displayName: evil,
+        fields: [textField('__el_given', 'Given name', evil), textField('__el_surname', 'S', evil)],
         askPassword: true,
       }),
     ]) {
@@ -204,7 +211,7 @@ describe('self-service renderers', () => {
   });
 
   it('asks for a password only in password mode', () => {
-    const p = { ...o, email: 'a@x.test', givenName: '', surname: '', displayName: '' };
+    const p = { ...o, email: 'a@x.test', fields: [textField('__el_given', 'Given name')] };
     expect(renderSignUpProfile({ ...p, askPassword: false })).not.toContain('__el_newpassword');
     const withPw = renderSignUpProfile({ ...p, askPassword: true });
     expect(withPw).toContain('__el_newpassword');
@@ -215,9 +222,7 @@ describe('self-service renderers', () => {
     const html = renderSignUpProfile({
       ...o,
       email: 'a@x.test',
-      givenName: '',
-      surname: '',
-      displayName: '',
+      fields: [],
       askPassword: false,
     });
     expect(html).toContain('name="__el_state" value="payload.sig"');
@@ -270,5 +275,46 @@ describe('password-reset renderers', () => {
     expect(pw).toContain('name="__el_confirm"');
     expect(pw).toContain('name="__el_ss_step" value="password"');
     expect(pw).not.toContain('<b>');
+  });
+});
+
+describe('sign-up profile fields', () => {
+  const o = { ...base, ss: 'ss.sig', email: 'a@x.test', askPassword: false };
+
+  it('renders text, checkbox and number inputs with required markers', () => {
+    const html = renderSignUpProfile({
+      ...o,
+      fields: [
+        {
+          inputName: '__el_attr_Company',
+          label: 'Company',
+          kind: 'text',
+          required: true,
+          value: 'Acme',
+        },
+        {
+          inputName: '__el_attr_Terms',
+          label: 'Accept terms',
+          kind: 'checkbox',
+          required: true,
+          value: '',
+          checked: true,
+        },
+        {
+          inputName: '__el_attr_Points',
+          label: 'Points',
+          kind: 'number',
+          required: false,
+          value: '4',
+        },
+      ],
+    });
+    expect(html).toMatch(
+      /<input id="el-f-0" type="text" name="__el_attr_Company"[^>]* required value="Acme"/,
+    );
+    expect(html).toMatch(/type="checkbox" name="__el_attr_Terms" value="true" checked required/);
+    expect(html).toMatch(/type="number" step="1" name="__el_attr_Points"[^>]* value="4"/);
+    expect(html).toContain('class="req"');
+    expect(html.match(/class="req"/g)).toHaveLength(2);
   });
 });
