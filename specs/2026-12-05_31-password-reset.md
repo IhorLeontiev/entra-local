@@ -88,4 +88,7 @@ requested in #30.
 5. Success: the new password verifies, the old one fails, an authorization code is issued and redeems.
 6. Real `@azure/msal-browser` e2e: password form → "Forgot password?" → code → new password → tokens
    verified against JWKS.
-7. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.
+7. The code is single-use (same `fid` ledger as sign-up): replaying an accepted code, and posting a code a resend
+   replaced, both re-render the "incorrect code" page and do not reach the new-password step; the fresh code after
+   a resend still works (`test/integration/password-reset.test.ts`).
+8. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.

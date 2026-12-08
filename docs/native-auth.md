@@ -31,7 +31,7 @@ Sign-up and password reset need their own settings as well:
 With `REQUIRE_PASSWORD` on, sign-up also collects a password (`credential_required`); with it off the new
 account has no password unless one was given at `start`, and signs in with a code. An app in an `emailOtp`
 user flow never collects a password: no `credential_required`, the client need not offer `password` at `start`,
-and a `password` sent there is ignored.
+and a `password` sent there is ignored (**provisional**: real Entra may answer an error instead).
 
 ## Configure the client
 
@@ -274,7 +274,12 @@ CustomAuthPublicClientApplication.create({
 - E-mail codes are single-use: the `oob` step of sign-in, `mfa_oob`, and the `oob` steps of sign-up and reset
   consume the code, and a replay is `invalid_oob_value`, also when the record was lost (a consumed attempt is
   marked in the same record and accepts no code until a resend). The `submit` step of reset can be replayed
-  until its token expires (it applies the password again); the code steps cannot.
+  until its token expires (it applies the password again); the code steps cannot. The one gap is the fail-open
+  eviction above: if a consumed record is evicted (more than 10,000 attempts within the token lifetime), its
+  code is accepted again until the token expires.
+- The code is consumed before the token is issued (and, in sign-up, before the attribute-collection callouts), to
+  block a concurrent replay. If a callout then fails the request, the code is spent: retrying with it is
+  `invalid_oob_value`, and `/challenge` sends a fresh code.
 - `required_attributes` has no `options.regex`; `username` on the `continuation_token` grant is ignored.
 - A password reset is applied at `submit`, and `poll_completion` is immediately `succeeded`.
 

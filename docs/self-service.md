@@ -32,7 +32,7 @@ app in an `emailOtp` user flow (those accounts never use a password); in picker 
 no password. The hosted e-mail OTP sign-in page of an `emailOtp` app also shows "No account? Create one" when
 `SELF_SERVICE_SIGNUP` is on (it resumes the same sign-in request, with the typed e-mail as the hint). The code
 of that OTP sign-in is single-use: replaying it, or posting a code that a resend replaced, shows "That code is
-incorrect." (see [sign-in behaviour](sign-in-behaviour.md#email-one-time-passcode-passwordless)).
+incorrect." (the sign-up and password-reset codes behave the same, see [how it is protected](#how-it-is-protected); see [sign-in behaviour](sign-in-behaviour.md#email-one-time-passcode-passwordless)).
 
 ### The journey
 
@@ -82,8 +82,11 @@ Each step is a `POST` to `/authorize` carrying the original signed `__el_state` 
 `verified` when the correct code is entered, so a state from the e-mail step cannot be replayed at the
 profile step. The client and redirect URI are re-checked at every step, duplicates are re-checked right
 before the user is created, and every echoed value is HTML-escaped. The code itself is shown on the page by design, so the hash is
-not a secrecy measure, and `__el_ss` is not single-use or bound to the browser session (accepted for a
-development tool).
+not a secrecy measure. The e-mail code is single-use: `__el_ss` carries an attempt id (kept across resends), an
+in-memory ledger holds the newest code of each attempt, and a verified code is consumed. Replaying a code, or
+posting one a resend replaced, shows the same "That code is incorrect" page as a wrong code (a restart ends the
+attempts in flight). The state is otherwise not single-use (the `verified` state can be posted again until it
+expires) and not bound to the browser session (accepted for a development tool).
 
 The device-code approval pages offer neither sign-up nor password reset.
 

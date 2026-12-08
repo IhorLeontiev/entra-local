@@ -747,3 +747,10 @@
 - **Decision**: The authorization-code and device-code grants re-check the user at redemption and answer `invalid_grant` with `AADSTS50057` (disabled, `error_codes [50057]`) or `AADSTS50034` (missing, `[50034]`), the texts of the refresh grant. Refresh and native sign-in already did.
 - **Rationale**: Disabling an account must stop new tokens whichever grant is used, and clients get the same codes everywhere.
 - **Alternatives**: Check only at `/authorize` (misses a user disabled between sign-in and redemption).
+
+### Hosted sign-up and reset codes are single-use; the native code is consumed before the callouts
+- **Date**: 2026-12-08
+- **Context**: A review of the single-use change found the hosted sign-up and password-reset codes still reusable, and a resend did not invalidate the earlier code. It also noted that native `oob` / `mfa_oob` and sign-up consume the code before a callout (OnTokenIssuanceStart, attribute collection) that can still fail the request.
+- **Decision**: `__el_ss` of the sign-up and reset flows carries a flow id `fid`, kept across resends, and an in-memory ledger (`createMfaCodeLedger`, as for hosted MFA and e-mail OTP sign-in) holds the newest code per `fid`. The code-check branch accepts only that code and consumes it; a replayed or superseded code shows the same "incorrect code" page as a wrong one. The native code stays consumed before the callouts: a failed callout spends the code, the retry is `invalid_oob_value` and `/challenge` sends a fresh one. A failed sign-up Submit callout reissues the token at `attributes_required` so the client can resubmit attributes.
+- **Rationale**: Equal behaviour in the browser and native flows with no new storage. Consuming first blocks a concurrent replay while a slow callout runs; consuming after would reopen that window, and a resend is cheap.
+- **Alternatives**: Consume after the callout succeeds (concurrent replay can mint two tokens); persist the ledger in the store (not needed: a restart only ends flows in flight).

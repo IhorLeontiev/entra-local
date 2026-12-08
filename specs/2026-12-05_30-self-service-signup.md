@@ -86,7 +86,7 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 ### State
 
 `__el_ss` is signed with `createSignedStateSigner` (HMAC-SHA256, per-process key) and carries
-`{ flow, email, exp, step, codeHash, codeExp }`:
+`{ flow, fid, email, exp, step, codeHash, codeExp }`:
 
 - `email` is lower-cased and trimmed; after the e-mail step it is **only** read from the signed
   state — a changed e-mail field at later steps is ignored.
@@ -101,9 +101,13 @@ HTML and behaviour are identical to before and `prompt=create` is ignored.
 - Client and redirect URI are re-validated against the store at **every** step; a removed client or
   redirect URI yields 400 and creates nothing.
 
-- `__el_ss` is **not single-use** and **not bound to `__el_state`** (or to a browser session): a state can be
-  replayed within its 15-minute lifetime and combined with another valid `__el_state`. Accepted for a
-  development tool; the e-mail/duplicate checks and client/redirect re-validation still apply.
+- `fid` identifies the attempt and is kept across resends. An in-memory ledger holds the newest code hash per
+  `fid`; the code-check branch accepts a code only when it is that one and consumes it. A replayed code, or one a
+  resend replaced, re-renders the "incorrect code" page like a wrong code. A restart empties the ledger, which
+  only ends attempts in flight.
+- `__el_ss` is **not bound to `__el_state`** (or to a browser session), and the `verified` state can be posted
+  again within its 15-minute lifetime (only the code is single-use). Accepted for a development tool; the
+  e-mail/duplicate checks and client/redirect re-validation still apply.
 
 ### Created user
 
@@ -144,4 +148,7 @@ and, if wanted, add it to DESIGN.md.
 8. Password policy (length, match) and required names are enforced.
 9. Real `@azure/msal-browser` `loginRedirect({ prompt: 'create' })` completes sign-up and receives
    JWKS-verifiable tokens (e2e).
-10. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.
+10. The code is single-use: replaying an accepted code, and posting a code a resend replaced, both re-render the
+    "incorrect code" page and do not reach the profile step; the fresh code after a resend still works
+    (`test/integration/self-service-signup.test.ts`).
+11. `pnpm lint && pnpm typecheck && pnpm build && pnpm test && pnpm test:e2e` are green.

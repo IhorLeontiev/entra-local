@@ -57,8 +57,8 @@ apps:
   callout when one is configured. A correct code signs the user in (SSO cookie included). The code is
   single-use: replaying it, or posting a code that a resend replaced, shows "That code is incorrect." (the
   newest code of each attempt is held in memory, so a restart ends the attempts in flight). An unknown
-  e-mail shows "couldn't find an account" and sends nothing (**provisional**: Entra would offer
-  sign-up). With `SELF_SERVICE_SIGNUP` on, the e-mail page offers "No account? Create one"; sign-up in an
-  `emailOtp` app collects no password.
+  e-mail shows "couldn't find an account" and sends nothing. With `SELF_SERVICE_SIGNUP` on, the page also
+  offers "No account? Create one" (**provisional**: real Entra may start sign-up from the e-mail step itself
+  instead of refusing); sign-up in an `emailOtp` app collects no password.
 - **Native authentication**: `/challenge` chooses `oob` even for accounts that have a password. The `oob` code is
   single-use: replaying it is `invalid_grant` / `invalid_oob_value`.
