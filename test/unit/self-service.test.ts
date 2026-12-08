@@ -62,6 +62,7 @@ describe('code generation, hash and expiry', () => {
 
   const state = (now: number): SelfServiceState => ({
     flow: 'signup',
+    fid: 'f1',
     email: 'a@x.test',
     exp: now + 900_000,
     step: 'code',

@@ -1,10 +1,11 @@
-import { createHash, randomInt } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import type { CustomAttributeDataType } from '../config/customAttributes.js';
 import type { ResolvedFlowAttribute, ResolvedUserFlow } from '../config/directoryFile.js';
 import type { Config } from '../config/schema.js';
 import type { Store } from '../store/store.js';
 import { isFederatedOnly, type CustomAttributeValue, type User } from '../store/types.js';
 import type { SignedStateSigner } from './authState.js';
+import type { MfaCodeLedger } from './mfaHosted.js';
 import type {
   AttributeCollectionCallout,
   AttributeCollectionContext,
@@ -70,6 +71,8 @@ export type SelfServiceFlow = 'signup' | 'reset';
 /** Signed `__el_ss` payload. */
 export interface SelfServiceState {
   flow: SelfServiceFlow;
+  /** Id of the attempt: the key of its single-use code in the ledger (a resend keeps it). */
+  fid: string;
   /** Normalized (trimmed, lower-cased) e-mail address. */
   email: string;
   /** Epoch ms after which the whole state is rejected. */
@@ -349,6 +352,8 @@ export interface SelfServiceDeps {
   config: Config;
   /** Signer for `__el_ss`. */
   signer: SignedStateSigner<SelfServiceState>;
+  /** The one code each live sign-up / reset attempt accepts; a code is consumed when it verifies. */
+  codes: MfaCodeLedger;
   /** Epoch ms. */
   now: () => number;
   /** Code delivery seam (logs the simulated e-mail and records it in the outbox). */
@@ -460,6 +465,7 @@ export async function runSelfServiceStep(
       }
       return issueCode(deps, base, {
         flow,
+        fid: randomUUID(),
         email,
         exp: now + STATE_TTL_MS,
         userId: account.id,
@@ -468,13 +474,18 @@ export async function runSelfServiceStep(
     if (emailTaken(store, email)) {
       return html(200, renderSignUpExists({ ...page(), email }));
     }
-    return issueCode(deps, base, { flow, email, exp: now + STATE_TTL_MS });
+    return issueCode(deps, base, { flow, fid: randomUUID(), email, exp: now + STATE_TTL_MS });
   }
 
   // Every remaining step needs a valid, unexpired, correctly-signed `__el_ss`.
   const token = field(body, SS_FIELDS.ss);
   const state = token ? signer.verify(token) : undefined;
-  if (!state || state.flow !== flow || typeof state.exp !== 'number') {
+  if (
+    !state ||
+    state.flow !== flow ||
+    typeof state.exp !== 'number' ||
+    typeof state.fid !== 'string'
+  ) {
     return failed(UNVERIFIED);
   }
   if (now > state.exp) {
@@ -487,6 +498,7 @@ export async function runSelfServiceStep(
     }
     return issueCode(deps, base, {
       flow,
+      fid: state.fid,
       email: state.email,
       exp: state.exp,
       ...(state.userId !== undefined ? { userId: state.userId } : {}),
@@ -497,7 +509,9 @@ export async function runSelfServiceStep(
     if (state.step !== 'code') {
       return failed(UNVERIFIED);
     }
-    const result = checkCode(state, field(body, SS_FIELDS.code), now);
+    let result = checkCode(state, field(body, SS_FIELDS.code), now);
+    // A code that already verified, or one a resend replaced, is as wrong as a mistyped one.
+    if (result === 'ok' && !deps.codes.accepts(state.fid, state.codeHash)) result = 'wrong';
     if (result !== 'ok') {
       const error =
         result === 'expired'
@@ -505,6 +519,7 @@ export async function runSelfServiceStep(
           : 'That code is incorrect. Select Resend code to get a new one.';
       return html(200, renderVerifyCode({ ...page({ error, ss: token }), email: state.email }));
     }
+    deps.codes.consume(state.fid);
     // The only place a state becomes `verified`.
     const verified: SelfServiceState = { ...state, step: 'verified' };
     if (reset) {
@@ -613,7 +628,7 @@ export async function runSelfServiceStep(
 async function issueCode(
   deps: SelfServiceDeps,
   base: SelfServiceBase,
-  partial: Pick<SelfServiceState, 'flow' | 'email' | 'exp' | 'userId'>,
+  partial: Pick<SelfServiceState, 'flow' | 'fid' | 'email' | 'exp' | 'userId'>,
 ): Promise<SelfServiceOutcome> {
   const now = deps.now();
   const code = generateCode();
@@ -637,6 +652,7 @@ async function issueCode(
   if (!delivery.delivered) {
     return invalidRequest(base, 'We could not send the verification code. Please try again.');
   }
+  deps.codes.remember(state.fid, state.codeHash, state.codeExp);
   return html(
     200,
     renderVerifyCode({

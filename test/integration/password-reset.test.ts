@@ -373,6 +373,44 @@ describe('code and password steps', () => {
   });
 });
 
+describe('single-use verification codes', () => {
+  const resend = (f: Flow) =>
+    post({ __el_state: f.state, __el_flow: 'reset', __el_ss: f.ss!, __el_ss_step: 'resend' });
+
+  it('refuses a replayed code: the same state + code is an incorrect code the second time', async () => {
+    ctx = await buildTestApp(ON);
+    const f = await startFlow();
+    const verify = await submitEmail(f, ALICE);
+    f.ss = inputValue(verify.body, '__el_ss');
+    const code = simulatedCode(verify.body);
+    expect((await submitCode(f, code)).body).toContain('name="__el_newpassword"');
+    const replay = await submitCode(f, code);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body).toContain('That code is incorrect');
+    expect(replay.body).not.toContain('name="__el_newpassword"');
+  });
+
+  it('a resend supersedes the earlier code, and the fresh code still works', async () => {
+    ctx = await buildTestApp(ON);
+    const f = await startFlow();
+    const verify = await submitEmail(f, ALICE);
+    f.ss = inputValue(verify.body, '__el_ss');
+    const firstCode = simulatedCode(verify.body);
+    const firstSs = f.ss;
+    const again = await resend(f);
+    expect(again.statusCode).toBe(200);
+    const stale = await submitCode({ ...f, ss: firstSs }, firstCode);
+    expect(stale.statusCode).toBe(200);
+    expect(stale.body).toContain('That code is incorrect');
+    expect(stale.body).not.toContain('name="__el_newpassword"');
+    const ok = await submitCode(
+      { ...f, ss: inputValue(again.body, '__el_ss') },
+      simulatedCode(again.body),
+    );
+    expect(ok.body).toContain('name="__el_newpassword"');
+  });
+});
+
 describe('case and mail-vs-UPN matching', () => {
   const create = (upn: string, mail?: string) =>
     ctx.app.store.users.create({

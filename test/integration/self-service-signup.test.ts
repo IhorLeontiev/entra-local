@@ -540,6 +540,50 @@ describe('expiry', () => {
   });
 });
 
+describe('single-use verification codes', () => {
+  const resend = (flow: Flow) =>
+    post({
+      __el_state: flow.state,
+      __el_flow: 'signup',
+      __el_ss: flow.ss!,
+      __el_ss_step: 'resend',
+    });
+
+  it('refuses a replayed code: the same state + code is an incorrect code the second time', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    const { flow } = await startViaPrompt();
+    const verify = await submitEmail(flow, 'replay@example.test');
+    flow.ss = inputValue(verify.body, '__el_ss');
+    const code = simulatedCode(verify.body);
+    const first = await submitCode(flow, code);
+    expect(first.body).toContain('name="__el_given"');
+    const replay = await submitCode(flow, code);
+    expect(replay.statusCode).toBe(200);
+    expect(replay.body).toContain('That code is incorrect');
+    expect(replay.body).not.toContain('name="__el_given"');
+  });
+
+  it('a resend supersedes the earlier code, and the fresh code still works', async () => {
+    ctx = await buildTestApp({ selfServiceSignUp: true });
+    const { flow } = await startViaPrompt();
+    const verify = await submitEmail(flow, 'superseded@example.test');
+    flow.ss = inputValue(verify.body, '__el_ss');
+    const firstCode = simulatedCode(verify.body);
+    const firstSs = flow.ss;
+    const again = await resend(flow);
+    expect(again.statusCode).toBe(200);
+    const stale = await submitCode({ ...flow, ss: firstSs }, firstCode);
+    expect(stale.statusCode).toBe(200);
+    expect(stale.body).toContain('That code is incorrect');
+    expect(stale.body).not.toContain('name="__el_given"');
+    const ok = await submitCode(
+      { ...flow, ss: inputValue(again.body, '__el_ss') },
+      simulatedCode(again.body),
+    );
+    expect(ok.body).toContain('name="__el_given"');
+  });
+});
+
 describe('state integrity', () => {
   it('a tampered __el_ss is rejected with 400', async () => {
     ctx = await buildTestApp({ selfServiceSignUp: true });

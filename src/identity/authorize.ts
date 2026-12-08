@@ -394,6 +394,8 @@ interface AuthorizeContext {
   mfaCodes: MfaCodeLedger;
   /** The one code each live e-mail OTP sign-in attempt accepts. */
   otpCodes: MfaCodeLedger;
+  /** The one code each live hosted sign-up / password-reset attempt accepts. */
+  ssCodes: MfaCodeLedger;
   issuer: string;
 }
 
@@ -958,6 +960,7 @@ async function handleSelfService(
       store: ctx.store,
       config: ctx.config,
       signer: ctx.ssSigner,
+      codes: ctx.ssCodes,
       now: Date.now,
       deliver: request.server.codeDelivery.deliverCode,
       attributeCollection: request.server.attributeCollection,
@@ -1002,6 +1005,7 @@ export function registerAuthorizeRoutes(app: FastifyInstance): void {
     mfaSigner: createSignedStateSigner<MfaState>(),
     mfaCodes: createMfaCodeLedger(),
     otpCodes: createMfaCodeLedger(),
+    ssCodes: createMfaCodeLedger(() => Date.now()),
     issuer: buildIssuer(app.config),
   };
   const guard = { preHandler: tenantGuard('oauth') };
