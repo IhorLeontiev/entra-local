@@ -329,17 +329,18 @@ describe('identity providers', () => {
   });
 
   it('adds federated providers when the directory declares them', async () => {
-    // The field belongs to another stream's directory schema: inject it on the parsed directory.
-    const parsed = parseDirectory(doc(), 'test-directory.json');
-    const identityProviders = [
+    const d = doc();
+    d.identityProviders = [
       { id: 'Google-OAUTH', type: 'google', displayName: 'Google' },
+      { id: 'Apple-OAUTH', type: 'apple', displayName: 'Apple' },
       { id: 'Corp-OIDC', type: 'oidc', displayName: 'Corp', issuer: 'https://idp.example.test' },
     ];
-    await boot({ directory: { ...parsed, identityProviders } as never });
+    await boot({}, d);
     const value = json(await get('/identity/identityProviders')).value;
     expect(value.map((p: any) => p.id)).toEqual([
       'EmailPassword-OAUTH',
       'Google-OAUTH',
+      'Apple-OAUTH',
       'Corp-OIDC',
     ]);
     expect(value[1]).toMatchObject({
@@ -347,7 +348,12 @@ describe('identity providers', () => {
       identityProviderType: 'Google',
       clientSecret: '******',
     });
-    expect(value[2].issuer).toBe('https://idp.example.test');
+    expect(value[2]['@odata.type']).toBe('#microsoft.graph.appleManagedIdentityProvider');
+    expect(value[3]).toMatchObject({
+      '@odata.type': '#microsoft.graph.oidcIdentityProvider',
+      issuer: 'https://idp.example.test',
+      wellKnownEndpoint: 'https://idp.example.test/.well-known/openid-configuration',
+    });
   });
 });
 

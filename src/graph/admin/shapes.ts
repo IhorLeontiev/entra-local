@@ -1,5 +1,5 @@
 import { deterministicGuid, resolveTenantDomain } from '../../config/directoryFile.js';
-import type { ResolvedUserFlow } from '../../config/directoryFile.js';
+import type { ResolvedIdentityProvider, ResolvedUserFlow } from '../../config/directoryFile.js';
 import type { Config } from '../../config/schema.js';
 import { graphMetadataContextUrl } from '../../http/pathmap.js';
 import { attributeWireName, extensionName } from '../../identity/userFlows.js';
@@ -195,26 +195,17 @@ export function toExtensionProperties(config: Pick<Config, 'tenantId' | 'directo
 
 // --- identity providers --------------------------------------------------------------------------
 
-/** A federated identity provider of the directory file (shape owned by the directory-file stream). */
-export interface FederatedProvider {
-  id: string;
-  type: 'google' | 'facebook' | 'apple' | 'oidc';
-  displayName: string;
-  issuer?: string;
-}
-
 /**
- * The federated providers of the directory file. Read defensively: a directory without the
- * `identityProviders` field yields none, so only the built-in provider is listed.
- * TODO(identity-providers stream): replace the cast with the typed field once it is merged.
+ * The federated providers of the directory file (`identityProviders[]`; simulated, see
+ * docs/federation.md).
  */
-export function federatedProviders(config: Pick<Config, 'directory'>): FederatedProvider[] {
-  const field = (config.directory as { identityProviders?: unknown } | undefined)
-    ?.identityProviders;
-  return Array.isArray(field) ? (field as FederatedProvider[]) : [];
+export function federatedProviders(
+  config: Pick<Config, 'directory'>,
+): readonly ResolvedIdentityProvider[] {
+  return config.directory?.identityProviders ?? [];
 }
 
-const SOCIAL = { google: 'Google', facebook: 'Facebook', apple: 'Apple' } as const;
+const SOCIAL = { google: 'Google', facebook: 'Facebook' } as const;
 
 /** The built-in local account provider: e-mail with password, else e-mail one-time passcode. */
 export function builtInProvider(config: Pick<Config, 'requirePassword'>): Json {
@@ -235,26 +226,49 @@ export function builtInProvider(config: Pick<Config, 'requirePassword'>): Json {
       };
 }
 
-/** Provisional: Learn lists only Google/Facebook examples; secrets are masked as Graph does. */
-function federatedProvider(p: FederatedProvider): Json {
-  if (p.type === 'oidc') {
-    return {
-      '@odata.type': '#microsoft.graph.openIdConnectIdentityProvider',
-      id: p.id,
-      displayName: p.displayName,
-      issuer: p.issuer ?? null,
-      clientId: 'entra-local',
-      clientSecret: '******',
-    };
+/**
+ * One federated provider as Graph lists it; secrets are masked. Types per Learn:
+ * `socialIdentityProvider` (Google, Facebook), `appleManagedIdentityProvider` and the external
+ * tenant `oidcIdentityProvider`.
+ */
+function federatedProvider(p: ResolvedIdentityProvider): Json {
+  switch (p.type) {
+    case 'oidc':
+      return {
+        '@odata.type': '#microsoft.graph.oidcIdentityProvider',
+        id: p.id,
+        displayName: p.displayName,
+        clientId: 'entra-local',
+        issuer: p.issuer,
+        wellKnownEndpoint: `${p.issuer.replace(/\/+$/, '')}/.well-known/openid-configuration`,
+        responseType: 'code',
+        scope: 'openid profile email',
+        clientAuthentication: {
+          '@odata.type': '#microsoft.graph.oidcClientSecretAuthentication',
+          clientSecret: '******',
+          method: 'client_secret_post',
+        },
+      };
+    case 'apple':
+      return {
+        '@odata.type': '#microsoft.graph.appleManagedIdentityProvider',
+        id: p.id,
+        displayName: p.displayName,
+        developerId: 'entra-local',
+        serviceId: 'entra-local',
+        keyId: 'entra-local',
+        certificateData: '******',
+      };
+    default:
+      return {
+        '@odata.type': '#microsoft.graph.socialIdentityProvider',
+        id: p.id,
+        displayName: p.displayName,
+        identityProviderType: SOCIAL[p.type],
+        clientId: 'entra-local',
+        clientSecret: '******',
+      };
   }
-  return {
-    '@odata.type': '#microsoft.graph.socialIdentityProvider',
-    id: p.id,
-    displayName: p.displayName,
-    identityProviderType: SOCIAL[p.type],
-    clientId: 'entra-local',
-    clientSecret: '******',
-  };
 }
 
 /** Everything `GET /identity/identityProviders` lists. */
