@@ -204,6 +204,52 @@ describe('POST /users', () => {
     expect(created.userPrincipalName).toBe(`${created.id}@${T}.onmicrosoft.com`);
   });
 
+  it('stores a federated identity as federated, with an opaque subject and no userName rules', async () => {
+    await ctx.close();
+    ctx = await bootWritesApp({ nativeAuth: true });
+    writer = await appOnlyToken(ctx.app);
+    const res = await call(
+      'POST',
+      USERS,
+      userBody('fed', {
+        userPrincipalName: 'fed.user@example.dev',
+        passwordProfile: undefined,
+        identities: [
+          { signInType: 'federated', issuer: 'google.com', issuerAssignedId: 'auth0|abc' },
+        ],
+      }),
+    );
+    expect(res.statusCode).toBe(201);
+    const id = (res.json() as { id: string }).id;
+    const read = await call('GET', `${USERS}/${id}?$select=identities`);
+    expect((read.json() as { identities: unknown }).identities).toEqual([
+      { signInType: 'federated', issuer: 'google.com', issuerAssignedId: 'auth0|abc' },
+    ]);
+
+    const initiate = await ctx.app.inject({
+      method: 'POST',
+      url: `/${T}/oauth2/v2.0/initiate`,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      payload: new URLSearchParams({
+        client_id: SPA_APP_ID,
+        username: 'fed.user@example.dev',
+        challenge_type: 'password oob redirect',
+      }).toString(),
+    });
+    expect(initiate.json()).toEqual({ challenge_type: 'redirect' });
+
+    const longSub = await call(
+      'POST',
+      USERS,
+      userBody('fed2', {
+        identities: [
+          { signInType: 'federated', issuer: 'google.com', issuerAssignedId: 'x'.repeat(65) },
+        ],
+      }),
+    );
+    expect(longSub.statusCode).toBe(400);
+  });
+
   it('G2: an identity is unique per (issuer, issuerAssignedId), case-insensitively', async () => {
     const identity = (issuer: string, id: string) => [
       { signInType: 'userName', issuer, issuerAssignedId: id },

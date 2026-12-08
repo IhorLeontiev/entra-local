@@ -82,3 +82,6 @@ An account whose only identities are `federated` gets `{"challenge_type":"redire
 ## Graph
 
 `federated` is an accepted `signInType` for `identities` in Graph user writes and in the directory file.
+Graph user writes store it as `federated`, with a required `issuer` (up to 512 characters) and an
+`issuerAssignedId` (up to 64 characters) that is kept verbatim, so a subject such as `auth0|abc` is
+accepted; the `userName` character rules do not apply to it.

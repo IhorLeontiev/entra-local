@@ -170,7 +170,10 @@ function parseIdentities(value: unknown): WriteResult<UserIdentity[]> {
     if (typeof issuerAssignedId !== 'string') return invalid();
     const assignedId = issuerAssignedId.trim();
     if (assignedId === '' || assignedId.length > MAX_ISSUER_ASSIGNED_ID_LENGTH) return invalid();
-    if (signInType === 'emailAddress') {
+    if (signInType === 'federated') {
+      // The subject at the provider is opaque (for example `auth0|abc`): stored verbatim.
+      out.push({ signInType: 'federated', issuer, issuerAssignedId: assignedId });
+    } else if (signInType === 'emailAddress') {
       const email = assignedId.toLowerCase();
       if (!isValidEmail(email)) return invalid();
       out.push({ signInType: 'emailAddress', issuer, issuerAssignedId: email });
