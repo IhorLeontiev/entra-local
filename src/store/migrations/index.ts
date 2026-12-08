@@ -62,7 +62,12 @@ function ensureMigrationsTable(db: Database): void {
   `);
   const columns = db.prepare('PRAGMA table_info(schema_migrations)').all();
   if (!columns.some((c) => c.name === 'name')) {
-    db.exec('ALTER TABLE schema_migrations ADD COLUMN name TEXT');
+    try {
+      db.exec('ALTER TABLE schema_migrations ADD COLUMN name TEXT');
+    } catch (err) {
+      // A concurrent boot may have added the column between the check and the ALTER.
+      if (!(err instanceof Error) || !/duplicate column name/i.test(err.message)) throw err;
+    }
   }
 }
 
@@ -84,7 +89,8 @@ function mismatchError(
   return new Error(
     `Database migration ${version} does not match this build: it has ${found}, expected ${want}. ` +
       `The database was created by a different version or lineage of entra-local. ` +
-      `Delete or reset the data directory (a directory file, SEED_FILE, restores its data on the next start).`,
+      `Delete the database file (DB_PATH, default ./data/entra-local.db) or point DB_PATH at a fresh file ` +
+      `(a directory file, SEED_FILE, restores its data on the next start).`,
   );
 }
 

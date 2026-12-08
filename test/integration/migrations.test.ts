@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/store/db.js';
 import { openDatabase } from '../../src/store/db.js';
 import { MIGRATIONS, runMigrations } from '../../src/store/migrations/index.js';
@@ -9,9 +9,23 @@ import { SIGN_IN_TYPES } from '../../src/store/types.js';
 import { createStore } from '../../src/store/store.js';
 import { TEST_TENANT_ID, TMP_DIR } from '../helpers/constants.js';
 
+const opened: { db: Database; path: string }[] = [];
+
+afterEach(() => {
+  for (const { db, path } of opened.splice(0)) {
+    db.close();
+    rmSync(path, { force: true });
+    rmSync(`${path}-wal`, { force: true });
+    rmSync(`${path}-shm`, { force: true });
+  }
+});
+
 function newDb(): Database {
   mkdirSync(TMP_DIR, { recursive: true });
-  return openDatabase(join(TMP_DIR, `${randomUUID()}.db`));
+  const path = join(TMP_DIR, `${randomUUID()}.db`);
+  const db = openDatabase(path);
+  opened.push({ db, path });
+  return db;
 }
 
 function recorded(db: Database): { version: number; name: string | null }[] {
@@ -120,9 +134,7 @@ describe('migration runner: names and ranges', () => {
       { sql: sqlOf(2), as: 2 },
       { sql: 'CREATE TABLE user_app_roles (x TEXT);', as: 3 },
     ]);
-    expect(() => runMigrations(db, () => 2)).toThrow(
-      /migration 3 does not match.*Delete or reset/s,
-    );
+    expect(() => runMigrations(db, () => 2)).toThrow(/migration 3 does not match.*DB_PATH/s);
   });
 
   it('a recorded name that differs from the code fails fast', () => {
@@ -130,6 +142,35 @@ describe('migration runner: names and ranges', () => {
     runMigrations(db, () => 1);
     db.prepare("UPDATE schema_migrations SET name = 'something-else' WHERE version = 2").run();
     expect(() => runMigrations(db, () => 2)).toThrow(/migration 2 does not match.*something-else/s);
+  });
+
+  it('a name mismatch fails before any migration runs and names DB_PATH', () => {
+    const db = newDb();
+    // Version 1 applied by "another build" under a different name; the rest are still pending.
+    db.exec(sqlOf(1));
+    db.exec(
+      'CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, name TEXT);',
+    );
+    db.prepare('INSERT INTO schema_migrations (version, applied_at, name) VALUES (1, 1, ?)').run(
+      'something-else',
+    );
+    expect(() => runMigrations(db, () => 2)).toThrow(/migration 1 does not match.*DB_PATH/s);
+    expect(recorded(db)).toEqual([{ version: 1, name: 'something-else' }]);
+  });
+
+  it('a version unknown to this build (applied by a newer build) is left alone', () => {
+    const db = newDb();
+    runMigrations(db, () => 1);
+    db.prepare('INSERT INTO schema_migrations (version, applied_at, name) VALUES (999, 1, ?)').run(
+      'from-the-future',
+    );
+    expect(runMigrations(db, () => 2)).toEqual([]);
+    expect(recorded(db)).toEqual(
+      [
+        ...MIGRATIONS.map((m) => ({ version: m.version, name: m.name })),
+        { version: 999, name: 'from-the-future' },
+      ].sort((a, b) => a.version - b.version),
+    );
   });
 
   it('a name-less row outside versions 1-2 that is not a legacy fork row fails', () => {
