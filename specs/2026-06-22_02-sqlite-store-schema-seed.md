@@ -49,6 +49,7 @@ A synchronous repository layer over Node's built-in `node:sqlite`, with a forwar
 |---|---|---|
 | `version` | INTEGER PK | Applied migration number. |
 | `applied_at` | INTEGER NOT NULL | Epoch seconds. |
+| `name` | TEXT (nullable) | Migration name recorded with the version; NULL on rows that predate the column (backfilled on boot). A name that differs from the code's fails startup. |
 
 `tenants`
 | Column | Type | Notes |
